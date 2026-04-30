@@ -1,0 +1,84 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 212 100% 8%;
+    --foreground: 0 0% 100%;
+    --card: 210 100% 14%;
+    --card-foreground: 0 0% 100%;
+    --popover: 212 100% 8%;
+    --popover-foreground: 0 0% 100%;
+    --primary: 42 56% 44%;
+    --primary-foreground: 212 100% 8%;
+    --hero-glow: 0 0 30px rgba(176, 139, 50, 0.2);
+    --metric-glow: 0 0 20px rgba(176, 139, 50, 0.3);
+    --secondary: 210 100% 14%;
+    --secondary-foreground: 0 0% 100%;
+    --muted: 210 100% 14%;
+    --muted-foreground: 212 100% 87%;
+    --accent: 210 100% 14%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 210 50% 18%;
+    --input: 210 100% 14%;
+    --ring: 42 56% 44%;
+    --radius: 0.625rem;
+    --sidebar-background: 212 100% 8%;
+    --sidebar-foreground: 212 100% 87%;
+    --sidebar-primary: 42 56% 44%;
+    --sidebar-primary-foreground: 212 100% 8%;
+    --sidebar-accent: 210 100% 14%;
+    --sidebar-accent-foreground: 212 100% 87%;
+    --sidebar-border: 210 50% 18%;
+    --sidebar-ring: 42 56% 44%;
+  }
+
+  .light {
+    --background: 210 20% 98%;
+    --foreground: 212 100% 8%;
+    --card: 0 0% 100%;
+    --card-foreground: 212 100% 8%;
+    --popover: 210 20% 98%;
+    --popover-foreground: 212 100% 8%;
+    --primary: 42 56% 44%;
+    --primary-foreground: 212 100% 8%;
+    --hero-glow: 0 0 20px rgba(176, 139, 50, 0.1);
+    --metric-glow: none;
+    --secondary: 210 20% 95%;
+    --secondary-foreground: 212 100% 8%;
+    --muted: 210 20% 95%;
+    --muted-foreground: 213 15% 45%;
+    --accent: 210 20% 95%;
+    --accent-foreground: 212 100% 8%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 210 20% 90%;
+    --input: 210 20% 90%;
+    --ring: 42 56% 44%;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 212 100% 8%;
+    --sidebar-primary: 42 56% 44%;
+    --sidebar-primary-foreground: 212 100% 8%;
+    --sidebar-accent: 210 20% 95%;
+    --sidebar-accent-foreground: 212 100% 8%;
+    --sidebar-border: 210 20% 90%;
+    --sidebar-ring: 42 56% 44%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-inter;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+}
