@@ -34,10 +34,6 @@ yarn-error.log*
 *.sln
 *.sw?
 
-# Backend specific
-backend/logs/
-backend/uploads/
-backend/cookies.txt
 
 # Frontend specific
 frontend/node_modules/
