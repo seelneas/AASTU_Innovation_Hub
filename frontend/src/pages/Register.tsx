@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { GoogleLogin } from '@react-oauth/google';
 import { Eye, EyeOff, ArrowRight, ChevronRight, GraduationCap, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@/hooks/useToast';
 import signupImg from '@/assets/signup_v1.png';
+import { useAuth } from '@/context/AuthContext';
 
 export function Register() {
   const [step, setStep] = useState(1);
@@ -13,6 +15,19 @@ export function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const { addToast } = useToast();
+  const { loginWithGoogle } = useAuth();
+
+  const handleGoogleSuccess = async (credentialResponse: any) => {
+    if (credentialResponse.credential) {
+      setLoading(true);
+      const success = await loginWithGoogle(credentialResponse.credential);
+      setLoading(false);
+      if (success) {
+        addToast('success', 'Account created and logged in with Google!');
+        window.location.href = '/dashboard/student';
+      }
+    }
+  };
 
   const update = (field: string, value: string | boolean) => setForm(f => ({ ...f, [field]: value }));
 
@@ -102,6 +117,23 @@ export function Register() {
 
           {step === 1 ? (
             <div className="space-y-4">
+              <div className="mb-6">
+                <GoogleLogin
+                  onSuccess={handleGoogleSuccess}
+                  onError={() => addToast('error', 'Google Sign Up Failed')}
+                  theme="outline"
+                  width="100%"
+                  text="signup_with"
+                />
+                <div className="relative my-6">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-border" />
+                  </div>
+                  <div className="relative flex justify-center text-xs">
+                    <span className="px-3 bg-background text-muted-foreground uppercase">or register manually</span>
+                  </div>
+                </div>
+              </div>
               <div>
                 <label className="block text-sm font-medium text-foreground mb-1.5">Full Name</label>
                 <input value={form.fullName} onChange={e => update('fullName', e.target.value)} className="w-full px-4 py-2.5 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary" placeholder="Abebe Tadesse" />

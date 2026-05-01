@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
+import { GoogleLogin } from '@react-oauth/google';
 import { Eye, EyeOff, Mail, Lock, ArrowRight, GraduationCap, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@/hooks/useToast';
 import loginImg from '@/assets/login_v1.png';
@@ -11,8 +12,20 @@ export function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
-  const { login, switchRole } = useAuth();
+  const { login, loginWithGoogle, switchRole } = useAuth();
   const { addToast } = useToast();
+
+  const handleGoogleSuccess = async (credentialResponse: any) => {
+    if (credentialResponse.credential) {
+      setLoading(true);
+      const success = await loginWithGoogle(credentialResponse.credential);
+      setLoading(false);
+      if (success) {
+        addToast('success', 'Logged in with Google!');
+        window.location.href = '/dashboard/student';
+      }
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -150,6 +163,16 @@ export function Login() {
               )}
             </button>
           </form>
+
+          <div className="mt-4">
+            <GoogleLogin
+              onSuccess={handleGoogleSuccess}
+              onError={() => addToast('error', 'Google Login Failed')}
+              useOneTap
+              theme="outline"
+              width="100%"
+            />
+          </div>
 
           <div className="relative my-6">
             <div className="absolute inset-0 flex items-center">
