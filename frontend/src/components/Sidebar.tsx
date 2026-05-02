@@ -4,13 +4,14 @@ import { useAuth } from '@/context/AuthContext';
 import {
   GraduationCap, Users, LayoutDashboard, UserCheck, Briefcase,
   BarChart3, Crown, ChevronLeft, ChevronRight, Menu, X,
-  Bell, Settings, User, LogOut
+  Bell, Settings, User, LogOut, FileEdit
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const roleNavItems: Record<string, { label: string; path: string; icon: React.ElementType }[]> = {
   innovator: [
     { label: 'Dashboard', path: '/dashboard/innovator', icon: LayoutDashboard },
+    { label: 'Apply', path: '/dashboard/innovator/apply', icon: FileEdit },
     { label: 'My Startup', path: '/dashboard/innovator?tab=startup', icon: GraduationCap },
     { label: 'Documents', path: '/dashboard/innovator?tab=documents', icon: Briefcase },
     { label: 'Notifications', path: '/notifications', icon: Bell },
@@ -111,7 +112,20 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
         {navItems.map((item) => {
-          const isActive = location.pathname === item.path.split('?')[0];
+          // Compare full path including query params for accurate matching
+          const [itemPath, itemSearch] = item.path.split('?');
+          const currentPath = location.pathname;
+          const currentSearch = location.search;
+          
+          let isActive = false;
+          if (itemSearch) {
+            // Items with query params: match both pathname AND search
+            isActive = currentPath === itemPath && currentSearch === `?${itemSearch}`;
+          } else {
+            // Items without query params (like Dashboard): match pathname exactly AND no query string
+            isActive = currentPath === itemPath && !currentSearch;
+          }
+          
           return (
             <NavLink
               key={item.path}

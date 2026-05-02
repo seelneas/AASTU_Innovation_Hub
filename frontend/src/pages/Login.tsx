@@ -31,11 +31,18 @@ export function Login() {
       console.log('[Login] Attempting login with:', email, 'remember:', remember);
       const user = await login(email, password, remember);
       console.log('[Login] Login success, user role:', user.role);
-      addToast('success', 'Welcome back to AASTU IIC!');
+      
+      if (user.mustChangePassword) {
+        addToast('warning', 'Please change your temporary password to continue.');
+        navigate('/change-password', { replace: true });
+        return;
+      }
 
+      addToast('success', 'Welcome back to AASTU IIC!');
       const dashboardPath = getDashboardPath(user.role);
       console.log(`[Login] Navigating to: ${dashboardPath}`);
       navigate(dashboardPath, { replace: true });
+
     } catch (err: any) {
       console.error('[Login] ERROR during login flow:', err);
       const message = err.response?.data?.error?.message || 'Login failed. Please check your credentials.';
@@ -211,17 +218,17 @@ export function Login() {
             Sign in with Google
           </button>
 
-          <div className="relative my-6">
+          {/* <div className="relative my-6">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-dashed border-border" />
             </div>
             <div className="relative flex justify-center text-[10px] uppercase">
               <span className="px-2 bg-background text-muted-foreground tracking-widest">Test Dashboards</span>
             </div>
-          </div>
-
+          </div> */}
+          {/* 
           <div className="grid grid-cols-3 gap-2">
-            {(['student', 'mentor', 'coordinator', 'advisor', 'uil', 'vp', 'president'] as UserRole[]).map(role => (
+            {(['innovator', 'mentor', 'coordinator', 'advisor', 'uil', 'vp', 'president'] as UserRole[]).map(role => (
               <button
                 key={role}
                 onClick={() => demoLogin(role)}
@@ -230,7 +237,7 @@ export function Login() {
                 {role}
               </button>
             ))}
-          </div>
+          </div> */}
 
           <p className="text-center text-sm text-muted-foreground mt-6">
             Don't have an account?{' '}

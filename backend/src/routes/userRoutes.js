@@ -9,8 +9,13 @@ router.use(authMiddleware);
 router.get('/me', userController.getMe);
 router.put('/me', userController.updateMe);
 
+// User Management (Admin only)
+router.get('/', roleGuard(['CRD', 'UIL', 'VP', 'PRES']), userController.getAllUsers);
+router.post('/', roleGuard(['CRD', 'UIL', 'VP', 'PRES']), userController.createUser);
+
 // Example Coordinator only route
 router.get('/admin-dashboard', roleGuard(['CRD']), (req, res) => {
+
   res.json({ message: 'Welcome to the Coordinator dashboard' });
 });
 

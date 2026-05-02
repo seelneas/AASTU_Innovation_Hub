@@ -110,7 +110,11 @@ const sendPasswordResetOTP = async (email, otp) => {
         <div style="background: #f5f5f5; padding: 20px; text-align: center; font-size: 32px; font-weight: bold; letter-spacing: 5px; margin: 20px 0; border-radius: 5px; color: #d4af37;">
           ${otp}
         </div>
+        <div style="text-align: center; margin: 25px 0;">
+          <a href="${process.env.FRONTEND_URL}/reset-password?email=${email}" style="background-color: #d4af37; color: #1a237e; padding: 12px 20px; text-decoration: none; font-weight: bold; border-radius: 5px; display: inline-block;">Go to Reset Page</a>
+        </div>
         <p>This code will expire in 15 minutes. If you did not request this, please ignore this email and your password will remain unchanged.</p>
+
         <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;" />
         <p style="font-size: 12px; color: #888; text-align: center;">&copy; 2026 AASTU Innovation & Incubation Center</p>
       </div>

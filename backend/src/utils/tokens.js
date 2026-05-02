@@ -10,6 +10,7 @@ exports.generateAccessToken = (user) => {
   const jti = crypto.randomUUID();
   const token = jwt.sign(
     { 
+      id: user.id, 
       user_id: user.id, 
       email: user.email, 
       role: user.role, 

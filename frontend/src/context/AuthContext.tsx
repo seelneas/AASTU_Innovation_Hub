@@ -10,6 +10,7 @@ export interface AuthContextType {
   login: (email: string, password: string, remember: boolean) => Promise<User>;
   logout: () => Promise<void>;
   register: (userData: any) => Promise<void>;
+  switchRole: (role: UserRole) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -145,6 +146,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await authService.register(userData);
   }, []);
 
+  const switchRole = useCallback((role: UserRole) => {
+    const demoUser: User = {
+      id: 'demo',
+      name: `Demo ${role}`,
+      email: `${role}@demo.aastu.edu.et`,
+      role,
+      isVerified: true,
+    };
+    setUser(demoUser);
+    localStorage.setItem('aastu_user', JSON.stringify(demoUser));
+  }, []);
+
   return (
     <AuthContext.Provider value={{
       user,
@@ -152,7 +165,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isLoading,
       login,
       logout,
-      register
+      register,
+      switchRole
     }}>
       {children}
     </AuthContext.Provider>

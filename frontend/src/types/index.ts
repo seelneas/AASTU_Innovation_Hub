@@ -32,7 +32,9 @@ export interface User {
   college?: string;
   phone?: string;
   isVerified?: boolean;
+  mustChangePassword?: boolean;
 }
+
 
 export interface AuthResponse {
   success: boolean;

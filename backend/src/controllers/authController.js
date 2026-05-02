@@ -31,11 +31,13 @@ function buildLoginResponse(accessTokenData, refreshToken, user) {
         email: user.email,
         full_name: user.full_name,
         role: user.role,
-        is_verified: user.is_verified
+        is_verified: user.is_verified,
+        must_change_password: user.must_change_password
       }
     }
   };
 }
+
 
 exports.register = async (req, res, next) => {
   const errors = validationResult(req);
@@ -480,12 +482,13 @@ exports.refreshToken = async (req, res, next) => {
     const tokenHash = crypto.createHash('sha256').update(refresh_token).digest('hex');
 
     const result = await db.query(
-      `SELECT rt.*, u.id as uid, u.email, u.full_name, u.role, u.is_active, u.is_verified 
+      `SELECT rt.*, u.id as uid, u.email, u.full_name, u.role, u.is_active, u.is_verified, u.must_change_password 
        FROM refresh_tokens rt 
        JOIN users u ON rt.user_id = u.id 
        WHERE rt.token_hash = $1`,
       [tokenHash]
     );
+
 
     if (result.rows.length === 0) {
       return res.status(401).json({
@@ -757,9 +760,10 @@ exports.changePassword = async (req, res, next) => {
 
     await db.query('BEGIN');
     await db.query(
-      'UPDATE users SET password_hash = $1 WHERE id = $2',
+      'UPDATE users SET password_hash = $1, must_change_password = false WHERE id = $2',
       [password_hash, req.user.user_id]
     );
+
     await db.query(
       'UPDATE refresh_tokens SET is_revoked = TRUE WHERE user_id = $1',
       [req.user.user_id]

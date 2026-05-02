@@ -21,13 +21,19 @@ export function ResetPassword() {
   const [done, setDone] = useState(false);
 
   useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const emailParam = params.get('email');
+
     if (location.state?.email) {
       setEmail(location.state.email);
+    } else if (emailParam) {
+      setEmail(emailParam);
     } else {
       addToast('error', 'Please request a reset code first');
       navigate('/forgot-password');
     }
   }, [location, navigate, addToast]);
+
 
   useEffect(() => {
     if (timeLeft > 0) {

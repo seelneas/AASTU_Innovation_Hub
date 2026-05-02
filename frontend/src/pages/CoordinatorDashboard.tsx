@@ -8,6 +8,7 @@ import {
 import { StatusBadge } from '@/components/StatusBadge';
 import { cn } from '@/lib/utils';
 import { startups, competitions, budgetRequests, advisors, assessments } from '@/lib/demo-data';
+import { UserManagement } from '@/components/UserManagement';
 
 export function CoordinatorDashboard() {
   const [search, setSearch] = useState('');
@@ -24,8 +25,10 @@ export function CoordinatorDashboard() {
     { id: 'pipeline', label: 'Pipeline', icon: BarChart3 },
     { id: 'competitions', label: 'Competitions', icon: Trophy },
     { id: 'proposals', label: 'Proposals', icon: Briefcase },
-    { id: 'advisors', label: 'Advisors', icon: UserCheck }
+    { id: 'advisors', label: 'Advisors', icon: UserCheck },
+    { id: 'users', label: 'User Management', icon: Users }
   ];
+
 
   return (
     <div className="space-y-6">
@@ -219,6 +222,13 @@ export function CoordinatorDashboard() {
           </div>
         </motion.div>
       )}
+
+      {activeTab === 'users' && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+          <UserManagement />
+        </motion.div>
+      )}
     </div>
   );
 }
+
