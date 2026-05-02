@@ -1,0 +1,52 @@
+const bcrypt = require('bcrypt');
+const { Client } = require('pg');
+require('dotenv').config();
+
+async function seed() {
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL
+  });
+
+  try {
+    await client.connect();
+    console.log('Connected to database');
+
+    const passwordHash = await bcrypt.hash('Password123', 10);
+    
+    const users = [
+      { email: 'innovator@aastu.edu.et', name: 'Test Innovator', role: 'STU', college: 'ELEC', department: 'Software Engineering', phone: '+251911223344' },
+      { email: 'mentor@aastu.edu.et', name: 'Test Mentor', role: 'MTR', college: 'ELEC', department: 'Software Engineering', phone: '+251911556677' },
+      { email: 'coordinator@aastu.edu.et', name: 'Test Coordinator', role: 'CRD', college: 'ADMIN', department: 'Management', phone: '+251911889900' },
+      { email: 'advisor@aastu.edu.et', name: 'Test Advisor', role: 'ADV', college: 'ADMIN', department: 'Management', phone: '+251911889901' },
+      { email: 'uil@aastu.edu.et', name: 'Test UIL', role: 'UIL', college: 'ADMIN', department: 'Management', phone: '+251911889902' },
+      { email: 'vp@aastu.edu.et', name: 'Test VP', role: 'VP', college: 'ADMIN', department: 'Management', phone: '+251911889903' },
+      { email: 'president@aastu.edu.et', name: 'Test President', role: 'PRES', college: 'ADMIN', department: 'Management', phone: '+251911889904' },
+    ];
+
+    for (const u of users) {
+      await client.query(
+        `INSERT INTO users (email, full_name, password_hash, role, college, department, phone, is_verified, is_active) 
+         VALUES ($1, $2, $3, $4, $5, $6, $7, true, true) 
+         ON CONFLICT (email) DO UPDATE SET 
+         role = EXCLUDED.role, 
+         password_hash = EXCLUDED.password_hash,
+         college = EXCLUDED.college,
+         department = EXCLUDED.department,
+         phone = EXCLUDED.phone,
+         is_verified = true,
+         is_active = true`,
+        [u.email, u.name, passwordHash, u.role, u.college, u.department, u.phone]
+      );
+      console.log(`Seeded/Updated user: ${u.email} (${u.role})`);
+    }
+
+    console.log('\nSeed completed successfully!');
+    console.log('Password for all users: Password123');
+  } catch (err) {
+    console.error('Seed error:', err);
+  } finally {
+    await client.end();
+  }
+}
+
+seed();

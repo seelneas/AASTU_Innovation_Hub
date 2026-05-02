@@ -1,4 +1,25 @@
-export type UserRole = 'student' | 'mentor' | 'coordinator' | 'advisor' | 'uil' | 'vp' | 'president';
+export type UserRole = 'innovator' | 'mentor' | 'coordinator' | 'advisor' | 'uil' | 'vp' | 'president';
+
+// Backend Role Mapping
+export const ROLE_MAP: Record<string, UserRole> = {
+  'STU': 'innovator',
+  'MTR': 'mentor',
+  'CRD': 'coordinator',
+  'ADV': 'advisor',
+  'UIL': 'uil',
+  'VP': 'vp',
+  'PRES': 'president'
+};
+
+export const REVERSE_ROLE_MAP: Record<UserRole, string> = {
+  'innovator': 'STU',
+  'mentor': 'MTR',
+  'coordinator': 'CRD',
+  'advisor': 'ADV',
+  'uil': 'UIL',
+  'vp': 'VP',
+  'president': 'PRES'
+};
 
 export interface User {
   id: string;
@@ -8,8 +29,27 @@ export interface User {
   avatar?: string;
   department?: string;
   year?: string;
-  studentId?: string;
+  college?: string;
   phone?: string;
+  isVerified?: boolean;
+}
+
+export interface AuthResponse {
+  success: boolean;
+  message?: string;
+  data: {
+    access_token: string;
+    refresh_token: string;
+    expires_in: number;
+    token_type: string;
+    user: {
+      id: string;
+      email: string;
+      full_name: string;
+      role: string;
+      is_verified: boolean;
+    };
+  };
 }
 
 export type StartupStage = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -130,7 +170,7 @@ export interface Testimonial {
   role: string;
   company: string;
   avatar: string;
-  type: 'student' | 'mentor' | 'industry';
+  type: 'innovator' | 'mentor' | 'industry';
 }
 
 export interface NavItem {

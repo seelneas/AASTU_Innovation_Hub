@@ -1,56 +1,159 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import type { User, UserRole } from '@/types';
-import { roleUsers } from '@/lib/demo-data';
+import { ROLE_MAP } from '@/types';
+import { authService } from '@/services/authService';
 
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<boolean>;
-  logout: () => void;
-  switchRole: (role: UserRole) => void;
+  isLoading: boolean;
+  login: (email: string, password: string, remember: boolean) => Promise<User>;
+  logout: () => Promise<void>;
+  register: (userData: any) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/** Map role to the correct dashboard path */
+export function getDashboardPath(role: string): string {
+  if (!role) return '/dashboard/innovator';
+  const normalizedRole = role.toLowerCase();
+
+  const roleMap: Record<string, string> = {
+    innovator: '/dashboard/innovator',
+    stu: '/dashboard/innovator',
+    mentor: '/dashboard/mentor',
+    mtr: '/dashboard/mentor',
+    coordinator: '/dashboard/coordinator',
+    crd: '/dashboard/coordinator',
+    advisor: '/dashboard/advisor',
+    adv: '/dashboard/advisor',
+    uil: '/dashboard/uil',
+    vp: '/dashboard/vp',
+    president: '/dashboard/president',
+    pres: '/dashboard/president',
+  };
+
+  const path = roleMap[normalizedRole] || '/dashboard/innovator';
+  console.log(`[Auth] Mapping role "${role}" to path "${path}"`);
+  return path;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(() => {
-    const stored = localStorage.getItem('aastu_user');
-    return stored ? JSON.parse(stored) : null;
-  });
+  const [user, setUser] = useState<User | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const login = useCallback(async (email: string, password: string): Promise<boolean> => {
-    await new Promise(r => setTimeout(r, 800));
-    const mockUser: User = {
-      id: '1',
-      name: 'Abebe Tadesse',
-      email,
-      role: 'student',
-      avatar: '/success-1.jpg',
-      department: 'Software Engineering',
-      year: '4th Year',
-      studentId: 'SE/1234/15',
-      phone: '+251911234567'
-    };
-    setUser(mockUser);
-    localStorage.setItem('aastu_user', JSON.stringify(mockUser));
-    return true;
-  }, []);
-
-  const logout = useCallback(() => {
-    setUser(null);
-    localStorage.removeItem('aastu_user');
-  }, []);
-
-  const switchRole = useCallback((role: UserRole) => {
-    const newUser = roleUsers[role];
-    if (newUser) {
-      setUser(newUser);
-      localStorage.setItem('aastu_user', JSON.stringify(newUser));
+  const logout = useCallback(async () => {
+    try {
+      const refreshToken = localStorage.getItem('aastu_refresh_token') || sessionStorage.getItem('aastu_refresh_token');
+      if (refreshToken) {
+        await authService.logout(refreshToken);
+      }
+    } catch (error) {
+      console.error('Logout error:', error);
+    } finally {
+      setUser(null);
+      localStorage.removeItem('aastu_access_token');
+      localStorage.removeItem('aastu_refresh_token');
+      localStorage.removeItem('aastu_user');
+      sessionStorage.removeItem('aastu_access_token');
+      sessionStorage.removeItem('aastu_refresh_token');
+      sessionStorage.removeItem('aastu_user');
     }
   }, []);
 
+  // Initialize auth state from tokens (including Google OAuth callback)
+  useEffect(() => {
+    const initAuth = async () => {
+      const urlParams = new URLSearchParams(window.location.search);
+      const accessTokenParam = urlParams.get('access_token');
+      const refreshTokenParam = urlParams.get('refresh_token');
+      const roleParam = urlParams.get('role');
+
+      // Handle OAuth callback tokens in URL
+      if (accessTokenParam && refreshTokenParam) {
+        localStorage.setItem('aastu_access_token', accessTokenParam);
+        localStorage.setItem('aastu_refresh_token', refreshTokenParam);
+        // Clean URL params
+        window.history.replaceState({}, document.title, window.location.pathname);
+
+        try {
+          const userData = await authService.getMe();
+          setUser(userData);
+          localStorage.setItem('aastu_user', JSON.stringify(userData));
+          setIsLoading(false);
+          // Redirect to correct dashboard based on role
+          const role = userData.role || (roleParam ? (ROLE_MAP[roleParam] || roleParam) : 'innovator');
+          window.location.href = getDashboardPath(role);
+          return;
+        } catch (error) {
+          console.error('Failed to fetch user after OAuth:', error);
+          await logout();
+          setIsLoading(false);
+          return;
+        }
+      }
+
+      // Normal session restore - check both localStorage and sessionStorage
+      const token = localStorage.getItem('aastu_access_token') || sessionStorage.getItem('aastu_access_token');
+      if (!token) {
+        setIsLoading(false);
+        return;
+      }
+
+      try {
+        const userData = await authService.getMe();
+        setUser(userData);
+      } catch (error) {
+        console.error('Failed to restore session:', error);
+        await logout();
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    initAuth();
+  }, [logout]);
+
+  const login = useCallback(async (email: string, password: string, remember: boolean): Promise<User> => {
+    const response = await authService.login({ email, password });
+
+    const { access_token, refresh_token, user: backendUser } = response.data;
+
+    const mappedUser = authService.mapBackendUserToUser(backendUser);
+
+    console.log('[Auth] Login successful. User:', mappedUser);
+
+    setUser(mappedUser);
+    
+    const storage = remember ? localStorage : sessionStorage;
+    
+    storage.setItem('aastu_access_token', access_token);
+    storage.setItem('aastu_refresh_token', refresh_token);
+    storage.setItem('aastu_user', JSON.stringify(mappedUser));
+
+    if (remember) {
+      localStorage.setItem('aastu_remembered_email', email);
+    } else {
+      localStorage.removeItem('aastu_remembered_email');
+    }
+
+    return mappedUser;
+  }, []);
+
+  const register = useCallback(async (userData: any) => {
+    await authService.register(userData);
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ user, isAuthenticated: !!user, login, logout, switchRole }}>
+    <AuthContext.Provider value={{
+      user,
+      isAuthenticated: !!user,
+      isLoading,
+      login,
+      logout,
+      register
+    }}>
       {children}
     </AuthContext.Provider>
   );

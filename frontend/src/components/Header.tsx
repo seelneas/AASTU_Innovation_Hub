@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import type { UserRole } from '@/types';
 
 const roles: { value: UserRole; label: string }[] = [
-  { value: 'student', label: 'Student' },
+  { value: 'innovator', label: 'Innovator' },
   { value: 'mentor', label: 'Mentor' },
   { value: 'coordinator', label: 'Coordinator' },
   { value: 'advisor', label: 'Advisor' },
@@ -47,7 +47,7 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
             className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 rounded-lg text-sm font-medium text-primary hover:bg-primary/20 transition-colors"
           >
             <ShieldCheck className="w-4 h-4" />
-            <span className="hidden sm:inline">View as: {user?.role ? user.role.charAt(0).toUpperCase() + user.role.slice(1) : 'Student'}</span>
+            <span className="hidden sm:inline">View as: {user?.role ? user.role.charAt(0).toUpperCase() + user.role.slice(1) : 'Innovator'}</span>
             <ChevronDown className="w-3 h-3" />
           </button>
           {roleOpen && (

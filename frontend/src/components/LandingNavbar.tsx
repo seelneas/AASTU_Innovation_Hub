@@ -27,8 +27,7 @@ export default function LandingNavbar() {
   return (
     <>
       <nav
-        className={`fixed top-0 left-0 right-0 z-[100] h-[72px] flex items-center justify-between px-6 lg:px-12 transition-all duration-300 ${
-          scrolled || !isLanding
+        className={`fixed top-0 left-0 right-0 z-[100] h-[72px] flex items-center justify-between px-6 lg:px-12 transition-all duration-300 ${scrolled || !isLanding
             ? "bg-background/90 backdrop-blur-[12px] border-b border-border-subtle"
             : "bg-transparent"
           }`}
@@ -72,12 +71,6 @@ export default function LandingNavbar() {
               Explore Projects
             </Link>
           )}
-          <Link
-            to="/login?role=coordinator"
-            className="text-muted-foreground text-sm hover:text-primary transition-colors pr-4 border-r border-border-subtle hidden lg:inline-block"
-          >
-            Staff Portal
-          </Link>
           <Link
             to="/login"
             className="text-primary text-sm border border-primary px-4 py-2 rounded-lg hover:bg-primary/10 transition-all"

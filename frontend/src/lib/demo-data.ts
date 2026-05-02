@@ -4,16 +4,16 @@ export const demoUser: User = {
   id: '1',
   name: 'Abebe Tadesse',
   email: 'abebe.tadesse@aastu.edu.et',
-  role: 'student',
+  role: 'innovator',
   avatar: '/success-1.jpg',
   department: 'Software Engineering',
   year: '4th Year',
-  studentId: 'SE/1234/15',
+  college: 'ELEC',
   phone: '+251911234567'
 };
 
 export const roleUsers: Record<string, User> = {
-  student: { ...demoUser, role: 'student', name: 'Abebe Tadesse', department: 'Software Engineering', year: '4th Year' },
+  innovator: { ...demoUser, role: 'innovator', name: 'Abebe Tadesse', department: 'Software Engineering', year: '4th Year' },
   mentor: { ...demoUser, role: 'mentor', name: 'Dr. Selam Kebede', department: 'Computer Science', avatar: '/success-3.jpg' },
   coordinator: { ...demoUser, role: 'coordinator', name: 'Dr. Yonas Alemu', department: 'Innovation Office' },
   advisor: { ...demoUser, role: 'advisor', name: 'Prof. Hiowt Lemma', department: 'Business School' },
@@ -36,12 +36,12 @@ export const startups: Startup[] = [
 ];
 
 export const notifications: Notification[] = [
-  { id: '1', type: 'info', title: 'Idea Assessment Complete', message: 'Your AgriTech Solutions idea has been assessed. Score: 42/50.', timestamp: '2025-04-28 14:30', read: false, link: '/dashboard/student' },
-  { id: '2', type: 'success', title: 'Budget Approved', message: 'Your budget request for 35,000 ETB has been approved by UIL.', timestamp: '2025-04-26 09:15', read: false, link: '/dashboard/student' },
-  { id: '3', type: 'warning', title: 'Deadline Approaching', message: 'Competition registration closes in 2 days.', timestamp: '2025-04-27 16:00', read: true, link: '/dashboard/student' },
-  { id: '4', type: 'info', title: 'Advisor Assigned', message: 'Prof. Hiowt Lemma has been assigned as your advisor.', timestamp: '2025-04-20 11:30', read: true, link: '/dashboard/student' },
-  { id: '5', type: 'error', title: 'Document Rejected', message: 'Your prototype document needs revision. See comments.', timestamp: '2025-04-18 10:00', read: true, link: '/dashboard/student' },
-  { id: '6', type: 'success', title: 'Stage Advanced', message: 'Congratulations! You have advanced to Stage 3: Compete.', timestamp: '2025-04-15 13:45', read: false, link: '/dashboard/student' },
+  { id: '1', type: 'info', title: 'Idea Assessment Complete', message: 'Your AgriTech Solutions idea has been assessed. Score: 42/50.', timestamp: '2025-04-28 14:30', read: false, link: '/dashboard/innovator' },
+  { id: '2', type: 'success', title: 'Budget Approved', message: 'Your budget request for 35,000 ETB has been approved by UIL.', timestamp: '2025-04-26 09:15', read: false, link: '/dashboard/innovator' },
+  { id: '3', type: 'warning', title: 'Deadline Approaching', message: 'Competition registration closes in 2 days.', timestamp: '2025-04-27 16:00', read: true, link: '/dashboard/innovator' },
+  { id: '4', type: 'info', title: 'Advisor Assigned', message: 'Prof. Hiowt Lemma has been assigned as your advisor.', timestamp: '2025-04-20 11:30', read: true, link: '/dashboard/innovator' },
+  { id: '5', type: 'error', title: 'Document Rejected', message: 'Your prototype document needs revision. See comments.', timestamp: '2025-04-18 10:00', read: true, link: '/dashboard/innovator' },
+  { id: '6', type: 'success', title: 'Stage Advanced', message: 'Congratulations! You have advanced to Stage 3: Compete.', timestamp: '2025-04-15 13:45', read: false, link: '/dashboard/innovator' },
   { id: '7', type: 'info', title: 'Meeting Scheduled', message: 'Check-in meeting with Dr. Selam Kebede on May 5, 2025.', timestamp: '2025-04-29 08:00', read: false, link: '/dashboard/mentor' },
   { id: '8', type: 'warning', title: 'Assessment Overdue', message: 'PowerGrid AI assessment is 2 days overdue.', timestamp: '2025-04-28 17:00', read: false, link: '/dashboard/mentor' }
 ];
@@ -112,8 +112,8 @@ export const industryPartners: IndustryPartner[] = [
 ];
 
 export const testimonials: Testimonial[] = [
-  { id: '1', quote: 'The mentorship I received transformed my thesis into a profitable agritech startup. The structured pipeline helped me focus on what matters most.', author: 'Abebe Tadesse', role: 'Co-founder', company: 'AgriTech Solutions', avatar: '/success-1.jpg', type: 'student' },
-  { id: '2', quote: 'Seeing students evolve from idea to revenue-generating business is incredibly rewarding. AASTU IIC has created a world-class ecosystem.', author: 'Dr. Selam Kebede', role: 'Faculty Mentor', company: 'AASTU Computer Science', avatar: '/success-2.jpg', type: 'mentor' },
+  { id: '1', quote: 'The mentorship I received transformed my thesis into a profitable agritech startup. The structured pipeline helped me focus on what matters most.', author: 'Abebe Tadesse', role: 'Co-founder', company: 'AgriTech Solutions', avatar: '/success-1.jpg', type: 'innovator' },
+  { id: '2', quote: 'Seeing innovators evolve from idea to revenue-generating business is incredibly rewarding. AASTU IIC has created a world-class ecosystem.', author: 'Dr. Selam Kebede', role: 'Faculty Mentor', company: 'AASTU Computer Science', avatar: '/success-2.jpg', type: 'mentor' },
   { id: '3', quote: 'AASTU startups bring fresh innovation to the Ethiopian market. We have partnered with three graduates and look forward to more.', author: 'Kidus Mekonnen', role: 'Partnership Director', company: 'TechCorp Ethiopia', avatar: '/success-3.jpg', type: 'industry' }
 ];
 

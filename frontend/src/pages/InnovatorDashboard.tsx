@@ -13,7 +13,7 @@ import type { StartupStage } from '@/types';
 
 const stageIcons = [Upload, ClipboardCheck, FlaskConical, Trophy, Building2, TrendingUp, DollarSign, GraduationCap];
 
-export function StudentDashboard() {
+export function InnovatorDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
   const startup = startups[0]; // AgriTech Solutions
   const currentStage = startup.stage as StartupStage;

@@ -30,7 +30,7 @@ const projects = [
     title: "PayLink",
     tag: "FinTech",
     description:
-      "A peer-to-peer payment application enabling seamless money transfers between Ethiopian university students.",
+      "A peer-to-peer payment application enabling seamless money transfers between Ethiopian university innovators.",
     team: "Yonas G. & Betelhem A.",
     image: "/images/project-paylink.jpg",
   },

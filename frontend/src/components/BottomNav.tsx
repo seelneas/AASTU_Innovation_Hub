@@ -7,10 +7,10 @@ import {
 import { cn } from '@/lib/utils';
 
 const bottomNavItems: Record<string, { label: string; path: string; icon: React.ElementType }[]> = {
-  student: [
-    { label: 'Home', path: '/dashboard/student', icon: LayoutDashboard },
-    { label: 'Startup', path: '/dashboard/student?tab=startup', icon: UserCheck },
-    { label: 'Docs', path: '/dashboard/student?tab=documents', icon: Briefcase },
+  innovator: [
+    { label: 'Home', path: '/dashboard/innovator', icon: LayoutDashboard },
+    { label: 'Startup', path: '/dashboard/innovator?tab=startup', icon: UserCheck },
+    { label: 'Docs', path: '/dashboard/innovator?tab=documents', icon: Briefcase },
     { label: 'More', path: '/profile', icon: MoreHorizontal },
   ],
   mentor: [
