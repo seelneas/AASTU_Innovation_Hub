@@ -10,6 +10,7 @@ export interface AuthContextType {
   login: (email: string, password: string, remember: boolean) => Promise<User>;
   logout: () => Promise<void>;
   register: (userData: any) => Promise<void>;
+  switchRole: (role: UserRole) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -145,6 +146,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await authService.register(userData);
   }, []);
 
+  const switchRole = useCallback((role: UserRole) => {
+    setUser(prev => prev ? { ...prev, role } : null);
+    
+    // Update stored user data to persist the role switch across refreshes
+    const storedUser = localStorage.getItem('aastu_user') || sessionStorage.getItem('aastu_user');
+    if (storedUser) {
+      try {
+        const userData = JSON.parse(storedUser);
+        userData.role = role;
+        localStorage.setItem('aastu_user', JSON.stringify(userData));
+        if (sessionStorage.getItem('aastu_user')) {
+          sessionStorage.setItem('aastu_user', JSON.stringify(userData));
+        }
+      } catch (e) {
+        console.error('Failed to update stored user role:', e);
+      }
+    }
+  }, []);
+
   return (
     <AuthContext.Provider value={{
       user,
@@ -152,7 +172,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isLoading,
       login,
       logout,
-      register
+      register,
+      switchRole
     }}>
       {children}
     </AuthContext.Provider>
