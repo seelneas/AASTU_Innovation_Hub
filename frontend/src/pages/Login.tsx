@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { useAuth, getDashboardPath } from '@/context/AuthContext';
 import { Eye, EyeOff, Mail, Lock, ArrowRight, GraduationCap, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@/hooks/useToast';
+import type { UserRole } from '@/types';
 import loginImg from '@/assets/login_v1.png';
 
 export function Login() {
@@ -11,7 +12,7 @@ export function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
-  const { login } = useAuth();
+  const { login, switchRole } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
 
@@ -42,6 +43,12 @@ export function Login() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const demoLogin = (role: UserRole) => {
+    switchRole(role);
+    addToast('success', `Logged in as ${role}`);
+    window.location.href = `/dashboard/${role}`;
   };
 
   return (
@@ -181,7 +188,7 @@ export function Login() {
 
           <button
             onClick={() => window.location.href = `${import.meta.env.VITE_API_URL}/auth/google`}
-            className="w-full flex items-center justify-center gap-3 px-4 py-2.5 border border-border rounded-lg text-sm font-medium text-foreground hover:bg-muted transition-colors"
+            className="w-full flex items-center justify-center gap-3 px-4 py-2.5 border border-border rounded-lg text-sm font-medium text-foreground hover:bg-muted transition-colors mb-4"
           >
             <svg className="w-5 h-5" viewBox="0 0 24 24">
               <path
@@ -203,6 +210,27 @@ export function Login() {
             </svg>
             Sign in with Google
           </button>
+
+          <div className="relative my-6">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-dashed border-border" />
+            </div>
+            <div className="relative flex justify-center text-[10px] uppercase">
+              <span className="px-2 bg-background text-muted-foreground tracking-widest">Test Dashboards</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {(['student', 'mentor', 'coordinator', 'advisor', 'uil', 'vp', 'president'] as UserRole[]).map(role => (
+              <button
+                key={role}
+                onClick={() => demoLogin(role)}
+                className="px-2 py-1.5 text-[10px] border border-primary/30 text-primary/70 rounded-md hover:bg-primary/5 hover:border-primary transition-all capitalize"
+              >
+                {role}
+              </button>
+            ))}
+          </div>
 
           <p className="text-center text-sm text-muted-foreground mt-6">
             Don't have an account?{' '}
