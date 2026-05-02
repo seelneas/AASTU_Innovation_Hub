@@ -9,10 +9,10 @@ import {
 import { cn } from '@/lib/utils';
 
 const roleNavItems: Record<string, { label: string; path: string; icon: React.ElementType }[]> = {
-  student: [
-    { label: 'Dashboard', path: '/dashboard/student', icon: LayoutDashboard },
-    { label: 'My Startup', path: '/dashboard/student?tab=startup', icon: GraduationCap },
-    { label: 'Documents', path: '/dashboard/student?tab=documents', icon: Briefcase },
+  innovator: [
+    { label: 'Dashboard', path: '/dashboard/innovator', icon: LayoutDashboard },
+    { label: 'My Startup', path: '/dashboard/innovator?tab=startup', icon: GraduationCap },
+    { label: 'Documents', path: '/dashboard/innovator?tab=documents', icon: Briefcase },
     { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
   mentor: [
@@ -62,12 +62,12 @@ const roleNavItems: Record<string, { label: string; path: string; icon: React.El
 };
 
 const roleLabels: Record<string, string> = {
-  student: 'Student', mentor: 'Mentor', coordinator: 'Coordinator',
+  innovator: 'Innovator', mentor: 'Mentor', coordinator: 'Coordinator',
   advisor: 'Advisor', uil: 'UIL Manager', vp: 'VP Academic', president: 'President'
 };
 
 const roleColors: Record<string, string> = {
-  student: 'bg-blue-100 text-blue-700',
+  innovator: 'bg-blue-100 text-blue-700',
   mentor: 'bg-amber-100 text-amber-700',
   coordinator: 'bg-primary/10 text-primary',
   advisor: 'bg-purple-100 text-purple-700',

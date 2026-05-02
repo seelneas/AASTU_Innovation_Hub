@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { AuthProvider, useAuth, getDashboardPath } from '@/context/AuthContext';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { Landing } from '@/pages/Landing';
 import { Login } from '@/pages/Login';
@@ -7,7 +7,7 @@ import { Register } from '@/pages/Register';
 import { ForgotPassword } from '@/pages/ForgotPassword';
 import { ResetPassword } from '@/pages/ResetPassword';
 import { ProjectsPage } from '@/pages/ProjectsPage';
-import { StudentDashboard } from '@/pages/StudentDashboard';
+import { InnovatorDashboard } from '@/pages/InnovatorDashboard';
 import { MentorDashboard } from '@/pages/MentorDashboard';
 import { CoordinatorDashboard } from '@/pages/CoordinatorDashboard';
 import { AdvisorDashboard } from '@/pages/AdvisorDashboard';
@@ -18,20 +18,77 @@ import { Profile } from '@/pages/Profile';
 import { Settings } from '@/pages/Settings';
 import { Notifications } from '@/pages/Notifications';
 import { Unauthorized } from '@/pages/Unauthorized';
-import { useToast } from '@/hooks/useToast';
+import { VerifyOTP } from '@/pages/VerifyOTP';
+import { ToastProvider } from '@/context/ToastContext';
 import { ToastContainer } from '@/components/Toast';
 import type { UserRole } from '@/types';
+import { useToast } from './hooks/useToast';
 
 function ProtectedRoute({ children, allowedRoles }: { children: React.ReactNode; allowedRoles?: UserRole[] }) {
-  const { isAuthenticated, user } = useAuth();
-  if (!isAuthenticated) return <Navigate to="/login" replace />;
-  if (allowedRoles && user && !allowedRoles.includes(user.role)) return <Navigate to="/unauthorized" replace />;
+  const { isAuthenticated, user, isLoading } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  console.log('[ProtectedRoute] Check:', { isAuthenticated, role: user?.role, allowedRoles });
+
+  if (!isAuthenticated) {
+    console.log('[ProtectedRoute] Not authenticated, redirecting to /login');
+    return <Navigate to="/login" replace />;
+  }
+
+  if (allowedRoles && user && !allowedRoles.includes(user.role)) {
+    console.log(`[ProtectedRoute] Role mismatch: ${user.role} not in ${allowedRoles}, redirecting to /unauthorized`);
+    return <Navigate to="/unauthorized" replace />;
+  }
+
   return <>{children}</>;
 }
 
-function AppRoutes() {
-  const { toasts, removeToast } = useToast();
+/** Redirect authenticated users to their correct dashboard */
+function AuthRedirect() {
+  const { isAuthenticated, user, isLoading } = useAuth();
 
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (isAuthenticated && user) {
+    return <Navigate to={getDashboardPath(user.role)} replace />;
+  }
+
+  return <Navigate to="/login" replace />;
+}
+
+/** Google OAuth callback handler — tokens are picked up by AuthContext's useEffect */
+function AuthCallback() {
+  const { isLoading } = useAuth();
+
+  // AuthContext's initAuth will handle the tokens from URL params and redirect
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="text-center">
+          <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+          <p className="text-muted-foreground">Completing sign in...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return <Navigate to="/login" replace />;
+}
+
+function AppRoutes() {
   return (
     <>
       <Routes>
@@ -39,21 +96,28 @@ function AppRoutes() {
         <Route path="/" element={<Landing />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/verify-otp" element={<VerifyOTP />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:id" element={<ProjectsPage />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password/:token" element={<ResetPassword />} />
         <Route path="/unauthorized" element={<Unauthorized />} />
 
-        {/* Dashboard Routes */}
+        {/* OAuth callback route */}
+        <Route path="/auth/callback" element={<AuthCallback />} />
+
+        {/* Dashboard redirect — sends user to their role-specific dashboard */}
+        <Route path="/dashboard" element={<AuthRedirect />} />
+
+        {/* Role-specific Dashboard Routes */}
         <Route element={<DashboardLayout />}>
-          <Route path="/dashboard/student" element={<ProtectedRoute><StudentDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/mentor" element={<ProtectedRoute><MentorDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/coordinator" element={<ProtectedRoute><CoordinatorDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/advisor" element={<ProtectedRoute><AdvisorDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/uil" element={<ProtectedRoute><UILDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/vp" element={<ProtectedRoute><VPDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/president" element={<ProtectedRoute><PresidentDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/innovator" element={<ProtectedRoute allowedRoles={['innovator']}><InnovatorDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/mentor" element={<ProtectedRoute allowedRoles={['mentor']}><MentorDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/coordinator" element={<ProtectedRoute allowedRoles={['coordinator']}><CoordinatorDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/advisor" element={<ProtectedRoute allowedRoles={['advisor']}><AdvisorDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/uil" element={<ProtectedRoute allowedRoles={['uil']}><UILDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/vp" element={<ProtectedRoute allowedRoles={['vp']}><VPDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/president" element={<ProtectedRoute allowedRoles={['president']}><PresidentDashboard /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
           <Route path="/notifications" element={<ProtectedRoute><Notifications /></ProtectedRoute>} />
@@ -62,18 +126,25 @@ function AppRoutes() {
         {/* Fallback */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
     </>
   );
 }
 
+function GlobalToasts() {
+  const { toasts, removeToast } = useToast();
+  return <ToastContainer toasts={toasts} removeToast={removeToast} />;
+}
+
 function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
-    </AuthProvider>
+    <ToastProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <AppRoutes />
+          <GlobalToasts />
+        </BrowserRouter>
+      </AuthProvider>
+    </ToastProvider>
   );
 }
 

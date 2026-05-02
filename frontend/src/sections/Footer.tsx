@@ -4,7 +4,7 @@ import { Mail, Phone, MapPin } from "lucide-react";
 const footerLinks = {
   Platform: ["Home", "Projects", "Programs", "About Us"],
   Resources: [
-    "Student Guide",
+    "Innovator Guide",
     "Coordinator Portal",
     "API Documentation",
     "Privacy Policy",

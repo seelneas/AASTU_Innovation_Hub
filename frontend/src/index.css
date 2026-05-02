@@ -81,4 +81,55 @@
   html {
     scroll-behavior: smooth;
   }
+
+  /* ===== INPUT VISIBILITY FIX ===== */
+  /* Ensure all form inputs are visible on dark backgrounds */
+  input,
+  textarea,
+  select {
+    color: hsl(var(--foreground));
+    background-color: hsl(var(--card));
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: hsl(var(--muted-foreground));
+    opacity: 0.6;
+  }
+
+  /* Select dropdown arrow color fix */
+  select {
+    color: hsl(var(--foreground));
+    background-color: hsl(var(--card));
+  }
+
+  select option {
+    color: hsl(var(--foreground));
+    background-color: hsl(var(--card));
+  }
+
+  /* Autofill styling fix for dark theme */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 30px hsl(var(--card)) inset !important;
+    -webkit-text-fill-color: hsl(var(--foreground)) !important;
+    caret-color: hsl(var(--foreground));
+    transition: background-color 5000s ease-in-out 0s;
+  }
+
+  /* Checkbox styling */
+  input[type="checkbox"] {
+    accent-color: hsl(var(--primary));
+  }
+
+  /* Focus ring styling */
+  input:focus,
+  textarea:focus,
+  select:focus {
+    outline: none;
+    border-color: hsl(var(--primary));
+    box-shadow: 0 0 0 2px hsl(var(--primary) / 0.3);
+  }
 }

@@ -23,7 +23,7 @@ export function PresidentDashboard() {
     { label: 'Startups Graduated', value: '47', icon: GraduationCap, color: 'bg-primary/10 text-primary' },
     { label: 'Profit to University', value: '280K', sub: 'ETB (10%)', icon: DollarSign, color: 'bg-amber-100 text-amber-700' },
     { label: 'Jobs Created', value: '156', icon: Users, color: 'bg-blue-100 text-blue-700' },
-    { label: 'Student Entrepreneurs', value: '312', icon: TrendingUp, color: 'bg-purple-100 text-purple-700' }
+    { label: 'Innovator Entrepreneurs', value: '312', icon: TrendingUp, color: 'bg-purple-100 text-purple-700' }
   ];
 
   const stories = [

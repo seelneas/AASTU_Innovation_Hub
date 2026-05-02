@@ -47,7 +47,7 @@ const allProjects = [
     tag: "FinTech",
     stage: "Graduation",
     description:
-      "A peer-to-peer payment application enabling seamless money transfers between Ethiopian university students.",
+      "A peer-to-peer payment application enabling seamless money transfers between Ethiopian university innovators.",
     team: "Yonas G. & Betelhem A.",
     image: "/images/project-paylink.jpg",
     funding: "$25,000",
@@ -67,7 +67,7 @@ const allProjects = [
     funding: "$12,000",
     tech: ["React", "Django", "PostgreSQL"],
     fullDescription:
-      "LearnCore is an adaptive LMS designed specifically for the Ethiopian STEM curriculum. Its offline-first architecture ensures students can access content even with intermittent internet connectivity. The platform includes interactive simulations, progress tracking, and AI-powered study recommendations.",
+      "LearnCore is an adaptive LMS designed specifically for the Ethiopian STEM curriculum. Its offline-first architecture ensures innovators can access content even with intermittent internet connectivity. The platform includes interactive simulations, progress tracking, and AI-powered study recommendations.",
   },
 ];
 

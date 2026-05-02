@@ -99,7 +99,7 @@ export default function PlatformMetrics() {
       suffix: "M",
       label: "Funding Raised",
       context:
-        "Total capital deployed to student-founded ventures since launch.",
+        "Total capital deployed to innovator-founded ventures since launch.",
     },
     {
       value: "48",
@@ -111,7 +111,7 @@ export default function PlatformMetrics() {
       value: "1,200+",
       numericValue: 1200,
       suffix: "+",
-      label: "Student Applicants",
+      label: "Innovator Applicants",
       context: "Aspiring entrepreneurs who have submitted ideas to the Hub.",
     },
   ];
