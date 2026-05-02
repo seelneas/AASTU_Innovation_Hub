@@ -211,7 +211,7 @@ export function Login() {
             Sign in with Google
           </button>
 
-          <div className="relative my-6">
+          {/* <div className="relative my-6">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-dashed border-border" />
             </div>
@@ -230,7 +230,7 @@ export function Login() {
                 {role}
               </button>
             ))}
-          </div>
+          </div> */}
 
           <p className="text-center text-sm text-muted-foreground mt-6">
             Don't have an account?{' '}
