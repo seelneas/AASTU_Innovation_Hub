@@ -146,24 +146,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await authService.register(userData);
   }, []);
 
-  const switchRole = useCallback((role: UserRole) => {
-    setUser(prev => prev ? { ...prev, role } : null);
-    
-    // Update stored user data to persist the role switch across refreshes
-    const storedUser = localStorage.getItem('aastu_user') || sessionStorage.getItem('aastu_user');
-    if (storedUser) {
-      try {
-        const userData = JSON.parse(storedUser);
-        userData.role = role;
-        localStorage.setItem('aastu_user', JSON.stringify(userData));
-        if (sessionStorage.getItem('aastu_user')) {
-          sessionStorage.setItem('aastu_user', JSON.stringify(userData));
-        }
-      } catch (e) {
-        console.error('Failed to update stored user role:', e);
-      }
+ const switchRole = useCallback((role: UserRole) => {
+  setUser(prev => prev ? { ...prev, role } : null);
+
+  const storage = localStorage.getItem('aastu_user')
+    ? localStorage
+    : sessionStorage;
+
+  const storedUser = storage.getItem('aastu_user');
+
+  if (storedUser) {
+    try {
+      const userData = JSON.parse(storedUser);
+      userData.role = role;
+      storage.setItem('aastu_user', JSON.stringify(userData));
+    } catch (e) {
+      console.error('Failed to update stored user role:', e);
     }
-  }, []);
+  }
+}, []);
+
 
   return (
     <AuthContext.Provider value={{

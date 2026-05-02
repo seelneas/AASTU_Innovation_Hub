@@ -40,8 +40,12 @@ app.use(cookieParser());
 app.use(morgan('dev'));
 
 // JSON and URL parsing
-app.use(express.json({ limit: '10kb' })); // Limit body size for security
-app.use(express.urlencoded({ extended: true, limit: '10kb' }));
+app.use(express.json({ limit: '5mb' })); 
+app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+
+// Serve uploaded files
+const path = require('path');
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 // Passport Initialization
 const passport = require('./config/passport');
@@ -55,6 +59,9 @@ app.get('/health', (req, res) => {
 // API Routes
 app.use('/api/v1/auth', require('./routes/authRoutes'));
 app.use('/api/v1/users', require('./routes/userRoutes'));
+app.use('/api/v1/applications', require('./routes/applicationRoutes'));
+app.use('/api/v1/notifications', require('./routes/notificationRoutes'));
+app.use('/api/v1/documents', require('./routes/documentRoutes'));
 
 // 404 Handler
 app.use((req, res) => {

@@ -8,6 +8,7 @@ import { ForgotPassword } from '@/pages/ForgotPassword';
 import { ResetPassword } from '@/pages/ResetPassword';
 import { ProjectsPage } from '@/pages/ProjectsPage';
 import { InnovatorDashboard } from '@/pages/InnovatorDashboard';
+import { InnovationApplication } from '@/pages/InnovationApplication';
 import { MentorDashboard } from '@/pages/MentorDashboard';
 import { CoordinatorDashboard } from '@/pages/CoordinatorDashboard';
 import { AdvisorDashboard } from '@/pages/AdvisorDashboard';
@@ -19,7 +20,9 @@ import { Settings } from '@/pages/Settings';
 import { Notifications } from '@/pages/Notifications';
 import { Unauthorized } from '@/pages/Unauthorized';
 import { VerifyOTP } from '@/pages/VerifyOTP';
+import { ForceChangePassword } from '@/pages/ForceChangePassword';
 import { ToastProvider } from '@/context/ToastContext';
+
 import { ToastContainer } from '@/components/Toast';
 import type { UserRole } from '@/types';
 import { useToast } from './hooks/useToast';
@@ -42,6 +45,11 @@ function ProtectedRoute({ children, allowedRoles }: { children: React.ReactNode;
     return <Navigate to="/login" replace />;
   }
 
+  if (user?.mustChangePassword && window.location.pathname !== '/change-password') {
+    return <Navigate to="/change-password" replace />;
+  }
+
+
   if (allowedRoles && user && !allowedRoles.includes(user.role)) {
     console.log(`[ProtectedRoute] Role mismatch: ${user.role} not in ${allowedRoles}, redirecting to /unauthorized`);
     return <Navigate to="/unauthorized" replace />;
@@ -63,8 +71,12 @@ function AuthRedirect() {
   }
 
   if (isAuthenticated && user) {
+    if (user.mustChangePassword) {
+      return <Navigate to="/change-password" replace />;
+    }
     return <Navigate to={getDashboardPath(user.role)} replace />;
   }
+
 
   return <Navigate to="/login" replace />;
 }
@@ -100,8 +112,12 @@ function AppRoutes() {
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:id" element={<ProjectsPage />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/reset-password/:token" element={<ResetPassword />} />
+
         <Route path="/unauthorized" element={<Unauthorized />} />
+        <Route path="/change-password" element={<ProtectedRoute><ForceChangePassword /></ProtectedRoute>} />
+
 
         {/* OAuth callback route */}
         <Route path="/auth/callback" element={<AuthCallback />} />
@@ -112,6 +128,7 @@ function AppRoutes() {
         {/* Role-specific Dashboard Routes */}
         <Route element={<DashboardLayout />}>
           <Route path="/dashboard/innovator" element={<ProtectedRoute allowedRoles={['innovator']}><InnovatorDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/innovator/apply" element={<ProtectedRoute allowedRoles={['innovator']}><InnovationApplication /></ProtectedRoute>} />
           <Route path="/dashboard/mentor" element={<ProtectedRoute allowedRoles={['mentor']}><MentorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/coordinator" element={<ProtectedRoute allowedRoles={['coordinator']}><CoordinatorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/advisor" element={<ProtectedRoute allowedRoles={['advisor']}><AdvisorDashboard /></ProtectedRoute>} />

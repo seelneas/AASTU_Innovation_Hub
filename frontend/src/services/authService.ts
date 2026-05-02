@@ -11,7 +11,9 @@ const mapBackendUserToUser = (backendUser: any): User => ({
   department: backendUser.department,
   college: backendUser.college,
   phone: backendUser.phone,
+  mustChangePassword: backendUser.must_change_password,
 });
+
 
 export const authService = {
   async login(credentials: { email: string; password: string }): Promise<AuthResponse> {
@@ -63,5 +65,11 @@ export const authService = {
     return mapBackendUserToUser(response.data.data);
   },
 
+  async changePassword(data: any): Promise<any> {
+    const response = await api.post('/auth/change-password', data);
+    return response.data;
+  },
+
   mapBackendUserToUser,
+
 };

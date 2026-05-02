@@ -125,3 +125,5 @@ dist/
 
 # MacOS files
 .DS_Store
+
+uploads/
