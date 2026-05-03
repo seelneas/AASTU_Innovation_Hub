@@ -175,6 +175,11 @@ export const applicationService = {
     return response.data.data;
   },
 
+  async getAllApplications(status?: string): Promise<{ data: ApplicationSummary[], pagination: any }> {
+    const response = await api.get('/applications', { params: { status } });
+    return response.data;
+  },
+
   async getApplication(id: string): Promise<ApplicationDetail> {
     const response = await api.get(`/applications/${id}`);
     return response.data.data;

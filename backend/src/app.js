@@ -60,6 +60,10 @@ app.get('/health', (req, res) => {
 app.use('/api/v1/auth', require('./routes/authRoutes'));
 app.use('/api/v1/users', require('./routes/userRoutes'));
 app.use('/api/v1/applications', require('./routes/applicationRoutes'));
+app.use('/api/v1/projects', require('./routes/projectRoutes'));
+app.use('/api/v1/evaluations', require('./routes/evaluationRoutes'));
+app.use('/api/v1/competitions', require('./routes/competitionRoutes'));
+app.use('/api/v1/finance', require('./routes/financeRoutes'));
 app.use('/api/v1/notifications', require('./routes/notificationRoutes'));
 app.use('/api/v1/documents', require('./routes/documentRoutes'));
 
