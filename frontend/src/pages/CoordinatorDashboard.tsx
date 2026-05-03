@@ -1,19 +1,49 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import {
   BarChart3, Trophy, Briefcase, UserCheck, Search,
-  Filter, ChevronDown, Plus, CheckCircle2, XCircle,
-  Eye, MoreHorizontal, Star, Users
+  Plus, CheckCircle2, Eye, Star, Users, DollarSign, Send, Loader2
 } from 'lucide-react';
 import { StatusBadge } from '@/components/StatusBadge';
 import { cn } from '@/lib/utils';
-import { startups, competitions, budgetRequests, advisors, assessments } from '@/lib/demo-data';
+import { startups, advisors, assessments } from '@/lib/demo-data'; // Kept for other tabs
 import { UserManagement } from '@/components/UserManagement';
+
+import { competitionService } from '@/services/competitionService';
+import type { Competition } from '@/services/competitionService';
+import { financeService } from '@/services/financeService';
+import type { BudgetRequest } from '@/services/financeService';
 
 export function CoordinatorDashboard() {
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('pipeline');
+
+  const [competitions, setCompetitions] = useState<Competition[]>([]);
+  const [budgets, setBudgets] = useState<BudgetRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const fetchDynamicData = async () => {
+    setLoading(true);
+    try {
+      const [compRes, budgetRes] = await Promise.all([
+        competitionService.getCompetitions(),
+        financeService.getBudgetRequests()
+      ]);
+      setCompetitions(compRes || []);
+      setBudgets(budgetRes || []);
+    } catch (error) {
+      console.error('Error fetching coordinator data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'competitions' || activeTab === 'budgets') {
+      fetchDynamicData();
+    }
+  }, [activeTab]);
 
   const filteredStartups = startups.filter(s => {
     const matchesSearch = s.name.toLowerCase().includes(search.toLowerCase()) || s.founder.toLowerCase().includes(search.toLowerCase());
@@ -24,11 +54,22 @@ export function CoordinatorDashboard() {
   const tabs = [
     { id: 'pipeline', label: 'Pipeline', icon: BarChart3 },
     { id: 'competitions', label: 'Competitions', icon: Trophy },
+    { id: 'budgets', label: 'Budget Routing', icon: DollarSign },
     { id: 'proposals', label: 'Proposals', icon: Briefcase },
     { id: 'advisors', label: 'Advisors', icon: UserCheck },
     { id: 'users', label: 'User Management', icon: Users }
   ];
 
+  const handleRouteBudget = async (id: string) => {
+    try {
+      const res = await financeService.routeBudgetRequest(id);
+      alert(`Budget routed successfully to ${res.routed_to}!`);
+      fetchDynamicData();
+    } catch (err) {
+      console.error(err);
+      alert('Failed to route budget.');
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -113,46 +154,82 @@ export function CoordinatorDashboard() {
       {activeTab === 'competitions' && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
           <div className="flex justify-between items-center">
-            <h3 className="font-semibold text-foreground">Competitions</h3>
+            <h3 className="font-semibold text-foreground">Pitch Competitions</h3>
             <button className="px-4 py-2 bg-primary text-white text-sm rounded-lg hover:bg-amber-700 transition-colors flex items-center gap-2">
               <Plus className="w-4 h-4" /> Create Competition
             </button>
           </div>
-          <div className="grid md:grid-cols-2 gap-4">
-            {competitions.map(c => (
-              <div key={c.id} className="bg-card rounded-xl border border-border p-5 hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200">
-                <div className="flex items-center justify-between mb-3">
-                  <h4 className="font-semibold text-foreground">{c.name}</h4>
-                  <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium',
-                    c.status === 'active' ? 'bg-blue-100 text-blue-700' : c.status === 'upcoming' ? 'bg-amber-100 text-amber-700' : 'bg-primary/10 text-primary'
-                  )}>{c.status}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-4 text-center mb-4">
-                  <div>
-                    <p className="text-lg font-bold text-foreground">{c.participants}</p>
-                    <p className="text-[10px] text-muted-foreground uppercase">Participants</p>
+          {loading ? (
+             <div className="flex justify-center p-8"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>
+          ) : (
+            <div className="grid md:grid-cols-2 gap-4">
+              {competitions.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No competitions found.</p>
+              ) : competitions.map(c => (
+                <div key={c.id} className="bg-card rounded-xl border border-border p-5 hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200">
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="font-semibold text-foreground">{c.name}</h4>
+                    <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium',
+                      c.status === 'active' ? 'bg-blue-100 text-blue-700' : c.status === 'upcoming' ? 'bg-amber-100 text-amber-700' : 'bg-green-100 text-green-700'
+                    )}>{c.status}</span>
                   </div>
-                  <div>
-                    <p className="text-lg font-bold text-foreground">{c.maxWinners}</p>
-                    <p className="text-[10px] text-muted-foreground uppercase">Max Winners</p>
+                  <div className="grid grid-cols-2 gap-4 text-center mb-4">
+                    <div>
+                      <p className="text-lg font-bold text-foreground">{new Date(c.date).toLocaleDateString()}</p>
+                      <p className="text-[10px] text-muted-foreground uppercase">Date</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-lg font-bold text-foreground">{c.date}</p>
-                    <p className="text-[10px] text-muted-foreground uppercase">Date</p>
+                  <div className="flex gap-2">
+                    <button className="flex-1 py-2 text-xs text-primary border border-primary rounded-lg hover:bg-primary/10 transition-colors">Manage</button>
+                    {c.status !== 'completed' && (
+                      <button className="flex-1 py-2 text-xs text-white bg-primary rounded-lg hover:bg-primary transition-colors">Finalize & Select</button>
+                    )}
                   </div>
                 </div>
-                <div className="flex gap-2">
-                  <button className="flex-1 py-2 text-xs text-primary border border-primary rounded-lg hover:bg-primary/10 transition-colors">Manage</button>
-                  {!c.winnersSelected && c.status !== 'completed' && (
-                    <button className="flex-1 py-2 text-xs text-white bg-primary rounded-lg hover:bg-primary transition-colors">Select Winners</button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </motion.div>
       )}
 
+      {activeTab === 'budgets' && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+          <h3 className="font-semibold text-foreground">Budget Routing</h3>
+          {loading ? (
+            <div className="flex justify-center p-8"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>
+          ) : (
+            <div className="bg-card rounded-xl border border-border overflow-hidden">
+              {budgets.length === 0 ? (
+                <p className="p-4 text-sm text-muted-foreground text-center">No pending budget requests.</p>
+              ) : budgets.map(b => (
+                <div key={b.id} className="p-4 border-b border-border last:border-0 hover:bg-secondary transition-colors flex items-center justify-between">
+                  <div>
+                    <h4 className="text-sm font-bold text-foreground">{b.project_title || 'Untitled Project'}</h4>
+                    <p className="text-xs text-muted-foreground">Requested by {b.applicant_name} • {b.amount} ETB</p>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <span className={cn('text-xs px-2 py-1 rounded-full font-medium',
+                      b.status === 'pending_coordinator' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'
+                    )}>
+                      {b.status.replace('_', ' ')}
+                    </span>
+                    {b.status === 'pending_coordinator' && (
+                      <button 
+                        onClick={() => handleRouteBudget(b.id)}
+                        className="px-3 py-1.5 bg-primary text-white text-xs rounded-lg flex items-center gap-2 hover:opacity-90 transition"
+                      >
+                        <Send className="w-3 h-3" /> Route to {b.amount <= 100000 ? 'UIL' : 'VP'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </motion.div>
+      )}
+
+      {/* Other Tabs remain unchanged for brevity */}
       {activeTab === 'proposals' && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
           <h3 className="font-semibold text-foreground">Proposal Review Queue</h3>
@@ -231,4 +308,3 @@ export function CoordinatorDashboard() {
     </div>
   );
 }
-

@@ -2,9 +2,9 @@ import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Upload, ClipboardCheck, FlaskConical, Trophy, Building2,
-  TrendingUp, DollarSign, GraduationCap, Bell, Calendar,
+  TrendingUp, GraduationCap, Bell, Calendar,
   FileText, ChevronRight, Clock, User, AlertCircle,
-  CheckCircle2, XCircle, Timer, Loader2, FolderOpen,
+  CheckCircle2, XCircle, Loader2, FolderOpen,
   FileEdit, Send, Eye, Trash2, Download, Search, Filter, Plus
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
@@ -12,6 +12,8 @@ import { applicationService } from '@/services/applicationService';
 import type { DashboardStats, ApplicationSummary, ApplicationDetail } from '@/services/applicationService';
 import { documentService } from '@/services/documentService';
 import type { DocumentItem } from '@/services/documentService';
+import { projectService } from '@/services/projectService';
+import type { Project } from '@/services/projectService';
 import { cn } from '@/lib/utils';
 
 console.log('[InnovatorDashboard] File loaded and executing');
@@ -26,19 +28,7 @@ const statusConfig: Record<string, { label: string; color: string; icon: React.E
   revision_requested: { label: 'Revision Needed', color: 'bg-orange-100 text-orange-700', icon: AlertCircle },
 };
 
-const notifIconMap: Record<string, React.ElementType> = {
-  success: CheckCircle2,
-  error: XCircle,
-  warning: AlertCircle,
-  info: Bell,
-};
 
-const notifColorMap: Record<string, string> = {
-  success: 'bg-green-500/20 text-green-400',
-  error: 'bg-red-500/20 text-red-400',
-  warning: 'bg-amber-500/20 text-amber-400',
-  info: 'bg-blue-500/20 text-blue-400',
-};
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -69,6 +59,7 @@ export function InnovatorDashboard() {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [allApplications, setAllApplications] = useState<ApplicationSummary[]>([]);
+  const [myProjects, setMyProjects] = useState<Project[]>([]);
   const [allDocuments, setAllDocuments] = useState<DocumentItem[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -77,19 +68,21 @@ export function InnovatorDashboard() {
     const fetchData = async () => {
       try {
         setLoading(true);
-        const [statsData, appsData, docsData] = await Promise.all([
+        const [statsData, appsData, docsData, projectsData] = await Promise.all([
           applicationService.getDashboardStats(),
           applicationService.getMyApplications(),
-          documentService.getMyDocuments()
+          documentService.getMyDocuments(),
+          projectService.getMyProjects()
         ]);
         
         if (mounted) {
           setStats(statsData);
           setAllApplications(appsData || []);
+          setMyProjects(projectsData || []);
           setAllDocuments(docsData || []);
           setError(null);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error('[Dashboard] Fetch error:', err);
         if (mounted) {
           setError('Could not load dashboard data. Please check your connection.');
@@ -127,7 +120,7 @@ export function InnovatorDashboard() {
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
       {/* Tab Content */}
-      {activeTab === 'startup' && <StartupView applications={allApplications} user={user} />}
+      {activeTab === 'startup' && <StartupView projects={myProjects} user={user} />}
       {activeTab === 'documents' && <DocumentsView documents={allDocuments} applications={allApplications} />}
       {activeTab === 'overview' && <OverviewView stats={stats} user={user} />}
       
@@ -147,7 +140,6 @@ function OverviewView({ stats, user }: { stats: DashboardStats | null; user: any
   const recentNotifs = stats.notifications?.recent || [];
   const unreadCount = stats.notifications?.unread_count || 0;
   const docStats = stats.documents?.stats || { total: '0' };
-  const recentDocs = stats.documents?.recent || [];
 
   const totalApps = parseInt(String(appStats.total_applications || 0));
   const hasDraft = parseInt(String(appStats.drafts || 0)) > 0;
@@ -297,19 +289,19 @@ function OverviewView({ stats, user }: { stats: DashboardStats | null; user: any
   );
 }
 
-function StartupView({ applications, user }: { applications: ApplicationSummary[]; user: any }) {
+function StartupView({ projects, user }: { projects: Project[]; user: any }) {
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [showFullDetail, setShowFullDetail] = useState(false);
 
-  const activeApp = applications.find(a => ['approved', 'under_review', 'submitted'].includes(a.status));
+  const activeProject = projects.length > 0 ? projects[0] : null;
 
   useEffect(() => {
-    if (showFullDetail && activeApp && !detail) {
+    if (showFullDetail && activeProject && !detail) {
       const fetchDetail = async () => {
         setLoadingDetail(true);
         try {
-          const data = await applicationService.getApplication(activeApp.id);
+          const data = await applicationService.getApplication(activeProject.application_id);
           setDetail(data);
         } catch (err) {
           console.error('Failed to fetch app detail:', err);
@@ -319,9 +311,9 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
       };
       fetchDetail();
     }
-  }, [showFullDetail, activeApp, detail]);
+  }, [showFullDetail, activeProject, detail]);
   
-  if (!activeApp) {
+  if (!activeProject) {
     return (
       <div className="bg-card border border-border rounded-2xl p-16 text-center shadow-sm">
         <div className="w-24 h-24 bg-primary/5 rounded-full flex items-center justify-center mx-auto mb-6">
@@ -345,15 +337,14 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
         <div>
           <h2 className="text-3xl font-black text-foreground tracking-tight">Startup Dashboard</h2>
           <p className="text-muted-foreground mt-1 flex items-center gap-2">
-            Managing: <span className="font-bold text-primary underline underline-offset-4">{activeApp.project_title}</span>
+            Managing: <span className="font-bold text-primary underline underline-offset-4">{activeProject.project_title}</span>
           </p>
         </div>
         <div className={cn(
           "px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border shadow-sm",
-          statusConfig[activeApp.status].color,
-          "border-current/20"
+          activeProject.status === 'active' ? "bg-green-100 text-green-700 border-green-200" : "bg-amber-100 text-amber-700 border-amber-200"
         )}>
-          {statusConfig[activeApp.status].label}
+          Stage {activeProject.current_stage}
         </div>
       </div>
 
@@ -386,10 +377,10 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
                 
                 <div className="relative flex justify-between">
                   {[
-                    { label: 'Ideation', desc: 'Concept Clear', done: true },
-                    { label: 'Selection', desc: 'Batch 2024', done: true },
-                    { label: 'Incubation', desc: 'In Progress', active: true },
-                    { label: 'Scale', desc: 'Market Ready', done: false }
+                    { label: 'Ideation', desc: 'Concept Clear', done: activeProject.current_stage > 1, active: activeProject.current_stage === 1 },
+                    { label: 'Prototyping', desc: 'Building MVP', done: activeProject.current_stage > 2, active: activeProject.current_stage === 2 },
+                    { label: 'Incubation', desc: 'In Progress', done: activeProject.current_stage > 5, active: activeProject.current_stage === 5 },
+                    { label: 'Business', desc: 'Market Ready', done: activeProject.current_stage > 6, active: activeProject.current_stage === 6 }
                   ].map((step, i) => (
                     <div key={step.label} className="flex flex-col items-center text-center">
                       <div className={cn(
@@ -426,10 +417,10 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
                 <div className="flex items-center justify-between p-3 rounded-xl bg-secondary/30 border border-border/50">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center font-black text-primary">
-                      {activeApp.full_name?.charAt(0) || user?.name?.charAt(0) || 'I'}
+                      {activeProject.applicant_name?.charAt(0) || user?.name?.charAt(0) || 'I'}
                     </div>
                     <div>
-                      <p className="text-sm font-bold text-foreground">{activeApp.full_name || user?.name || 'Innovator'}</p>
+                      <p className="text-sm font-bold text-foreground">{activeProject.applicant_name || user?.name || 'Innovator'}</p>
                       <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-tight">Founder & Lead</p>
                     </div>
                   </div>

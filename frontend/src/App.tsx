@@ -12,8 +12,7 @@ import { InnovationApplication } from '@/pages/InnovationApplication';
 import { MentorDashboard } from '@/pages/MentorDashboard';
 import { CoordinatorDashboard } from '@/pages/CoordinatorDashboard';
 import { AdvisorDashboard } from '@/pages/AdvisorDashboard';
-import { UILDashboard } from '@/pages/UILDashboard';
-import { VPDashboard } from '@/pages/VPDashboard';
+import { FinanceDashboard } from '@/pages/FinanceDashboard';
 import { PresidentDashboard } from '@/pages/PresidentDashboard';
 import { Profile } from '@/pages/Profile';
 import { Settings } from '@/pages/Settings';
@@ -132,8 +131,8 @@ function AppRoutes() {
           <Route path="/dashboard/mentor" element={<ProtectedRoute allowedRoles={['mentor']}><MentorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/coordinator" element={<ProtectedRoute allowedRoles={['coordinator']}><CoordinatorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/advisor" element={<ProtectedRoute allowedRoles={['advisor']}><AdvisorDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/uil" element={<ProtectedRoute allowedRoles={['uil']}><UILDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/vp" element={<ProtectedRoute allowedRoles={['vp']}><VPDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/uil" element={<ProtectedRoute allowedRoles={['uil']}><FinanceDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/vp" element={<ProtectedRoute allowedRoles={['vp']}><FinanceDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/president" element={<ProtectedRoute allowedRoles={['president']}><PresidentDashboard /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
