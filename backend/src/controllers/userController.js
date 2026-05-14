@@ -80,12 +80,56 @@ exports.createUser = async (req, res, next) => {
 exports.getAllUsers = async (req, res, next) => {
   try {
     const result = await db.query(
-      'SELECT id, full_name, email, role, college, department, phone, is_active, last_login_at FROM users ORDER BY created_at DESC'
+      `SELECT id, full_name, email, role, college, department, phone,
+              is_active, is_verified, must_change_password, last_login_at
+       FROM users ORDER BY created_at DESC`
     );
     res.status(200).json({
       success: true,
       data: result.rows
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.updateUser = async (req, res, next) => {
+  const { id } = req.params;
+  const { full_name, role, college, department, phone, is_active, reset_password, password } = req.body;
+
+  try {
+    const existing = await db.query('SELECT id FROM users WHERE id = $1', [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found' } });
+    }
+
+    let passwordClause = '';
+    const values = [full_name, role, college, department, phone, is_active, id];
+
+    if (reset_password) {
+      const bcrypt = require('bcrypt');
+      const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 10;
+      const hash = await bcrypt.hash(password || 'AASTU_Temporary_123!', saltRounds);
+      passwordClause = ', password_hash = $8, must_change_password = true';
+      values.push(hash);
+    }
+
+    const result = await db.query(
+      `UPDATE users
+       SET full_name = COALESCE($1, full_name),
+           role = COALESCE($2, role),
+           college = COALESCE($3, college),
+           department = COALESCE($4, department),
+           phone = COALESCE($5, phone),
+           is_active = COALESCE($6, is_active),
+           updated_at = NOW()
+           ${passwordClause}
+       WHERE id = $7
+       RETURNING id, full_name, email, role, college, department, phone, is_active, is_verified, must_change_password, last_login_at`,
+      values
+    );
+
+    res.status(200).json({ success: true, message: 'User updated successfully', data: result.rows[0] });
   } catch (err) {
     next(err);
   }

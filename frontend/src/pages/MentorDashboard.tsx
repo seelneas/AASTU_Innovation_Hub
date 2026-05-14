@@ -1,147 +1,2352 @@
-import { useState } from 'react';
-import { motion } from 'framer-motion';
+import { useState, useEffect, useCallback } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  ClipboardCheck, Users, Calendar, Clock, AlertCircle,
-  CheckCircle2, Plus, ChevronRight, Star, MessageSquare
+  ClipboardCheck, Users, Clock, CheckCircle2, XCircle,
+  AlertCircle, ChevronRight, Loader2, Eye, Search, Filter,
+  FileText, Calendar, RotateCcw, X, Building2, BookOpen,
+  Send, RefreshCw, Download, BarChart2, Package, Star
 } from 'lucide-react';
-import { StatusBadge } from '@/components/StatusBadge';
+import { useAuth } from '@/context/AuthContext';
+import { InlineNotifications } from '@/components/InlineNotifications';
+import { applicationService } from '@/services/applicationService';
+import type { MentorStats, ApplicationListItem, ApplicationDetail } from '@/services/applicationService';
 import { cn } from '@/lib/utils';
-import { assessments, startups, meetings } from '@/lib/demo-data';
+import {
+  listRubrics, getAssessments, getMyStartups, listPeriods, getPeriodPendingEvaluations,
+  type EvaluationRubric, type RubricAssessment, type EvaluationPeriod, type PendingEval,
+} from '@/services/evaluationService';
+import { RubricAssessmentForm } from '@/components/RubricAssessmentForm';
+import { listEvents, registerForEvent, cancelRegistration, type EventItem } from '@/services/eventService';
+import { getIncomingRequests, reviewRequest, type ResourceRequest } from '@/services/resourceService';
+import {
+  getMentorReviewQueue, getMentorReviewedDocs, reviewDocument, getMentorCompletedAgreements,
+  getAwardLetterPrefill, issueAwardLetter, fetchPdfBlobUrl,
+} from '@/services/incubationDocService';
+import { getMentorEvidenceQueue, getMentorCompletedEvidence, verifyEvidence } from '@/services/grantService';
+import { DocStatusBadge } from '@/components/ScrollToSign';
+import { AwardLetterTemplate } from '@/components/DocumentTemplates';
+import type { IncubationDocument, GrantEvidence, AwardLetterPrefill } from '@/types';
 
-export function MentorDashboard() {
-  const [activeTab, setActiveTab] = useState('overview');
+const statusConfig: Record<string, { label: string; color: string; icon: React.ElementType }> = {
+  submitted: { label: 'Pending Review', color: 'bg-blue-100 text-blue-700', icon: Clock },
+  under_review: { label: 'Under Review', color: 'bg-amber-100 text-amber-700', icon: Eye },
+  approved: { label: 'Approved', color: 'bg-green-100 text-green-700', icon: CheckCircle2 },
+  rejected: { label: 'Rejected', color: 'bg-red-100 text-red-700', icon: XCircle },
+  revision_requested: { label: 'Revision Needed', color: 'bg-orange-100 text-orange-700', icon: AlertCircle },
+};
+
+function timeAgo(dateStr: string): string {
+  if (!dateStr) return '';
+  const diff = Date.now() - new Date(dateStr).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+// ─── Review Modal ────────────────────────────────��───────────────────────────
+
+interface ReviewModalProps {
+  appId: string;
+  onClose: () => void;
+  onSuccess: () => void;
+}
+
+function ReviewModal({ appId, onClose, onSuccess }: ReviewModalProps) {
+  const [detail, setDetail] = useState<ApplicationDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [decision, setDecision] = useState<string>('');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    applicationService.getApplication(appId)
+      .then(setDetail)
+      .catch(() => setError('Failed to load application.'))
+      .finally(() => setLoading(false));
+  }, [appId]);
+
+  const notesRequired = decision === 'rejected' || decision === 'revision_requested';
+
+  const handleSubmit = async () => {
+    if (!decision) { setError('Select a decision before submitting.'); return; }
+    if (notesRequired && !notes.trim()) { setError('Written feedback is required for this decision.'); return; }
+    setSubmitting(true);
+    setError('');
+    try {
+      await applicationService.reviewApplication(appId, decision, notes.trim());
+      onSuccess();
+      onClose();
+    } catch (err: any) {
+      setError(err?.response?.data?.error?.message || 'Failed to submit review.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-end">
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
+      <motion.div
+        initial={{ x: '100%' }}
+        animate={{ x: 0 }}
+        exit={{ x: '100%' }}
+        transition={{ type: 'spring', damping: 30, stiffness: 300 }}
+        className="relative z-10 w-full max-w-2xl h-screen bg-card border-l border-border shadow-2xl flex flex-col overflow-hidden"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-5 border-b border-border flex-shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 bg-primary/10 rounded-xl flex items-center justify-center">
+              <ClipboardCheck className="w-5 h-5 text-primary" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-foreground">Review Application</h2>
+              <p className="text-xs text-muted-foreground">Assess and submit your decision</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-2 hover:bg-secondary rounded-lg transition">
+            <X className="w-5 h-5 text-muted-foreground" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {loading ? (
+            <div className="flex flex-col items-center justify-center h-64">
+              <Loader2 className="w-8 h-8 animate-spin text-primary mb-3" />
+              <p className="text-sm text-muted-foreground">Loading application...</p>
+            </div>
+          ) : !detail ? (
+            <div className="text-center py-16 text-red-500">
+              <AlertCircle className="w-8 h-8 mx-auto mb-2" />
+              <p className="text-sm font-bold">{error || 'Application not found.'}</p>
+            </div>
+          ) : (
+            <>
+              {/* Applicant info */}
+              <div className="bg-secondary/30 border border-border rounded-2xl p-5">
+                <div className="flex items-start gap-4">
+                  <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center font-black text-primary text-lg flex-shrink-0">
+                    {detail.full_name?.charAt(0) || '?'}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-foreground truncate">{detail.project_title}</h3>
+                    <p className="text-sm text-muted-foreground mt-0.5">{detail.full_name} · {detail.department}</p>
+                    <p className="text-xs text-muted-foreground">{detail.university_name} · {detail.year_of_study} Year</p>
+                  </div>
+                  <div className={cn('px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wide flex-shrink-0', statusConfig[detail.status]?.color)}>
+                    {statusConfig[detail.status]?.label}
+                  </div>
+                </div>
+              </div>
+
+              {/* Sections */}
+              {[
+                { title: 'Innovation Summary', content: detail.short_summary },
+                { title: 'Background & Justification', content: detail.background_justification },
+                { title: 'General Objective', content: detail.general_objective },
+                { title: 'Specific Objectives', content: detail.specific_objectives },
+                { title: 'Application Area', content: detail.application_area },
+                { title: 'Methodology', content: detail.methodology },
+                { title: 'Expected Output', content: detail.expected_output },
+                { title: 'Timeline / Work Plan', content: detail.timeline_workplan },
+                { title: 'Budget & Materials', content: detail.budget_materials },
+              ].map(({ title, content }) => content && (
+                <div key={title} className="space-y-2">
+                  <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-primary">{title}</h4>
+                  <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap bg-secondary/20 border border-border/50 rounded-xl p-4">{content}</p>
+                </div>
+              ))}
+
+              {/* Attachments */}
+              {(detail.gantt_chart_original_name || detail.budget_table_original_name) && (
+                <div className="space-y-2">
+                  <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-primary">Attachments</h4>
+                  <div className="flex flex-wrap gap-2">
+                    {detail.gantt_chart_original_name && (
+                      <button
+                        onClick={() => { const name = detail.gantt_chart_original_name; if (name) applicationService.downloadApplicationFile(detail.id, 'gantt_chart', name); }}
+                        className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 border border-primary/20 rounded-lg text-xs font-medium text-primary hover:bg-primary/20 transition"
+                      >
+                        <FileText className="w-3.5 h-3.5" /> {detail.gantt_chart_original_name} <Download className="w-3 h-3 ml-1" />
+                      </button>
+                    )}
+                    {detail.budget_table_original_name && (
+                      <button
+                        onClick={() => { const name = detail.budget_table_original_name; if (name) applicationService.downloadApplicationFile(detail.id, 'budget_table', name); }}
+                        className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 border border-primary/20 rounded-lg text-xs font-medium text-primary hover:bg-primary/20 transition"
+                      >
+                        <FileText className="w-3.5 h-3.5" /> {detail.budget_table_original_name} <Download className="w-3 h-3 ml-1" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Decision Panel — always visible */}
+        {!loading && detail && (
+          <div className="flex-shrink-0 border-t border-border bg-card p-6 space-y-4">
+            <h4 className="text-xs font-black uppercase tracking-widest text-muted-foreground">Your Decision</h4>
+
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { value: 'under_review', label: 'Start Review', icon: Eye, cls: 'border-amber-300 text-amber-700 bg-amber-50 hover:bg-amber-100' },
+                { value: 'approved', label: 'Approve', icon: CheckCircle2, cls: 'border-green-300 text-green-700 bg-green-50 hover:bg-green-100' },
+                { value: 'revision_requested', label: 'Request Revision', icon: RotateCcw, cls: 'border-orange-300 text-orange-700 bg-orange-50 hover:bg-orange-100' },
+                { value: 'rejected', label: 'Reject', icon: XCircle, cls: 'border-red-300 text-red-700 bg-red-50 hover:bg-red-100' },
+              ].map(({ value, label, icon: Icon, cls }) => (
+                <button
+                  key={value}
+                  onClick={() => { setDecision(value); setError(''); }}
+                  className={cn(
+                    'flex items-center gap-2 px-4 py-3 rounded-xl border text-sm font-bold transition-all',
+                    cls,
+                    decision === value && 'ring-2 ring-offset-1 ring-current scale-[1.02]'
+                  )}
+                >
+                  <Icon className="w-4 h-4 flex-shrink-0" /> {label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">
+                Feedback / Notes {notesRequired && <span className="text-red-500">*</span>}
+                {!notesRequired && <span className="text-muted-foreground font-normal"> (optional)</span>}
+              </label>
+              <textarea
+                rows={3}
+                value={notes}
+                onChange={e => { setNotes(e.target.value); setError(''); }}
+                placeholder={notesRequired ? 'Provide detailed feedback for the innovator...' : 'Add optional notes for your records...'}
+                className="w-full px-4 py-2.5 bg-background border border-border rounded-xl text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none"
+              />
+            </div>
+
+            {error && (
+              <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
+                <AlertCircle className="w-4 h-4 flex-shrink-0" /> {error}
+              </div>
+            )}
+
+            <button
+              onClick={handleSubmit}
+              disabled={submitting || !decision}
+              className="w-full flex items-center justify-center gap-2 py-3 bg-primary text-primary-foreground rounded-xl font-bold text-sm hover:opacity-90 transition disabled:opacity-40"
+            >
+              {submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Submitting...</> : <><Send className="w-4 h-4" /> Submit Decision</>}
+            </button>
+          </div>
+        )}
+      </motion.div>
+    </div>
+  );
+}
+
+// ─── Overview ───────────────────────────��────────────────────────────────────
+
+function OverviewView({ data, user, onReview }: { data: MentorStats; user: any; onReview: (id: string) => void }) {
+  const { stats, recent_pending } = data;
 
   const metrics = [
-    { label: 'Pending Assessments', value: '3', icon: ClipboardCheck, color: 'bg-red-100 text-red-700', alert: true },
-    { label: 'Active Startups', value: '7', icon: Users, color: 'bg-primary/10 text-primary' },
-    { label: 'Check-ins This Week', value: '4', icon: Calendar, color: 'bg-blue-100 text-blue-700' },
-    { label: 'Events This Month', value: '2', icon: Clock, color: 'bg-amber-100 text-amber-700' }
+    { label: 'Pending Review', val: stats.pending, icon: Clock, bg: 'bg-blue-500/10', color: 'text-blue-500', alert: parseInt(stats.pending) > 0 },
+    { label: 'Under Review', val: stats.under_review, icon: Eye, bg: 'bg-amber-500/10', color: 'text-amber-500', alert: false },
+    { label: 'Approved', val: stats.approved, icon: CheckCircle2, bg: 'bg-green-500/10', color: 'text-green-500', alert: false },
+    { label: 'Rejected', val: stats.rejected, icon: XCircle, bg: 'bg-red-500/10', color: 'text-red-500', alert: false },
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-in fade-in duration-500">
+      {/* Welcome */}
+      <div className="bg-primary rounded-2xl p-8 text-primary-foreground shadow-lg shadow-primary/20 relative overflow-hidden group">
+        <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full -mr-32 -mt-32 transition-transform duration-700 group-hover:scale-110" />
+        <div className="relative z-10">
+          <h1 className="text-3xl font-bold mb-2">Hello, {user?.name?.split(' ')[0] || 'Mentor'}! 👋</h1>
+          <p className="text-primary-foreground/80 max-w-md">
+            {parseInt(stats.pending) === 0
+              ? 'No applications pending review. Check back soon.'
+              : `You have ${stats.pending} application${parseInt(stats.pending) === 1 ? '' : 's'} waiting for your review.`}
+          </p>
+        </div>
+      </div>
+
       {/* Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {metrics.map((m, i) => (
-          <motion.div
-            key={m.label}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.1 }}
-            className="bg-card rounded-xl border border-border p-4 hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${m.color}`}>
-                <m.icon className="w-5 h-5" />
+          <motion.div key={m.label} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}
+            className="bg-card border border-border rounded-2xl p-6 hover:shadow-md transition">
+            <div className="flex items-center justify-between mb-4">
+              <div className={cn('p-3 rounded-xl', m.bg)}>
+                <m.icon className={cn('w-6 h-6', m.color)} />
               </div>
-              {m.alert && <span className="w-2 h-2 bg-red-500 rounded-full" />}
+              <div className="flex items-center gap-2">
+                {m.alert && <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />}
+                <span className="text-3xl font-bold text-foreground">{m.val}</span>
+              </div>
             </div>
-            <p className="text-2xl font-bold text-foreground">{m.value}</p>
-            <p className="text-xs text-muted-foreground mt-1">{m.label}</p>
+            <p className="text-sm font-medium text-muted-foreground">{m.label}</p>
           </motion.div>
         ))}
       </div>
 
-      {/* Pending Assessments */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.3 }}
-        className="bg-card rounded-xl border border-border overflow-hidden"
-      >
-        <div className="p-5 border-b border-border flex items-center justify-between">
-          <h3 className="font-semibold text-foreground flex items-center gap-2">
-            <ClipboardCheck className="w-4 h-4 text-primary" /> Pending Assessments
-          </h3>
-          <span className="text-xs text-muted-foreground">{assessments.filter(a => a.status === 'pending').length} pending</span>
+      <div className="grid lg:grid-cols-3 gap-6">
+        {/* Pending queue */}
+        <div className="lg:col-span-2 bg-card border border-border rounded-2xl p-6">
+          <div className="flex items-center justify-between mb-6">
+            <h3 className="text-lg font-bold flex items-center gap-2">
+              <ClipboardCheck className="text-primary" size={20} /> Pending Review
+            </h3>
+            <Link to="/dashboard/mentor?tab=assessments" className="text-sm text-primary font-bold hover:underline flex items-center gap-1">
+              View All <ChevronRight size={14} />
+            </Link>
+          </div>
+
+          {recent_pending.length === 0 ? (
+            <div className="text-center py-16 bg-secondary/20 rounded-xl border border-dashed border-border">
+              <CheckCircle2 className="w-12 h-12 text-green-400/40 mx-auto mb-3" />
+              <p className="text-muted-foreground font-medium">All caught up — no pending reviews.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {recent_pending.map(app => (
+                <div key={app.id}
+                  className="group flex items-center gap-4 p-4 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/5 transition-all">
+                  <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center font-black text-blue-600 text-sm flex-shrink-0">
+                    {app.full_name?.charAt(0) || '?'}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-foreground truncate group-hover:text-primary transition-colors">{app.project_title}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">{app.full_name} · {app.department}</p>
+                  </div>
+                  <div className="flex items-center gap-3 flex-shrink-0">
+                    <span className="text-[10px] text-muted-foreground hidden sm:block">{timeAgo(app.created_at)}</span>
+                    <button
+                      onClick={() => onReview(app.id)}
+                      className="px-4 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg hover:opacity-90 transition"
+                    >
+                      Assess
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-        <div className="divide-y divide-border">
-          {assessments.filter(a => a.status === 'pending').map(a => (
-            <div key={a.id} className="p-4 flex items-center justify-between hover:bg-secondary transition-colors">
-              <div className="flex items-center gap-4">
-                <div className={cn('w-2 h-2 rounded-full',
-                  a.urgency === 'overdue' ? 'bg-red-500' : a.urgency === 'due-today' ? 'bg-primary' : 'bg-blue-500'
-                )} />
-                <div>
-                  <p className="text-sm font-medium text-foreground">{a.startupName}</p>
-                  <p className="text-xs text-muted-foreground">{a.idea.slice(0, 40)}... • {a.submittedDate}</p>
+
+        {/* Notifications */}
+        <InlineNotifications />
+      </div>
+    </div>
+  );
+}
+
+// ─── Assessments ────────────────────────────────��────────────────────────────
+
+function AssessmentsView({ onReview }: { onReview: (id: string) => void }) {
+  const [apps, setApps] = useState<ApplicationListItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [statusFilter, setStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const LIMIT = 15;
+
+  const fetchApps = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params: Record<string, any> = { page, limit: LIMIT };
+      if (statusFilter) params.status = statusFilter;
+      const res = await applicationService.getAllApplications(params);
+      setApps(res.data);
+      setTotal(res.pagination.total);
+    } catch {
+      setApps([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [page, statusFilter]);
+
+  useEffect(() => { fetchApps(); }, [fetchApps]);
+
+  const filtered = apps.filter(a =>
+    !search ||
+    a.project_title.toLowerCase().includes(search.toLowerCase()) ||
+    a.full_name.toLowerCase().includes(search.toLowerCase()) ||
+    a.department.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const statusOptions = [
+    { value: '', label: 'All Statuses' },
+    { value: 'submitted', label: 'Pending Review' },
+    { value: 'under_review', label: 'Under Review' },
+    { value: 'approved', label: 'Approved' },
+    { value: 'rejected', label: 'Rejected' },
+    { value: 'revision_requested', label: 'Revision Needed' },
+  ];
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-500">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <h2 className="text-2xl font-bold text-foreground flex items-center gap-2">
+          <Users className="text-primary" size={24} /> All Applications
+          <span className="text-sm font-normal text-muted-foreground ml-1">({total})</span>
+        </h2>
+        <button onClick={fetchApps} className="flex items-center gap-2 px-4 py-2 bg-secondary text-foreground rounded-xl text-sm font-medium hover:bg-secondary/70 transition">
+          <RefreshCw size={14} /> Refresh
+        </button>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="text"
+            placeholder="Search by title, name, or department..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="w-full pl-9 pr-4 py-2.5 bg-card border border-border rounded-xl text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+          />
+        </div>
+        <div className="relative">
+          <Filter size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+          <select
+            value={statusFilter}
+            onChange={e => { setStatus(e.target.value); setPage(1); }}
+            className="pl-8 pr-8 py-2.5 bg-card border border-border rounded-xl text-sm text-foreground focus:border-primary focus:ring-2 focus:ring-primary/20 transition appearance-none"
+          >
+            {statusOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 animate-spin text-primary mb-3" />
+            <p className="text-sm text-muted-foreground">Loading applications...</p>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="text-center py-20">
+            <BookOpen className="w-12 h-12 text-muted-foreground/20 mx-auto mb-3" />
+            <p className="text-muted-foreground font-medium">No applications found.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-secondary/30 border-b border-border text-[11px] font-black uppercase tracking-widest text-muted-foreground">
+                <tr>
+                  <th className="px-6 py-4">Applicant</th>
+                  <th className="px-6 py-4 hidden md:table-cell">Department</th>
+                  <th className="px-6 py-4 hidden lg:table-cell">Submitted</th>
+                  <th className="px-6 py-4">Status</th>
+                  <th className="px-6 py-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filtered.map(app => {
+                  const cfg = statusConfig[app.status] || statusConfig.submitted;
+                  const Icon = cfg.icon;
+                  const canReview = ['submitted', 'under_review'].includes(app.status);
+                  return (
+                    <tr key={app.id} className="hover:bg-secondary/10 transition group">
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center font-black text-primary text-sm flex-shrink-0">
+                            {app.full_name?.charAt(0) || '?'}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-foreground truncate max-w-[220px] group-hover:text-primary transition-colors">{app.project_title}</p>
+                            <p className="text-xs text-muted-foreground">{app.full_name}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 hidden md:table-cell">
+                        <span className="text-xs text-muted-foreground font-medium">{app.department}</span>
+                      </td>
+                      <td className="px-6 py-4 hidden lg:table-cell">
+                        <span className="text-xs text-muted-foreground">{new Date(app.created_at).toLocaleDateString()}</span>
+                      </td>
+                      <td className="px-6 py-4">
+                        <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wide', cfg.color)}>
+                          <Icon size={11} /> {cfg.label}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        {canReview ? (
+                          <button
+                            onClick={() => onReview(app.id)}
+                            className="px-4 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg hover:opacity-90 transition"
+                          >
+                            Assess
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => onReview(app.id)}
+                            className="px-4 py-1.5 bg-secondary text-foreground text-xs font-bold rounded-lg hover:bg-secondary/70 transition flex items-center gap-1.5 ml-auto"
+                          >
+                            <Eye size={12} /> View
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Pagination */}
+      {total > LIMIT && (
+        <div className="flex items-center justify-between">
+          <p className="text-xs text-muted-foreground">
+            Showing {(page - 1) * LIMIT + 1}–{Math.min(page * LIMIT, total)} of {total}
+          </p>
+          <div className="flex gap-2">
+            <button disabled={page === 1} onClick={() => setPage(p => p - 1)}
+              className="px-4 py-2 bg-card border border-border rounded-xl text-sm font-medium disabled:opacity-40 hover:bg-secondary transition">
+              Previous
+            </button>
+            <button disabled={page * LIMIT >= total} onClick={() => setPage(p => p + 1)}
+              className="px-4 py-2 bg-card border border-border rounded-xl text-sm font-medium disabled:opacity-40 hover:bg-secondary transition">
+              Next
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Evaluations Tab ─────────────────────────────────────────────────────────
+
+function EvaluationsTab() {
+  const [periods, setPeriods] = useState<EvaluationPeriod[]>([]);
+  const [rubrics, setRubrics] = useState<EvaluationRubric[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [selectedPeriod, setSelectedPeriod] = useState<EvaluationPeriod | null>(null);
+  const [pendingEvals, setPendingEvals] = useState<PendingEval[]>([]);
+  const [completedAssessments, setCompletedAssessments] = useState<Array<RubricAssessment & { startup_name: string }>>([]);
+  const [loadingPeriod, setLoadingPeriod] = useState(false);
+
+  // Assessment form state
+  const [assessingEval, setAssessingEval] = useState<PendingEval | null>(null);
+  const [submittedOk, setSubmittedOk] = useState(false);
+
+  useEffect(() => {
+    Promise.all([listPeriods('prototyping'), listRubrics('prototyping')])
+      .then(([periodsRes, rubricsRes]) => {
+        const sorted = periodsRes.data;
+        setPeriods(sorted);
+        setRubrics(rubricsRes.data.filter(r => r.is_active));
+        // Auto-select the currently open period, else the most recent
+        const now = new Date();
+        const open = sorted.find(p => new Date(p.start_date) <= now && now <= new Date(p.end_date));
+        setSelectedPeriod(open ?? sorted[0] ?? null);
+      })
+      .catch(() => setError('Failed to load evaluation data.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  // Load pending + completed whenever the selected period changes
+  useEffect(() => {
+    if (!selectedPeriod) return;
+    setLoadingPeriod(true);
+    setAssessingEval(null);
+    setSubmittedOk(false);
+    Promise.all([
+      getPeriodPendingEvaluations(selectedPeriod.id),
+      getMyStartups().then(async r => {
+        const all: Array<RubricAssessment & { startup_name: string }> = [];
+        await Promise.all(r.data.map(s =>
+          getAssessments(s.id).then(a =>
+            all.push(...a.data
+              .filter(x => x.evaluation_period_id === selectedPeriod.id)
+              .map(x => ({ ...x, startup_name: s.name }))
+            )
+          )
+        ));
+        return all;
+      }),
+    ]).then(([pendingRes, completed]) => {
+      setPendingEvals(pendingRes.data);
+      setCompletedAssessments(completed);
+    }).catch(() => null)
+      .finally(() => setLoadingPeriod(false));
+  }, [selectedPeriod]);
+
+  const rubricForPeriod = selectedPeriod?.rubric_id
+    ? rubrics.find(r => r.id === selectedPeriod.rubric_id) ?? null
+    : null;
+
+  if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-primary" size={28} /></div>;
+
+  // ── Assessment Form ───────────────────────────────────────────────────────────
+  if (assessingEval && rubricForPeriod && selectedPeriod) {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+        <button
+          onClick={() => { setAssessingEval(null); setSubmittedOk(false); }}
+          className="flex items-center gap-1.5 text-sm font-bold text-muted-foreground hover:text-foreground transition"
+        >
+          ← Back to {selectedPeriod.label}
+        </button>
+
+        {submittedOk ? (
+          <div className="bg-green-50 border border-green-200 rounded-2xl p-10 text-center">
+            <CheckCircle2 className="w-10 h-10 text-green-500 mx-auto mb-3" />
+            <p className="font-black text-green-800 text-lg">Assessment submitted!</p>
+            <p className="text-sm text-green-700 mt-1">The innovator has been notified.</p>
+            <button
+              onClick={() => { setAssessingEval(null); setSubmittedOk(false); }}
+              className="mt-5 px-5 py-2 text-sm font-bold bg-green-600 text-white rounded-xl hover:bg-green-700 transition"
+            >
+              Back to period
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Innovator progress report */}
+            <div className="bg-card border border-border rounded-2xl p-5 space-y-3">
+              <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Innovator Progress Report</p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {[
+                  { label: 'Completed', value: assessingEval.completed },
+                  { label: 'Blockers', value: assessingEval.blockers },
+                  { label: 'Next Steps', value: assessingEval.next_steps },
+                ].map(({ label, value }) => value && (
+                  <div key={label} className="bg-secondary/20 rounded-xl p-3">
+                    <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1">{label}</p>
+                    <p className="text-sm text-foreground">{value}</p>
+                  </div>
+                ))}
+              </div>
+              {assessingEval.planned_deliverable && (
+                <div className="bg-primary/5 border border-primary/20 rounded-xl p-3">
+                  <p className="text-[10px] font-bold text-primary uppercase tracking-wider mb-1">Their Milestone Plan</p>
+                  <p className="text-sm text-foreground">{assessingEval.planned_deliverable}</p>
+                </div>
+              )}
+            </div>
+
+            {/* Assessment form */}
+            <div className="bg-card border border-border rounded-2xl p-6">
+              <div className="mb-5 pb-4 border-b border-border">
+                <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-0.5">Rubric</p>
+                <p className="font-black text-foreground">{rubricForPeriod.name}</p>
+              </div>
+              <RubricAssessmentForm
+                rubric={rubricForPeriod}
+                startupId={assessingEval.startup_id}
+                startupName={assessingEval.startup_name}
+                evaluationPeriodId={selectedPeriod.id}
+                progressReportId={assessingEval.progress_report_id}
+                periodLabel={selectedPeriod.label}
+                onSubmitted={() => setSubmittedOk(true)}
+                onCancel={() => setAssessingEval(null)}
+              />
+            </div>
+          </div>
+        )}
+      </motion.div>
+    );
+  }
+
+  // ── Period list view ──────────────────────────────────────────────────────────
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+      <div>
+        <h2 className="text-xl font-black text-foreground">Startup Evaluations</h2>
+        <p className="text-sm text-muted-foreground mt-0.5">Evaluate assigned startups within coordinator-defined periods.</p>
+      </div>
+
+      {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
+
+      {periods.length === 0 ? (
+        <div className="bg-card border border-dashed border-border rounded-2xl p-14 text-center">
+          <Calendar size={36} className="mx-auto text-muted-foreground/20 mb-4" />
+          <p className="font-bold text-foreground mb-1">No evaluation periods yet</p>
+          <p className="text-sm text-muted-foreground">The coordinator hasn't created any evaluation periods yet.</p>
+        </div>
+      ) : (
+        <>
+          {/* Period selector */}
+          <div className="flex gap-2 flex-wrap">
+            {periods.map(p => {
+              const now = new Date();
+              const isOpen = new Date(p.start_date) <= now && now <= new Date(p.end_date);
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => setSelectedPeriod(p)}
+                  className={cn(
+                    'px-4 py-2 text-sm font-bold rounded-xl border transition',
+                    selectedPeriod?.id === p.id
+                      ? 'bg-primary text-primary-foreground border-primary'
+                      : 'bg-background border-border text-muted-foreground hover:border-primary/50 hover:text-foreground'
+                  )}
+                >
+                  {p.label}
+                  {isOpen && <span className="ml-1.5 text-[9px] font-black bg-green-400/20 text-green-700 px-1 py-0.5 rounded-full">OPEN</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedPeriod && (
+            <div className="space-y-4">
+              {/* Period info */}
+              <div className="bg-secondary/20 border border-border rounded-xl px-4 py-3 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+                <span><span className="font-bold text-foreground">Deadline:</span> {new Date(selectedPeriod.end_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                {selectedPeriod.rubric_name
+                  ? <span><span className="font-bold text-foreground">Rubric:</span> {selectedPeriod.rubric_name}</span>
+                  : <span className="text-amber-600">No rubric assigned to this period</span>}
+              </div>
+
+              {loadingPeriod ? (
+                <div className="flex justify-center py-10"><Loader2 className="animate-spin text-primary" size={22} /></div>
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {/* Pending column */}
+                  <div className="space-y-3">
+                    <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+                      <Clock size={12} /> Pending ({pendingEvals.length})
+                    </p>
+                    {pendingEvals.length === 0 ? (
+                      <p className="text-sm text-muted-foreground text-center py-8 border border-dashed border-border rounded-xl">
+                        No pending evaluations — all done!
+                      </p>
+                    ) : pendingEvals.map(ev => (
+                      <div key={ev.startup_id} className="bg-card border border-border rounded-2xl p-4 space-y-3">
+                        <div>
+                          <p className="font-bold text-foreground text-sm">{ev.startup_name}</p>
+                          <p className="text-xs text-muted-foreground">{ev.founder_name} · {ev.department}</p>
+                          <p className="text-[10px] text-muted-foreground mt-1">
+                            Report submitted {new Date(ev.report_submitted_at).toLocaleDateString()}
+                          </p>
+                        </div>
+                        {rubricForPeriod ? (
+                          <button
+                            onClick={() => setAssessingEval(ev)}
+                            className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition"
+                          >
+                            <Star size={12} /> Evaluate Now
+                          </button>
+                        ) : (
+                          <p className="text-xs text-amber-600 text-center">No rubric assigned — coordinator must set one.</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Completed column */}
+                  <div className="space-y-3">
+                    <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+                      <CheckCircle2 size={12} /> Completed ({completedAssessments.length})
+                    </p>
+                    {completedAssessments.length === 0 ? (
+                      <p className="text-sm text-muted-foreground text-center py-8 border border-dashed border-border rounded-xl">
+                        No assessments submitted yet.
+                      </p>
+                    ) : completedAssessments.map(a => {
+                      const score = parseFloat(String(a.weighted_score));
+                      const scoreColor = score >= 3.5 ? 'text-green-700' : score >= 2.5 ? 'text-amber-700' : 'text-red-700';
+                      const scoreBg = score >= 3.5 ? 'bg-green-100' : score >= 2.5 ? 'bg-amber-100' : 'bg-red-100';
+                      return (
+                        <div key={a.id} className="bg-card border border-green-200 rounded-2xl p-4 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-black text-foreground text-sm truncate">{a.startup_name}</p>
+                              <p className="text-xs text-muted-foreground mt-0.5">{a.rubric_name}</p>
+                            </div>
+                            <span className={cn('text-sm font-black px-2.5 py-1 rounded-xl flex-shrink-0', scoreBg, scoreColor)}>
+                              {score.toFixed(2)}<span className="text-[10px] font-normal text-muted-foreground">/5</span>
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-muted-foreground border-t border-border pt-2">
+                            <span>Submitted {new Date(a.submitted_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                            {a.overall_comment && (
+                              <span className="truncate max-w-[120px] italic" title={a.overall_comment}>
+                                &ldquo;{a.overall_comment}&rdquo;
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </motion.div>
+  );
+}
+
+// ─── Events Tab (Mentor) ──────────────────────────────────────────────────────
+
+function MentorEventsTab() {
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [registering, setRegistering] = useState<string | null>(null);
+
+  useEffect(() => {
+    listEvents().then(r => setEvents(r.data))
+      .catch(() => setError('Failed to load events.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleToggleReg = async (ev: EventItem, registered: boolean) => {
+    setRegistering(ev.id);
+    try {
+      if (registered) await cancelRegistration(ev.id);
+      else await registerForEvent(ev.id);
+      // Reload
+      const res = await listEvents();
+      setEvents(res.data);
+    } catch { setError('Failed to update registration.'); }
+    finally { setRegistering(null); }
+  };
+
+  if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-primary" size={28} /></div>;
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+      <div>
+        <h2 className="text-xl font-black text-foreground">Events & Trainings</h2>
+        <p className="text-sm text-muted-foreground mt-0.5">Upcoming training sessions and workshops for innovators and mentors.</p>
+      </div>
+
+      {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
+
+      {events.length === 0 ? (
+        <div className="bg-card border border-dashed border-border rounded-2xl p-14 text-center">
+          <Calendar className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
+          <p className="font-bold text-foreground mb-1">No events scheduled</p>
+          <p className="text-sm text-muted-foreground">Check back later for upcoming trainings and workshops.</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {events.map(ev => (
+            <div key={ev.id} className="bg-card border border-border rounded-2xl p-5 flex items-center gap-5">
+              <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+                <Calendar className="text-primary" size={20} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-black text-foreground truncate">{ev.title}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {new Date(ev.date).toLocaleString()} {ev.location ? `· ${ev.location}` : ''}
+                </p>
+                <p className="text-xs text-muted-foreground">{ev.registration_count} registered{ev.max_attendees ? ` / ${ev.max_attendees}` : ''}</p>
+              </div>
+              <button
+                onClick={() => handleToggleReg(ev, false)}
+                disabled={registering === ev.id}
+                className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border border-primary text-primary rounded-xl hover:bg-primary/10 transition disabled:opacity-50"
+              >
+                {registering === ev.id ? <Loader2 size={12} className="animate-spin" /> : null}
+                Register
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ─── Resource Requests Tab (Mentor) ──────────────────────────────────────────
+
+function ResourceRequestsTab() {
+  const [requests, setRequests] = useState<ResourceRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await getIncomingRequests();
+      setRequests(res.data);
+    } catch { setError('Failed to load resource requests.'); }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleReview = async (id: string, status: 'approved' | 'rejected' | 'needs_revision') => {
+    if (status === 'needs_revision' && !notes[id]?.trim()) {
+      setError('Please add feedback notes when requesting a revision so the innovator knows what to change.');
+      return;
+    }
+    setReviewing(id);
+    setError('');
+    try {
+      await reviewRequest(id, { status, mentor_notes: notes[id] || undefined });
+      load();
+    } catch { setError('Failed to submit review.'); }
+    finally { setReviewing(null); }
+  };
+
+  if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-primary" size={28} /></div>;
+
+  const pending = requests.filter(r => r.status === 'pending');
+  const resolved = requests.filter(r => r.status === 'approved' || r.status === 'rejected');
+  const awaiting = requests.filter(r => r.status === 'needs_revision');
+
+  const statusBadge = (status: ResourceRequest['status']) => {
+    if (status === 'approved') return 'bg-green-100 text-green-700';
+    if (status === 'rejected') return 'bg-red-100 text-red-700';
+    if (status === 'needs_revision') return 'bg-orange-100 text-orange-700';
+    return 'bg-amber-100 text-amber-700';
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+      <div>
+        <h2 className="text-xl font-black text-foreground">Resource Requests</h2>
+        <p className="text-sm text-muted-foreground mt-0.5">Review, approve, reject, or request revisions on startup resource requests.</p>
+      </div>
+
+      {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
+
+      {/* Pending — awaiting mentor review */}
+      {pending.length > 0 && (
+        <div className="space-y-3">
+          <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Pending Review ({pending.length})</p>
+          {pending.map(req => (
+            <div key={req.id} className="bg-card border border-amber-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-start gap-4">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center shrink-0">
+                  <Package className="text-amber-600" size={18} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-black text-foreground">{req.title}</p>
+                    {req.revision_count > 0 && (
+                      <span className="text-[10px] px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full font-black shrink-0">
+                        Revision #{req.revision_count}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {req.startup_name} · {req.resource_type.replace('_', ' ')}{req.quantity ? ` · ${req.quantity}` : ''}
+                  </p>
+                  {req.description && <p className="text-sm text-foreground/80 mt-2">{req.description}</p>}
                 </div>
               </div>
-              <div className="flex items-center gap-3">
-                <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium',
-                  a.urgency === 'overdue' ? 'bg-red-100 text-red-700' : a.urgency === 'due-today' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'
-                )}>{a.urgency.replace('-', ' ')}</span>
-                <button className="px-3 py-1.5 bg-primary text-white text-xs rounded-lg hover:bg-primary transition-colors">
-                  Assess
-                </button>
+              <div className="space-y-2">
+                <input
+                  className="w-full px-3 py-2 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  placeholder="Notes (required when requesting revision)…"
+                  value={notes[req.id] || ''}
+                  onChange={e => setNotes(prev => ({ ...prev, [req.id]: e.target.value }))}
+                />
+                <div className="flex gap-2 justify-end flex-wrap">
+                  <button
+                    onClick={() => handleReview(req.id, 'needs_revision')}
+                    disabled={reviewing === req.id}
+                    className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold border border-orange-300 text-orange-600 rounded-xl hover:bg-orange-50 transition disabled:opacity-50"
+                  >
+                    {reviewing === req.id ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+                    Request Revision
+                  </button>
+                  <button
+                    onClick={() => handleReview(req.id, 'rejected')}
+                    disabled={reviewing === req.id}
+                    className="px-4 py-2 text-sm font-bold border border-red-200 text-red-600 rounded-xl hover:bg-red-50 transition disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                  <button
+                    onClick={() => handleReview(req.id, 'approved')}
+                    disabled={reviewing === req.id}
+                    className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold bg-green-600 text-white rounded-xl hover:bg-green-700 transition disabled:opacity-50"
+                  >
+                    {reviewing === req.id ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                    Approve
+                  </button>
+                </div>
               </div>
             </div>
           ))}
         </div>
-      </motion.div>
+      )}
 
-      {/* Active Startups */}
-      <div className="grid lg:grid-cols-2 gap-6">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-          className="bg-card rounded-xl border border-border p-5 hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200"
-        >
-          <h3 className="font-semibold text-foreground flex items-center gap-2 mb-4">
-            <Users className="w-4 h-4 text-primary" /> Active Startups
-          </h3>
+      {/* Awaiting innovator revision */}
+      {awaiting.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-orange-600 uppercase tracking-widest">Awaiting Innovator Revision ({awaiting.length})</p>
+          {awaiting.map(req => (
+            <div key={req.id} className="bg-orange-50 border border-orange-200 rounded-xl px-5 py-3 flex items-center gap-4">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-foreground truncate">{req.title}</p>
+                <p className="text-xs text-muted-foreground">{req.startup_name}</p>
+                {req.mentor_notes && <p className="text-xs text-orange-700 mt-0.5">Your notes: {req.mentor_notes}</p>}
+              </div>
+              <span className="text-[10px] px-3 py-1 rounded-full font-black uppercase tracking-widest bg-orange-100 text-orange-700">
+                Needs Revision
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Resolved */}
+      {resolved.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Resolved ({resolved.length})</p>
+          {resolved.map(req => (
+            <div key={req.id} className="bg-card border border-border rounded-xl px-5 py-3 flex items-center gap-4">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-foreground truncate">{req.title}</p>
+                <p className="text-xs text-muted-foreground">{req.startup_name}</p>
+              </div>
+              <span className={cn('text-[10px] px-3 py-1 rounded-full font-black uppercase tracking-widest', statusBadge(req.status))}>
+                {req.status.replace('_', ' ')}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {requests.length === 0 && (
+        <div className="bg-card border border-dashed border-border rounded-2xl p-14 text-center">
+          <BarChart2 className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
+          <p className="font-bold text-foreground mb-1">No resource requests</p>
+          <p className="text-sm text-muted-foreground">Requests from your assigned startups will appear here.</p>
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ─── Startups Tab ─────────────────────────────────────────────────────────────
+
+const STAGE_LABEL: Record<number, string> = {
+  2: 'Prototyping', 3: 'Competition', 4: 'Proposal Review',
+  5: 'Incubating', 6: 'Business', 7: 'Graduated',
+};
+
+const STAGE_DESCRIPTION: Record<number, string> = {
+  2: 'Actively building and testing a working prototype of their innovation.',
+  3: 'Preparing for and participating in innovation competitions.',
+  4: 'Detailed proposal under review by advisors and mentors.',
+  5: 'Accepted into the incubation program — receiving funding and support.',
+  6: 'Developing a sustainable business model around the innovation.',
+  7: 'Successfully completed the program and graduated.',
+};
+
+type MentorStartup = import('@/services/evaluationService').MentorStartup;
+
+function StartupDetailPanel({ startup, onClose }: { startup: MentorStartup; onClose: () => void }) {
+  const statusColor = cn(
+    'text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest',
+    startup.pipeline_status === 'approved' || startup.pipeline_status === 'incubating'
+      ? 'bg-green-100 text-green-700'
+      : startup.pipeline_status === 'prototyping'
+        ? 'bg-blue-100 text-blue-700'
+        : 'bg-amber-100 text-amber-700'
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-end">
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
+      <motion.div
+        initial={{ x: '100%' }}
+        animate={{ x: 0 }}
+        exit={{ x: '100%' }}
+        transition={{ type: 'spring', damping: 30, stiffness: 300 }}
+        className="relative z-10 w-full max-w-md h-screen bg-card border-l border-border shadow-2xl flex flex-col overflow-hidden"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-5 border-b border-border flex-shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center font-black text-primary">
+              {startup.name.slice(0, 2).toUpperCase()}
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-foreground leading-tight">{startup.name}</h2>
+              <p className="text-xs text-muted-foreground">{startup.founder_name}</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-2 hover:bg-secondary rounded-lg transition">
+            <X className="w-5 h-5 text-muted-foreground" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+          {/* Status overview */}
+          <div className="bg-secondary/20 border border-border rounded-2xl p-5 space-y-4">
+            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Current Status</p>
+            <div className="flex items-center justify-between">
+              <span className={statusColor}>{startup.pipeline_status.replace(/_/g, ' ')}</span>
+              <span className="text-xs text-muted-foreground font-medium">
+                Stage {startup.pipeline_stage} — {STAGE_LABEL[startup.pipeline_stage] ?? 'Unknown'}
+              </span>
+            </div>
+            <p className="text-sm text-foreground/80 leading-relaxed">
+              {STAGE_DESCRIPTION[startup.pipeline_stage] ?? 'This startup is progressing through the innovation pipeline.'}
+            </p>
+          </div>
+
+          {/* Details */}
           <div className="space-y-3">
-            {startups.filter(s => s.advisorId === '3').map(s => (
-              <div key={s.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 bg-primary/10 rounded-full flex items-center justify-center text-primary font-bold text-xs">
+            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Details</p>
+            {[
+              { label: 'Startup Name', value: startup.name },
+              { label: 'Founder', value: startup.founder_name },
+              { label: 'Department', value: startup.department },
+              { label: 'Pipeline Stage', value: `${startup.pipeline_stage} — ${STAGE_LABEL[startup.pipeline_stage] ?? 'Unknown'}` },
+              { label: 'Pipeline Status', value: startup.pipeline_status.replace(/_/g, ' ') },
+            ].map(({ label, value }) => (
+              <div key={label} className="flex items-center justify-between gap-4 py-2 border-b border-border/50">
+                <span className="text-xs text-muted-foreground">{label}</span>
+                <span className="text-xs font-semibold text-foreground text-right">{value}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Pipeline progress */}
+          <div className="space-y-3">
+            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Pipeline Progress</p>
+            <div className="space-y-2">
+              {Object.entries(STAGE_LABEL).map(([stageNum, label]) => {
+                const stage = Number(stageNum);
+                const isPast = stage < startup.pipeline_stage;
+                const isCurrent = stage === startup.pipeline_stage;
+                return (
+                  <div key={stage} className={cn(
+                    'flex items-center gap-3 px-3 py-2 rounded-xl text-xs',
+                    isCurrent ? 'bg-primary/10 border border-primary/20' : isPast ? 'opacity-50' : 'opacity-30'
+                  )}>
+                    <div className={cn(
+                      'w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0',
+                      isCurrent ? 'bg-primary text-primary-foreground' : isPast ? 'bg-green-500 text-white' : 'bg-border text-muted-foreground'
+                    )}>
+                      {isPast ? <CheckCircle2 size={12} /> : isCurrent ? <span className="text-[9px] font-black">{stage}</span> : <span className="text-[9px]">{stage}</span>}
+                    </div>
+                    <span className={cn('font-medium', isCurrent && 'font-bold text-primary')}>{label}</span>
+                    {isCurrent && <span className="ml-auto text-[9px] font-black text-primary uppercase tracking-wider">Current</span>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+function StartupsTab() {
+  const [startups, setStartups] = useState<MentorStartup[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState<MentorStartup | null>(null);
+
+  useEffect(() => {
+    getMyStartups()
+      .then(r => setStartups(r.data))
+      .catch(() => setError('Failed to load assigned startups.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-primary" size={28} /></div>;
+
+  return (
+    <>
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+        <div>
+          <h2 className="text-xl font-black text-foreground">My Assigned Startups</h2>
+          <p className="text-sm text-muted-foreground mt-0.5">Click a startup to view its status and pipeline details.</p>
+        </div>
+        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
+        {startups.length === 0 ? (
+          <div className="bg-card border border-dashed border-border rounded-2xl p-14 text-center">
+            <Building2 className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
+            <p className="font-bold text-foreground mb-1">No startups assigned yet</p>
+            <p className="text-sm text-muted-foreground">The coordinator will assign startups to you.</p>
+          </div>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {startups.map(s => (
+              <button
+                key={s.id}
+                onClick={() => setSelected(s)}
+                className="text-left bg-card border border-border rounded-2xl p-5 space-y-3 hover:border-primary/50 hover:shadow-md transition-all group"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center font-black text-primary text-sm flex-shrink-0">
                     {s.name.slice(0, 2).toUpperCase()}
                   </div>
-                  <div>
-                    <p className="text-sm font-medium text-foreground">{s.name}</p>
-                    <p className="text-xs text-muted-foreground">Stage {s.stage} • {s.department}</p>
+                  <span className="text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest bg-secondary/50 text-muted-foreground">
+                    Stage {s.pipeline_stage}
+                  </span>
+                </div>
+                <div>
+                  <p className="font-black text-foreground group-hover:text-primary transition-colors">{s.name}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">{s.founder_name}</p>
+                  <p className="text-xs text-muted-foreground">{s.department}</p>
+                </div>
+                <div className="pt-1 border-t border-border flex items-center justify-between">
+                  <span className={cn(
+                    'text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest',
+                    s.pipeline_status === 'approved' || s.pipeline_status === 'incubating'
+                      ? 'bg-green-100 text-green-700'
+                      : s.pipeline_status === 'prototyping'
+                        ? 'bg-blue-100 text-blue-700'
+                        : 'bg-amber-100 text-amber-700'
+                  )}>
+                    {s.pipeline_status.replace(/_/g, ' ')}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </motion.div>
+
+      <AnimatePresence>
+        {selected && (
+          <StartupDetailPanel key={selected.id} startup={selected} onClose={() => setSelected(null)} />
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+// ─── Calendar Tab ──────────────────────────────────────────────────────────────
+
+function CalendarTab() {
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    listEvents()
+      .then(r => setEvents(r.data))
+      .catch(() => setError('Failed to load events.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-primary" size={28} /></div>;
+
+  // Group events by month
+  const grouped: Record<string, EventItem[]> = {};
+  for (const ev of events) {
+    const key = new Date(ev.date).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    (grouped[key] ??= []).push(ev);
+  }
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+      <div>
+        <h2 className="text-xl font-black text-foreground">Calendar</h2>
+        <p className="text-sm text-muted-foreground mt-0.5">Upcoming events, workshops, and demo days.</p>
+      </div>
+      {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
+      {events.length === 0 ? (
+        <div className="bg-card border border-dashed border-border rounded-2xl p-14 text-center">
+          <Calendar className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
+          <p className="font-bold text-foreground mb-1">No events scheduled</p>
+          <p className="text-sm text-muted-foreground">Check back later for upcoming events.</p>
+        </div>
+      ) : (
+        Object.entries(grouped).map(([month, evs]) => (
+          <div key={month} className="space-y-3">
+            <p className="text-xs font-black uppercase tracking-widest text-muted-foreground">{month}</p>
+            {evs.map(ev => {
+              const d = new Date(ev.date);
+              return (
+                <div key={ev.id} className="bg-card border border-border rounded-2xl p-4 flex items-center gap-4 hover:border-primary/40 transition">
+                  <div className="w-14 h-14 rounded-xl bg-primary/10 flex flex-col items-center justify-center shrink-0">
+                    <p className="text-[10px] font-black text-primary uppercase tracking-widest">{d.toLocaleDateString('en-US', { month: 'short' })}</p>
+                    <p className="text-xl font-black text-primary leading-none">{d.getDate()}</p>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-black text-foreground truncate">{ev.title}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                      {ev.location ? ` · ${ev.location}` : ''}
+                    </p>
+                    {ev.is_demo_day && (
+                      <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-black uppercase tracking-widest">Demo Day</span>
+                    )}
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-sm font-bold text-foreground">{ev.registration_count}</p>
+                    <p className="text-[10px] text-muted-foreground font-medium">registered</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className={cn('w-2 h-2 rounded-full', s.status === 'approved' ? 'bg-primary' : s.status === 'overdue' ? 'bg-red-500' : 'bg-primary')} />
-                  <button className="text-xs text-primary hover:underline">Check-in</button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
-        </motion.div>
+        ))
+      )}
+    </motion.div>
+  );
+}
 
-        {/* Calendar */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.5 }}
-          className="bg-card rounded-xl border border-border p-5 hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200"
-        >
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="font-semibold text-foreground flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-primary" /> Upcoming Meetings
-            </h3>
-            <button className="p-1.5 bg-amber-100 rounded-lg text-primary hover:bg-primary/20 transition-colors">
-              <Plus className="w-4 h-4" />
+// ─── Incubation Documents Review Tab ──────────────────────────────────────────
+
+const DOC_LABELS: Record<string, string> = {
+  detailed_proposal: 'Detailed Proposal',
+  agreement_letter: 'Agreement Letter',
+  budget_list: 'Budget List',
+};
+
+// ── Budget detail panel shown inside the mentor's review card ─────────────────
+
+interface BudgetRow { item: string; quantity: string; unit_price: string; total: string; }
+interface ServiceRow { service: string; provider: string; cost: string; purpose: string; }
+
+function MentorBudgetView({ formData }: { formData: Record<string, unknown> }) {
+  const materials: BudgetRow[] = Array.isArray(formData.materials) ? formData.materials as BudgetRow[] : [];
+  const services: ServiceRow[] = Array.isArray(formData.services) ? formData.services as ServiceRow[] : [];
+  const totalMat = materials.reduce((s, r) => s + (parseFloat(r.total) || 0), 0);
+  const totalSvc = services.reduce((s, r) => s + (parseFloat(r.cost) || 0), 0);
+  const grand = totalMat + totalSvc;
+
+  return (
+    <div className="mt-3 space-y-4">
+      {/* Materials */}
+      <div>
+        <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5">Material Budget</p>
+        <div className="overflow-x-auto rounded-xl border border-border">
+          <table className="w-full text-xs">
+            <thead className="bg-secondary/30 text-muted-foreground">
+              <tr>{['Item', 'Qty', 'Unit Price (ETB)', 'Total (ETB)'].map(h => <th key={h} className="px-3 py-2 text-left font-semibold">{h}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {materials.length === 0
+                ? <tr><td colSpan={4} className="px-3 py-3 text-center text-muted-foreground">No materials.</td></tr>
+                : materials.map((r, i) => (
+                  <tr key={i} className="bg-card">
+                    <td className="px-3 py-1.5">{r.item || '—'}</td>
+                    <td className="px-3 py-1.5">{r.quantity || '—'}</td>
+                    <td className="px-3 py-1.5">{r.unit_price || '—'}</td>
+                    <td className="px-3 py-1.5 font-medium">{r.total || '0.00'}</td>
+                  </tr>
+                ))
+              }
+              {materials.length > 0 && (
+                <tr className="bg-secondary/20 font-bold">
+                  <td colSpan={3} className="px-3 py-1.5 text-right text-muted-foreground">Subtotal</td>
+                  <td className="px-3 py-1.5 text-primary">{totalMat.toLocaleString()} ETB</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Services */}
+      <div>
+        <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5">Service Budget</p>
+        <div className="overflow-x-auto rounded-xl border border-border">
+          <table className="w-full text-xs">
+            <thead className="bg-secondary/30 text-muted-foreground">
+              <tr>{['Service', 'Provider', 'Cost (ETB)', 'Purpose'].map(h => <th key={h} className="px-3 py-2 text-left font-semibold">{h}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {services.length === 0
+                ? <tr><td colSpan={4} className="px-3 py-3 text-center text-muted-foreground">No services.</td></tr>
+                : services.map((r, i) => (
+                  <tr key={i} className="bg-card">
+                    <td className="px-3 py-1.5">{r.service || '—'}</td>
+                    <td className="px-3 py-1.5">{r.provider || '—'}</td>
+                    <td className="px-3 py-1.5 font-medium">{r.cost || '0.00'}</td>
+                    <td className="px-3 py-1.5">{r.purpose || '—'}</td>
+                  </tr>
+                ))
+              }
+              {services.length > 0 && (
+                <tr className="bg-secondary/20 font-bold">
+                  <td colSpan={2} className="px-3 py-1.5 text-right text-muted-foreground">Subtotal</td>
+                  <td className="px-3 py-1.5 text-primary">{totalSvc.toLocaleString()} ETB</td>
+                  <td />
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Grand total */}
+      <div className="flex justify-end">
+        <div className="bg-primary/10 border border-primary/20 rounded-xl px-5 py-2.5 text-right">
+          <p className="text-[10px] text-muted-foreground">Grand Total</p>
+          <p className="text-lg font-bold text-primary">{grand.toLocaleString()} ETB</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Agreement PDF panel (blob-URL approach, avoids direct token in src) ──────
+
+function AgreementPdfPanel({ startupId, hasPdf }: { startupId: string; hasPdf: boolean }) {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hasPdf) return;
+    let url = '';
+    fetchPdfBlobUrl(`/incubation/documents/${startupId}/agreement/pdf`)
+      .then(u => { url = u; setBlobUrl(u); })
+      .catch(() => {});
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [startupId, hasPdf]);
+
+  if (!hasPdf) return null;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-muted-foreground">Agreement Letter PDF</p>
+        {blobUrl && (
+          <a href={blobUrl} target="_blank" rel="noreferrer"
+            className="text-xs text-primary hover:underline font-medium">
+            ↗ Open in new tab
+          </a>
+        )}
+      </div>
+      {blobUrl
+        ? <iframe src={blobUrl} title="Agreement Letter" className="w-full rounded-xl border border-border" style={{ height: '500px' }} />
+        : <div className="flex items-center justify-center h-24 text-xs text-muted-foreground gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading PDF…</div>
+      }
+    </div>
+  );
+}
+
+// ── Signatures panel shown inside the mentor's review card ────────────────────
+
+function MentorSignaturesView({ doc }: { doc: IncubationDocument }) {
+  const sigs = [
+    { label: 'Innovator', data: doc.innovator_signature_data },
+    { label: 'Advisor', data: doc.advisor_signature_data },
+    { label: 'VP (VPRTT)', data: doc.vp_signature_data },
+    { label: 'UIL Directorate', data: doc.uil_signature_data },
+  ].filter(s => s.data);
+
+  if (sigs.length === 0) return null;
+
+  return (
+    <div className="mt-3">
+      <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-2">Signatures</p>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {sigs.map(({ label, data }) => (
+          <div key={label} className="bg-secondary/20 border border-border rounded-xl p-2 text-center">
+            <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider mb-1">{label}</p>
+            <img src={data!} alt={`${label} signature`} className="h-10 object-contain mx-auto border border-border rounded bg-white p-0.5" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Main tab ──────────────────────────────────────────────────────────────────
+
+type DocWithMeta = IncubationDocument & { startup_name: string; innovator_name?: string };
+
+function DocCard({
+  doc,
+  i,
+  expanded,
+  setExpanded,
+  reviewing,
+  setReviewing,
+  comment,
+  setComment,
+  submitting,
+  reviewError,
+  setReviewError,
+  onReview,
+  readOnly,
+}: {
+  doc: DocWithMeta;
+  i: number;
+  expanded: string | null;
+  setExpanded: (v: string | null) => void;
+  reviewing: string | null;
+  setReviewing: (v: string | null) => void;
+  comment: string;
+  setComment: (v: string) => void;
+  submitting: boolean;
+  reviewError: string;
+  setReviewError: (v: string) => void;
+  onReview: (id: string, status: 'approved' | 'revision_requested' | 'rejected') => void;
+  readOnly?: boolean;
+}) {
+  const isExpanded = expanded === doc.id;
+  const isReviewing = reviewing === doc.id;
+
+  return (
+    <motion.div key={doc.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
+      className="bg-card border border-border rounded-2xl p-5">
+
+      {/* Header row */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
+            <p className="font-bold text-foreground">{doc.startup_name}</p>
+            <span className="text-muted-foreground">·</span>
+            <p className="text-sm text-muted-foreground">{DOC_LABELS[doc.doc_type]}</p>
+            <DocStatusBadge status={doc.status} />
+          </div>
+          {doc.innovator_name && (
+            <p className="text-xs text-muted-foreground">Innovator: {doc.innovator_name}</p>
+          )}
+          {doc.submitted_at && (
+            <p className="text-xs text-muted-foreground">Submitted {new Date(doc.submitted_at).toLocaleDateString()}</p>
+          )}
+          {readOnly && doc.mentor_comments && (
+            <p className="text-xs text-muted-foreground mt-1 italic">Your feedback: {doc.mentor_comments}</p>
+          )}
+        </div>
+        <div className="flex gap-2 flex-shrink-0">
+          <button
+            onClick={() => setExpanded(isExpanded ? null : doc.id)}
+            className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs font-medium hover:bg-secondary transition"
+          >
+            <Eye className="w-3.5 h-3.5" /> {isExpanded ? 'Hide' : 'View'}
+          </button>
+          {!readOnly && !isReviewing && (
+            <button
+              onClick={() => { setReviewing(doc.id); setComment(''); setReviewError(''); setExpanded(doc.id); }}
+              className="flex items-center gap-1.5 px-3 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-bold hover:opacity-90 transition"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5" /> Review
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Document details (expanded) */}
+      {isExpanded && (
+        <div className="mt-4 pt-4 border-t border-border space-y-4">
+          {doc.doc_type === 'budget_list' && (
+            <MentorBudgetView formData={doc.form_data} />
+          )}
+          {doc.doc_type !== 'budget_list' && (
+            <>
+              {doc.doc_type === 'detailed_proposal' && doc.pdf_original_name && (
+                <div className="flex items-center gap-2 px-3 py-2 bg-secondary/20 border border-border rounded-xl text-xs">
+                  <FileText className="w-4 h-4 text-primary flex-shrink-0" />
+                  <span className="text-foreground font-medium">{doc.pdf_original_name}</span>
+                  <span className="text-muted-foreground">(v{doc.pdf_version})</span>
+                </div>
+              )}
+              {doc.doc_type === 'agreement_letter' && (
+                <AgreementPdfPanel startupId={(doc as any).startup_id} hasPdf={!!doc.pdf_file_path} />
+              )}
+              <MentorSignaturesView doc={doc} />
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Review panel */}
+      {isReviewing && (
+        <div className="mt-4 space-y-3 pt-4 border-t border-border">
+          {doc.doc_type === 'agreement_letter' ? (
+            <div className="space-y-3">
+              <div className="flex items-start gap-2 p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-700">
+                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                Agreement letters can only be approved. After approval the VP and UIL will be notified to sign.
+              </div>
+              {reviewError && (
+                <p className="text-xs text-red-500 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> {reviewError}
+                </p>
+              )}
+              <div className="flex gap-2">
+                <button
+                  onClick={() => onReview(doc.id, 'approved')}
+                  disabled={submitting}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-green-100 text-green-700 rounded-xl text-xs font-bold hover:bg-green-600 hover:text-white transition disabled:opacity-40"
+                >
+                  {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />} Approve
+                </button>
+                <button
+                  onClick={() => { setReviewing(null); setReviewError(''); }}
+                  className="ml-auto text-xs text-muted-foreground hover:text-foreground transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  Feedback / Comment
+                  <span className="font-normal text-muted-foreground ml-1">(required for revision request or rejection)</span>
+                </label>
+                <textarea
+                  value={comment}
+                  onChange={e => { setComment(e.target.value); setReviewError(''); }}
+                  rows={3}
+                  className="w-full px-4 py-2.5 border border-border rounded-xl text-sm bg-background resize-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                  placeholder="Add feedback for the innovator..."
+                />
+              </div>
+              {reviewError && (
+                <p className="text-xs text-red-500 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> {reviewError}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => onReview(doc.id, 'approved')}
+                  disabled={submitting}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-green-100 text-green-700 rounded-xl text-xs font-bold hover:bg-green-600 hover:text-white transition disabled:opacity-40"
+                >
+                  {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />} Approve
+                </button>
+                <button
+                  onClick={() => onReview(doc.id, 'revision_requested')}
+                  disabled={submitting || !comment.trim()}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-amber-100 text-amber-700 rounded-xl text-xs font-bold hover:bg-amber-600 hover:text-white transition disabled:opacity-40"
+                >
+                  <AlertCircle className="w-3.5 h-3.5" /> Request Revision
+                </button>
+                <button
+                  onClick={() => onReview(doc.id, 'rejected')}
+                  disabled={submitting || !comment.trim()}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-red-100 text-red-700 rounded-xl text-xs font-bold hover:bg-red-600 hover:text-white transition disabled:opacity-40"
+                >
+                  <XCircle className="w-3.5 h-3.5" /> Reject
+                </button>
+                <button
+                  onClick={() => { setReviewing(null); setReviewError(''); }}
+                  className="ml-auto text-xs text-muted-foreground hover:text-foreground transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+function IncubationDocsTab() {
+  const [queue, setQueue] = useState<DocWithMeta[]>([]);
+  const [completed, setCompleted] = useState<DocWithMeta[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [comment, setComment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const [q, c] = await Promise.all([getMentorReviewQueue(), getMentorReviewedDocs()]);
+      setQueue(q);
+      setCompleted(c);
+    } catch { /* silent */ }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleReview = async (id: string, status: 'approved' | 'revision_requested' | 'rejected') => {
+    if ((status === 'revision_requested' || status === 'rejected') && !comment.trim()) {
+      setReviewError('Feedback comment is required when requesting a revision or rejecting.');
+      return;
+    }
+    setSubmitting(true);
+    setReviewError('');
+    try {
+      await reviewDocument(id, status, comment);
+      setReviewing(null);
+      setComment('');
+      await load();
+    } catch (err: any) {
+      setReviewError(err?.response?.data?.error?.message || 'Failed to submit review. Please try again.');
+    } finally { setSubmitting(false); }
+  };
+
+  if (loading) return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
+
+  const sharedProps = { expanded, setExpanded, reviewing, setReviewing, comment, setComment, submitting, reviewError, setReviewError, onReview: handleReview };
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+      {/* Pending */}
+      <div className="space-y-3">
+        <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+          <Clock size={12} /> Pending Review ({queue.length})
+        </p>
+        {queue.length === 0 ? (
+          <div className="text-center py-12 bg-card border border-dashed border-border rounded-2xl">
+            <FileText className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+            <p className="text-muted-foreground font-medium text-sm">No documents pending review.</p>
+          </div>
+        ) : queue.map((doc, i) => (
+          <DocCard key={doc.id} doc={doc} i={i} {...sharedProps} />
+        ))}
+      </div>
+
+      {/* Completed */}
+      {completed.length > 0 && (
+        <div className="space-y-3">
+          <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+            <CheckCircle2 size={12} /> Completed Reviews ({completed.length})
+          </p>
+          {completed.map((doc, i) => (
+            <DocCard key={doc.id} doc={doc} i={i} {...sharedProps} readOnly />
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ─── Award Letters Tab ────────────────────────────────────────────────────────
+
+function numberToWords(n: number): string {
+  if (!n || isNaN(n) || n <= 0) return '';
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven',
+    'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen',
+    'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  function below1000(x: number): string {
+    if (x === 0) return '';
+    if (x < 20) return ones[x];
+    if (x < 100) return tens[Math.floor(x / 10)] + (x % 10 ? '-' + ones[x % 10] : '');
+    return ones[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' ' + below1000(x % 100) : '');
+  }
+  const whole = Math.floor(n);
+  const parts: string[] = [];
+  if (whole >= 1000000) parts.push(below1000(Math.floor(whole / 1000000)) + ' Million');
+  if (Math.floor(whole / 1000) % 1000 !== 0) parts.push(below1000(Math.floor(whole / 1000) % 1000) + ' Thousand');
+  if (whole % 1000 !== 0) parts.push(below1000(whole % 1000));
+  return parts.join(' ');
+}
+
+type CompletedAgreement = IncubationDocument & {
+  startup_name: string;
+  startup_id: string;
+  innovator_name?: string;
+  vp_signed: boolean;
+  uil_signed: boolean;
+  award_letter_id?: string | null;
+  award_letter_status?: string | null;
+  award_letter_issued_at?: string | null;
+  award_letter_form_data?: Record<string, unknown> | null;
+};
+
+// ── Per-startup award letter card ─────────────────────────────────────────────
+
+function AwardLetterCard({ item, onIssued }: { item: CompletedAgreement; onIssued: () => void }) {
+  const [form, setForm] = useState<Record<string, string>>({
+    recipient_title: 'Mr.',
+    recipient_name: '',
+    ref_no: '',
+    date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+    project_title: '',
+    code_no: '',
+    fund_amount: '',
+    fund_amount_words: '',
+  });
+  const [loadingPrefill, setLoadingPrefill] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [issued, setIssued] = useState(!!item.award_letter_id);
+  const [issuedAt, setIssuedAt] = useState(item.award_letter_issued_at || '');
+  const [showReissue, setShowReissue] = useState(false);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+
+  const fullySigned = item.vp_signed && item.uil_signed;
+  const fd = (item.form_data || {}) as Record<string, unknown>;
+
+  useEffect(() => {
+    getAwardLetterPrefill(item.startup_id)
+      .then(prefill => {
+        const amount = Number(prefill.fund_amount) || 0;
+        setForm({
+          recipient_title: prefill.recipient_title || 'Mr.',
+          recipient_name: prefill.recipient_name || '',
+          ref_no: prefill.ref_no || '',
+          date: prefill.date || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+          project_title: prefill.project_title || '',
+          code_no: prefill.code_no || '',
+          fund_amount: prefill.fund_amount || '',
+          fund_amount_words: amount > 0 ? numberToWords(amount) : '',
+        });
+      })
+      .catch(() => {
+        setForm(p => ({
+          ...p,
+          project_title: String(fd.project_title || ''),
+          fund_amount: String(fd.fund_amount || ''),
+        }));
+      })
+      .finally(() => setLoadingPrefill(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.startup_id]);
+
+  useEffect(() => {
+    if (!issued || showReissue) return;
+    let url = '';
+    fetchPdfBlobUrl(`/incubation/documents/${item.startup_id}/award-letter/pdf`)
+      .then(u => { url = u; setPdfBlobUrl(u); })
+      .catch(() => { });
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [issued, showReissue, item.startup_id]);
+
+  const handleIssue = async () => {
+    setSubmitting(true);
+    setError('');
+    try {
+      await issueAwardLetter(item.startup_id, form);
+      setIssued(true);
+      setIssuedAt(new Date().toISOString());
+      setShowReissue(false);
+      setPdfBlobUrl(null);
+      onIssued();
+    } catch (e: unknown) {
+      setError(
+        (e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message
+        || 'Failed to issue award letter.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const updateField = (key: string, value: string) =>
+    setForm(p => ({ ...p, [key]: value }));
+
+  const handleDownload = async () => {
+    setDownloading(true);
+    try {
+      const blobUrl = await fetchPdfBlobUrl(`/incubation/documents/${item.startup_id}/award-letter/pdf`);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `award_letter_${item.startup_name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      // silently fail — iframe already shows any load error
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <div className="bg-card border border-border rounded-2xl overflow-hidden">
+      {/* Card header */}
+      <div className="flex items-start justify-between p-5 border-b border-border">
+        <div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="font-bold text-foreground">{item.startup_name}</p>
+            {issued && !showReissue && (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-green-100 text-green-700 font-black uppercase tracking-wide">
+                Award Issued
+              </span>
+            )}
+            {fullySigned ? (
+              <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-green-50 text-green-700 border border-green-200 font-semibold">
+                <CheckCircle2 className="w-3 h-3" /> Agreement Signed
+              </span>
+            ) : (
+              <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">
+                <AlertCircle className="w-3 h-3" /> Pending VP / UIL Signatures
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground mt-1">
+            Project: {String(fd.project_title || '—')} &nbsp;·&nbsp;
+            Innovator: {item.innovator_name || String(fd.innovator_lead || '—')}
+            {fd.fund_amount ? ` · ${Number(fd.fund_amount).toLocaleString()} ETB` : ''}
+          </p>
+        </div>
+        {issued && !showReissue && (
+          <button onClick={() => setShowReissue(true)}
+            className="text-xs text-muted-foreground hover:text-foreground underline ml-4 flex-shrink-0">
+            Re-issue
+          </button>
+        )}
+      </div>
+
+      {/* Card body */}
+      {loadingPrefill ? (
+        <div className="flex items-center justify-center gap-2 py-10">
+          <Loader2 className="w-5 h-5 animate-spin text-primary" />
+          <span className="text-sm text-muted-foreground">Loading pre-filled data…</span>
+        </div>
+      ) : issued && !showReissue ? (
+        /* Issued view */
+        <div className="p-5 space-y-4">
+          <div className="flex items-center gap-3 p-4 bg-green-50 border border-green-200 rounded-xl">
+            <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0" />
+            <div className="flex-1">
+              <p className="text-sm font-semibold text-green-700">Award Letter Issued</p>
+              {issuedAt && (
+                <p className="text-xs text-green-600 mt-0.5">
+                  {new Date(issuedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                </p>
+              )}
+            </div>
+            <button
+              onClick={handleDownload}
+              disabled={downloading}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded-xl text-xs font-bold hover:opacity-90 transition disabled:opacity-60">
+              {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              {downloading ? 'Downloading…' : 'Download PDF'}
             </button>
           </div>
-          <div className="space-y-3">
-            {meetings.slice(0, 3).map(m => (
-              <div key={m.id} className="p-3 border border-border rounded-lg">
-                <div className="flex items-center justify-between mb-1">
-                  <p className="text-sm font-medium text-foreground">{m.title}</p>
-                  <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-medium',
-                    m.status === 'scheduled' ? 'bg-blue-100 text-blue-700' : 'bg-primary/10 text-primary'
-                  )}>{m.status}</span>
+          {pdfBlobUrl
+            ? <iframe src={pdfBlobUrl} title="Award Letter" className="w-full rounded-xl border border-border" style={{ height: '580px' }} />
+            : <div className="flex items-center justify-center h-24 text-xs text-muted-foreground gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading PDF…</div>
+          }
+        </div>
+      ) : (
+        /* Form + live preview */
+        <div className="p-5">
+          {!fullySigned && (
+            <div className="mb-5 flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-700">
+              <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+              The agreement letter is still pending signatures from VP and UIL. You can prepare the award letter now, but issuing it requires all signatures first.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+            {/* Left: form fields */}
+            <div className="space-y-4">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Award Letter Details</p>
+
+              {/* Title + Recipient Name */}
+              <div className="flex gap-2">
+                <div className="w-28 flex-shrink-0">
+                  <label className="block text-xs font-semibold text-foreground mb-1.5">Title</label>
+                  <select
+                    value={form.recipient_title}
+                    onChange={e => updateField('recipient_title', e.target.value)}
+                    className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                  >
+                    {['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Prof.'].map(t => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
                 </div>
-                <p className="text-xs text-muted-foreground">{m.date} at {m.time} • {m.location}</p>
+                <div className="flex-1">
+                  <label className="block text-xs font-semibold text-foreground mb-1.5">Recipient Name (Mentor/Coach)</label>
+                  <input
+                    type="text"
+                    value={form.recipient_name}
+                    onChange={e => updateField('recipient_name', e.target.value)}
+                    placeholder="Full name of the mentor"
+                    className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                  />
+                </div>
               </div>
-            ))}
+
+              {/* Ref No + Date */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-foreground mb-1.5">Ref. No. (ቁጥር)</label>
+                  <input
+                    type="text"
+                    value={form.ref_no}
+                    onChange={e => updateField('ref_no', e.target.value)}
+                    placeholder="e.g. UIL/001/2024"
+                    className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-foreground mb-1.5">Date (ቀን)</label>
+                  <input
+                    type="text"
+                    value={form.date}
+                    onChange={e => updateField('date', e.target.value)}
+                    placeholder="DD/MM/YYYY"
+                    className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                  />
+                </div>
+              </div>
+
+              {/* Project Title */}
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">Project Title</label>
+                <input
+                  type="text"
+                  value={form.project_title}
+                  onChange={e => updateField('project_title', e.target.value)}
+                  placeholder="Full project title"
+                  className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                />
+              </div>
+
+              {/* Code No */}
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">Code No.</label>
+                <input
+                  type="text"
+                  value={form.code_no}
+                  onChange={e => updateField('code_no', e.target.value)}
+                  placeholder="e.g. IINGP 001/2024"
+                  className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                />
+              </div>
+
+              {/* Fund Amount */}
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">Grant Amount (ETB)</label>
+                <input
+                  type="number"
+                  value={form.fund_amount}
+                  onChange={e => {
+                    const v = e.target.value;
+                    const n = Number(v);
+                    setForm(p => ({
+                      ...p,
+                      fund_amount: v,
+                      fund_amount_words: !isNaN(n) && n > 0 ? numberToWords(n) : p.fund_amount_words,
+                    }));
+                  }}
+                  placeholder="e.g. 494500"
+                  className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                />
+              </div>
+
+              {/* Fund Amount Words */}
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">Grant Amount in Words</label>
+                <input
+                  type="text"
+                  value={form.fund_amount_words}
+                  onChange={e => updateField('fund_amount_words', e.target.value)}
+                  placeholder="e.g. Four Hundred Ninety-Four Thousand Five Hundred"
+                  className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                />
+              </div>
+
+              {error && (
+                <div className="flex items-center gap-2 text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <div className="flex gap-3 pt-1">
+                {showReissue && (
+                  <button onClick={() => setShowReissue(false)}
+                    className="flex-1 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition">
+                    Cancel
+                  </button>
+                )}
+                <button
+                  onClick={handleIssue}
+                  disabled={submitting || !fullySigned}
+                  title={!fullySigned ? 'Agreement must be fully signed by VP and UIL first' : ''}
+                  className="flex-1 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:opacity-90 transition disabled:opacity-40 flex items-center justify-center gap-2"
+                >
+                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  {showReissue ? 'Re-issue Award Letter' : 'Issue Award Letter'}
+                </button>
+              </div>
+            </div>
+
+            {/* Right: live preview */}
+            <div className="flex flex-col">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Live Preview</p>
+              <div className="flex-1 border border-border rounded-xl overflow-hidden">
+                <div className="overflow-y-auto p-5 bg-white text-black" style={{ maxHeight: '620px' }}>
+                  <AwardLetterTemplate data={form} />
+                </div>
+              </div>
+            </div>
           </div>
-        </motion.div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── AwardLettersTab ───────────────────────────────────────────────────────────
+
+function AwardLettersTab() {
+  const [agreements, setAgreements] = useState<CompletedAgreement[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const load = useCallback(async () => {
+    setLoadError('');
+    try { setAgreements(await getMentorCompletedAgreements()); }
+    catch { setLoadError('Failed to load startups. Please try again.'); }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-20">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
+    );
+  }
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+      <div>
+        <h2 className="text-lg font-semibold text-foreground">Award Letters</h2>
+        <p className="text-sm text-muted-foreground mt-1">
+          Fill in the award letter details for each startup. The live preview updates as you type. Issue the letter once the agreement is fully signed.
+        </p>
+        {loadError && (
+          <div className="mt-2 flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
+            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+            <span>{loadError}</span>
+            <button onClick={load} className="ml-auto text-xs font-semibold underline hover:no-underline">Retry</button>
+          </div>
+        )}
+      </div>
+
+      {agreements.length === 0 ? (
+        <div className="bg-card border border-border rounded-2xl p-12 text-center">
+          <FileText className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+          <p className="text-muted-foreground font-medium text-sm">No approved agreement letters yet.</p>
+          <p className="text-xs text-muted-foreground mt-1">Once the mentor approves an agreement letter for a startup it will appear here.</p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {agreements.map((item, i) => (
+            <motion.div key={item.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
+              <AwardLetterCard item={item} onIssued={load} />
+            </motion.div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ─── Grant Evidence Verification Tab ─────────────────────────────────────────
+
+function EvidenceRow({ ev, verifying, onVerify, readOnly }: {
+  ev: GrantEvidence;
+  verifying: string | null;
+  onVerify: (id: string, status: 'verified' | 'rejected') => void;
+  readOnly?: boolean;
+}) {
+  const isVerified = ev.status === 'verified';
+  const isRejected = ev.status === 'rejected';
+
+  return (
+    <div className={cn(
+      'bg-card border rounded-2xl p-5',
+      readOnly && isVerified ? 'border-green-200' : readOnly && isRejected ? 'border-red-200' : 'border-border'
+    )}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
+            <p className="font-bold text-foreground">{ev.startup_name}</p>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-secondary text-muted-foreground capitalize">
+              {ev.evidence_type?.replace('_', ' ')}
+            </span>
+            {readOnly && (
+              <span className={cn(
+                'text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest',
+                isVerified ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+              )}>
+                {isVerified ? 'Verified' : 'Rejected'}
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-muted-foreground mb-1">{ev.description}</p>
+          {ev.amount && (
+            <p className="text-xs text-muted-foreground">Grant: {Number(ev.amount).toLocaleString()} ETB · {ev.purpose}</p>
+          )}
+          <p className="text-xs text-muted-foreground mt-1">
+            Submitted {new Date(ev.submitted_at).toLocaleDateString()}
+            {readOnly && ev.verified_at && ` · Reviewed ${new Date(ev.verified_at).toLocaleDateString()}`}
+          </p>
+        </div>
+        {!readOnly && (
+          <div className="flex gap-2 flex-shrink-0">
+            <button onClick={() => onVerify(ev.id, 'verified')} disabled={verifying === ev.id}
+              className="flex items-center gap-1 px-3 py-2 bg-green-100 text-green-700 rounded-xl text-xs font-bold hover:bg-green-600 hover:text-white transition disabled:opacity-40">
+              {verifying === ev.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />} Verify
+            </button>
+            <button onClick={() => onVerify(ev.id, 'rejected')} disabled={verifying === ev.id}
+              className="flex items-center gap-1 px-3 py-2 bg-red-100 text-red-700 rounded-xl text-xs font-bold hover:bg-red-600 hover:text-white transition disabled:opacity-40">
+              <XCircle className="w-3.5 h-3.5" /> Reject
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GrantEvidenceTab() {
+  const [pending, setPending] = useState<GrantEvidence[]>([]);
+  const [done, setDone] = useState<GrantEvidence[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [verifying, setVerifying] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [q, c] = await Promise.all([getMentorEvidenceQueue(), getMentorCompletedEvidence()]);
+      setPending(q);
+      setDone(c);
+    } catch { /* silent */ }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleVerify = async (id: string, status: 'verified' | 'rejected') => {
+    setVerifying(id);
+    try {
+      await verifyEvidence(id, status);
+      await load();
+    } catch { /* silent */ }
+    finally { setVerifying(null); }
+  };
+
+  if (loading) return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+      {/* Pending */}
+      <div className="space-y-3">
+        <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+          <Clock size={12} /> Pending Verification ({pending.length})
+        </p>
+        {pending.length === 0 ? (
+          <div className="text-center py-12 bg-card border border-dashed border-border rounded-2xl">
+            <CheckCircle2 className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+            <p className="text-muted-foreground font-medium text-sm">No evidence items pending verification.</p>
+          </div>
+        ) : pending.map(ev => (
+          <EvidenceRow key={ev.id} ev={ev} verifying={verifying} onVerify={handleVerify} />
+        ))}
+      </div>
+
+      {/* Completed */}
+      {done.length > 0 && (
+        <div className="space-y-3">
+          <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+            <CheckCircle2 size={12} /> Reviewed ({done.length})
+          </p>
+          {done.map(ev => (
+            <EvidenceRow key={ev.id} ev={ev} verifying={verifying} onVerify={handleVerify} readOnly />
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ─── Root ─────────────────────────────────────────────────────────────────────
+
+export function MentorDashboard() {
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const activeTab = searchParams.get('tab') || 'overview';
+
+  const [mentorData, setMentorData] = useState<MentorStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+
+  const fetchStats = useCallback(async () => {
+    try {
+      setLoading(true);
+      const data = await applicationService.getMentorDashboardStats();
+      setMentorData(data);
+      setError(null);
+    } catch {
+      setError('Could not load dashboard data. Please check your connection.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchStats(); }, [fetchStats]);
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[400px]">
+        <Loader2 className="w-10 h-10 animate-spin text-primary mb-4" />
+        <p className="text-muted-foreground animate-pulse">Loading dashboard data...</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="bg-red-50 border border-red-200 rounded-xl p-8 text-center max-w-lg mx-auto mt-10">
+        <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
+        <h3 className="text-lg font-bold text-red-800 mb-2">Error Loading Dashboard</h3>
+        <p className="text-red-600 mb-6">{error}</p>
+        <button onClick={fetchStats} className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition">
+          Try Again
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8 animate-in fade-in duration-500">
+      {activeTab === 'overview' && mentorData && <OverviewView data={mentorData} user={user} onReview={setReviewingId} />}
+      {activeTab === 'assessments' && <AssessmentsView onReview={setReviewingId} />}
+      {activeTab === 'evaluations' && <EvaluationsTab />}
+      {activeTab === 'events' && <MentorEventsTab />}
+      {activeTab === 'resources' && <ResourceRequestsTab />}
+      {activeTab === 'startups' && <StartupsTab />}
+      {activeTab === 'calendar' && <CalendarTab />}
+      {activeTab === 'documents' && <IncubationDocsTab />}
+      {activeTab === 'award-letters' && <AwardLettersTab />}
+      {activeTab === 'grants' && <GrantEvidenceTab />}
+      {!['overview', 'assessments', 'evaluations', 'events', 'resources', 'startups', 'calendar', 'documents', 'award-letters', 'grants'].includes(activeTab) && mentorData && (
+        <OverviewView data={mentorData} user={user} onReview={setReviewingId} />
+      )}
+
+      {/* Review slide-over */}
+      <AnimatePresence>
+        {reviewingId && (
+          <ReviewModal
+            key={reviewingId}
+            appId={reviewingId}
+            onClose={() => setReviewingId(null)}
+            onSuccess={() => {
+              setReviewingId(null);
+              fetchStats();
+            }}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

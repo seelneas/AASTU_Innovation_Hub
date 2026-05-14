@@ -2,7 +2,19 @@ import api from '@/lib/api';
 import type { AuthResponse, User } from '@/types';
 import { ROLE_MAP } from '@/types';
 
-const mapBackendUserToUser = (backendUser: any): User => ({
+interface BackendUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  is_verified: boolean;
+  department?: string;
+  college?: string;
+  phone?: string;
+  must_change_password?: boolean;
+}
+
+const mapBackendUserToUser = (backendUser: BackendUser): User => ({
   id: backendUser.id,
   name: backendUser.full_name,
   email: backendUser.email,
@@ -21,7 +33,7 @@ export const authService = {
     return response.data;
   },
 
-  async register(userData: any): Promise<any> {
+  async register(userData: Record<string, unknown>): Promise<{ success: boolean; message?: string }> {
     const response = await api.post('/auth/register', userData);
     return response.data;
   },
@@ -65,7 +77,7 @@ export const authService = {
     return mapBackendUserToUser(response.data.data);
   },
 
-  async changePassword(data: any): Promise<any> {
+  async changePassword(data: { current_password: string; new_password: string; confirm_password: string }): Promise<{ success: boolean; message?: string }> {
     const response = await api.post('/auth/change-password', data);
     return response.data;
   },

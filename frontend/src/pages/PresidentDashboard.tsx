@@ -1,204 +1,505 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
-  BarChart3, Crown, Users, DollarSign, TrendingUp,
-  GraduationCap, ChevronLeft, ChevronRight, Eye, Lock
+  Users, DollarSign, TrendingUp,
+  GraduationCap, Quote, Loader2, Download, AlertCircle
 } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { quarterlyData, testimonials, pipelineDistribution } from '@/lib/demo-data';
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
+  ResponsiveContainer, LineChart, Line, Legend
+} from 'recharts';
 import { cn } from '@/lib/utils';
+import { getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
+import {
+  presidentService,
+  type OverviewStats,
+  type QuarterlySnapshot,
+  type SuccessStory,
+  type Testimonial,
+} from '@/services/presidentService';
+import type { AwardLetter } from '@/types';
 
-export function PresidentDashboard() {
-  const [activeTab, setActiveTab] = useState('overview');
-  const [storyIndex, setStoryIndex] = useState(0);
+// ── Shared loading / error states ────────────────────────────────────────────
 
-  const tabs = [
-    { id: 'overview', label: 'Overview', icon: BarChart3 },
-    { id: 'impact', label: 'Impact', icon: TrendingUp },
-    { id: 'performance', label: 'Performance', icon: Crown },
-    { id: 'stories', label: 'Stories', icon: Users }
-  ];
+function SectionLoader() {
+  return (
+    <div className="flex items-center justify-center py-16">
+      <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+    </div>
+  );
+}
 
-  const impactMetrics = [
-    { label: 'Startups Graduated', value: '47', icon: GraduationCap, color: 'bg-primary/10 text-primary' },
-    { label: 'Profit to University', value: '280K', sub: 'ETB (10%)', icon: DollarSign, color: 'bg-amber-100 text-amber-700' },
-    { label: 'Jobs Created', value: '156', icon: Users, color: 'bg-blue-100 text-blue-700' },
-    { label: 'Innovator Entrepreneurs', value: '312', icon: TrendingUp, color: 'bg-purple-100 text-purple-700' }
-  ];
+function SectionError({ message }: { message: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-16 gap-2 text-muted-foreground">
+      <AlertCircle className="w-6 h-6" />
+      <p className="text-sm">{message}</p>
+    </div>
+  );
+}
 
-  const stories = [
-    { name: 'CraftHub', founder: 'Meron Teshome', revenue: '1.2M ETB/year', desc: 'Digital marketplace connecting Ethiopian artisans to global buyers. Started as a 4th year project.', image: '/success-2.jpg' },
-    { name: 'AgriTech Solutions', founder: 'Abebe Tadesse', revenue: '850K ETB/year', desc: 'Smart irrigation systems deployed across 200+ farms in Oromia region.', image: '/success-1.jpg' },
-    { name: 'PowerGrid AI', founder: 'Selam Alemu', revenue: '2.1M ETB/year', desc: 'AI-powered grid optimization reducing energy losses by 15% for utility companies.', image: '/success-3.jpg' }
+// ── Overview ─────────────────────────────────────────────────────────────────
+
+function OverviewSection() {
+  const [data, setData] = useState<OverviewStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    presidentService.getOverviewStats()
+      .then(setData)
+      .catch(() => setError('Failed to load overview data.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <SectionLoader />;
+  if (error || !data) return <SectionError message={error || 'No data available.'} />;
+
+  const { impact_metrics: m, pipeline_distribution } = data;
+
+  const metricCards = [
+    {
+      label: 'Startups Graduated',
+      value: m.startups_graduated.toString(),
+      icon: GraduationCap,
+      color: 'bg-primary/10 text-primary',
+    },
+    {
+      label: 'Profit to University',
+      value: `${(m.profit_to_university_etb / 1000).toFixed(0)}K`,
+      sub: 'ETB (10%)',
+      icon: DollarSign,
+      color: 'bg-amber-100 text-amber-700',
+    },
+    {
+      label: 'Jobs Created',
+      value: m.total_jobs_created.toString(),
+      icon: Users,
+      color: 'bg-blue-100 text-blue-700',
+    },
+    {
+      label: 'Total Startups',
+      value: m.total_startups.toString(),
+      icon: TrendingUp,
+      color: 'bg-purple-100 text-purple-700',
+    },
   ];
 
   return (
-    <div className="space-y-6">
-      {/* View-only banner */}
-      <div className="bg-amber-100 border border-primary/30 rounded-xl p-4 flex items-center gap-3">
-        <Lock className="w-5 h-5 text-primary" />
-        <p className="text-sm text-amber-700 font-medium">View-Only Access — Aggregate Statistics Only</p>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex gap-1 bg-card rounded-xl border border-border p-1 overflow-x-auto">
-        {tabs.map(t => (
-          <button
-            key={t.id}
-            onClick={() => setActiveTab(t.id)}
-            className={cn(
-              'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap',
-              activeTab === t.id ? 'bg-primary text-white' : 'text-muted-foreground hover:bg-primary/10'
-            )}
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {metricCards.map((card, i) => (
+          <motion.div
+            key={card.label}
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.08 }}
+            className="bg-card rounded-xl border border-border p-5 hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200 text-center"
           >
-            <t.icon className="w-4 h-4" /> {t.label}
-          </button>
+            <div className={cn('w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-3', card.color)}>
+              <card.icon className="w-6 h-6" />
+            </div>
+            <p className="text-3xl font-bold text-foreground">{card.value}</p>
+            <p className="text-xs text-muted-foreground mt-1">{card.label}</p>
+            {card.sub && <p className="text-xs text-primary font-medium mt-0.5">{card.sub}</p>}
+          </motion.div>
         ))}
       </div>
 
-      {activeTab === 'overview' && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-          {/* Impact Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {impactMetrics.map((m, i) => (
-              <motion.div
-                key={m.label}
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.1 }}
-                className="bg-card rounded-xl border border-border p-5 hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200 text-center"
-              >
-                <div className={`w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-3 ${m.color}`}>
-                  <m.icon className="w-6 h-6" />
+      <div className="bg-card rounded-xl border border-border p-5">
+        <h3 className="font-semibold text-foreground mb-4">Startup Distribution by Pipeline Stage</h3>
+        <div className="h-72">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={pipeline_distribution}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
+              <XAxis dataKey="stage" tick={{ fontSize: 12 }} />
+              <YAxis tick={{ fontSize: 12 }} />
+              <Tooltip
+                contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}
+                formatter={(value: number) => [value, 'Startups']}
+              />
+              <Bar dataKey="count" fill="#2D5A27" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+// ── Impact ────────────────────────────────────────────────────────────────────
+
+function ImpactSection() {
+  const [stats, setStats] = useState<OverviewStats | null>(null);
+  const [quarterly, setQuarterly] = useState<QuarterlySnapshot[]>([]);
+  const [testimonials, setTestimonials] = useState<Testimonial[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    Promise.all([
+      presidentService.getOverviewStats(),
+      presidentService.getQuarterlyPerformance(),
+      presidentService.getTestimonials(),
+    ])
+      .then(([s, q, t]) => { setStats(s); setQuarterly(q); setTestimonials(t); })
+      .catch(() => setError('Failed to load impact data.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <SectionLoader />;
+  if (error || !stats) return <SectionError message={error || 'No data available.'} />;
+
+  const m = stats.impact_metrics;
+
+  const metricCards = [
+    { label: 'Startups Graduated',  value: m.startups_graduated.toString(),                       icon: GraduationCap, color: 'bg-primary/10 text-primary' },
+    { label: 'Profit to University', value: `${(m.profit_to_university_etb / 1000).toFixed(0)}K`, icon: DollarSign,    color: 'bg-amber-100 text-amber-700' },
+    { label: 'Jobs Created',         value: m.total_jobs_created.toString(),                       icon: Users,         color: 'bg-blue-100 text-blue-700' },
+    { label: 'Total Startups',       value: m.total_startups.toString(),                           icon: TrendingUp,    color: 'bg-purple-100 text-purple-700' },
+  ];
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+      <div>
+        <h2 className="text-lg font-semibold text-foreground">Program Impact</h2>
+        <p className="text-sm text-muted-foreground mt-1">Graduation trends and employment created through the UIL incubation program.</p>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {metricCards.map((card, i) => (
+          <motion.div
+            key={card.label}
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.08 }}
+            className="bg-card rounded-xl border border-border p-4 flex items-center gap-3"
+          >
+            <div className={cn('w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0', card.color)}>
+              <card.icon className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xl font-bold text-foreground">{card.value}</p>
+              <p className="text-xs text-muted-foreground leading-tight">{card.label}</p>
+            </div>
+          </motion.div>
+        ))}
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-6">
+        <div className="bg-card rounded-xl border border-border p-5">
+          <h3 className="font-semibold text-foreground mb-4">Graduation Trend</h3>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={quarterly}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
+                <XAxis dataKey="quarter" tick={{ fontSize: 10 }} angle={-45} textAnchor="end" height={48} />
+                <YAxis tick={{ fontSize: 12 }} />
+                <Tooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }} />
+                <Bar dataKey="graduated" name="Graduated" fill="#C5A028" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-card rounded-xl border border-border p-5">
+          <h3 className="font-semibold text-foreground mb-4">Startups Entered by Quarter</h3>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={quarterly}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
+                <XAxis dataKey="quarter" tick={{ fontSize: 10 }} angle={-45} textAnchor="end" height={48} />
+                <YAxis tick={{ fontSize: 12 }} />
+                <Tooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }} />
+                <Bar dataKey="startupsEntered" name="Entered" fill="#2D5A27" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {testimonials.length > 0 && (
+        <div className="grid md:grid-cols-3 gap-4">
+          {testimonials.map((t) => (
+            <div key={t.id} className="bg-card rounded-xl border border-border p-5 space-y-3">
+              <Quote className="w-5 h-5 text-primary/40" />
+              <p className="text-sm text-muted-foreground leading-relaxed italic">"{t.quote}"</p>
+              <div className="flex items-center gap-3 pt-2 border-t border-border">
+                <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+                  <Users className="w-4 h-4 text-primary" />
                 </div>
-                <p className="text-3xl font-bold text-foreground">{m.value}</p>
-                <p className="text-xs text-muted-foreground mt-1">{m.label}</p>
-                {m.sub && <p className="text-xs text-primary font-medium mt-0.5">{m.sub}</p>}
-              </motion.div>
+                <div>
+                  <p className="text-sm font-semibold text-foreground">{t.author}</p>
+                  <p className="text-xs text-muted-foreground">{t.role} · {t.company}</p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ── Performance ───────────────────────────────────────────────────────────────
+
+function PerformanceSection() {
+  const [quarterly, setQuarterly] = useState<QuarterlySnapshot[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    presidentService.getQuarterlyPerformance()
+      .then(setQuarterly)
+      .catch(() => setError('Failed to load performance data.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <SectionLoader />;
+  if (error) return <SectionError message={error} />;
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+      <div>
+        <h2 className="text-lg font-semibold text-foreground">Quarterly Performance</h2>
+        <p className="text-sm text-muted-foreground mt-1">Program throughput, profit-share collection, and cohort success rates over time.</p>
+      </div>
+
+      <div className="bg-card rounded-xl border border-border p-5">
+        <h3 className="font-semibold text-foreground mb-4">Success Rate Trend</h3>
+        <div className="h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={quarterly}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
+              <XAxis dataKey="quarter" tick={{ fontSize: 10 }} angle={-45} textAnchor="end" height={48} />
+              <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => `${v}%`} domain={[50, 100]} />
+              <Tooltip
+                contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}
+                formatter={(value: number) => [`${value}%`, 'Success Rate']}
+              />
+              <Legend />
+              <Line type="monotone" dataKey="successRate" name="Success Rate" stroke="#2D5A27" strokeWidth={2} dot={{ r: 4, fill: '#2D5A27' }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      <div className="bg-card rounded-xl border border-border overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="bg-gray-50 dark:bg-secondary border-b border-border">
+              <tr>
+                {['Quarter', 'Entered', 'Graduated', 'Profit Share (ETB)', 'Success Rate'].map(h => (
+                  <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {quarterly.map((q, i) => (
+                <tr key={i} className="hover:bg-secondary transition-colors">
+                  <td className="px-4 py-3 text-sm font-medium text-foreground">{q.quarter}</td>
+                  <td className="px-4 py-3 text-sm text-muted-foreground">{q.startupsEntered}</td>
+                  <td className="px-4 py-3 text-sm text-muted-foreground">{q.graduated}</td>
+                  <td className="px-4 py-3 text-sm font-medium text-primary">{q.profitShare.toLocaleString()}</td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-20 h-2 bg-primary/10 rounded-full overflow-hidden">
+                        <div className="h-full bg-primary rounded-full" style={{ width: `${q.successRate}%` }} />
+                      </div>
+                      <span className="text-xs font-medium text-foreground">{q.successRate}%</span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+// ── Stories ───────────────────────────────────────────────────────────────────
+
+function StoriesSection() {
+  const [stories, setStories] = useState<SuccessStory[]>([]);
+  const [testimonials, setTestimonials] = useState<Testimonial[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    Promise.all([
+      presidentService.getSuccessStories(),
+      presidentService.getTestimonials(),
+    ])
+      .then(([s, t]) => { setStories(s); setTestimonials(t); })
+      .catch(() => setError('Failed to load success stories.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <SectionLoader />;
+  if (error) return <SectionError message={error} />;
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+      <div>
+        <h2 className="text-lg font-semibold text-foreground">Success Stories</h2>
+        <p className="text-sm text-muted-foreground mt-1">Graduate startups making measurable impact in the Ethiopian market.</p>
+      </div>
+
+      {stories.length === 0 ? (
+        <div className="bg-card border border-border rounded-xl p-8 text-center text-sm text-muted-foreground">
+          No success stories have been added yet.
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-3 gap-6">
+          {stories.map((story, i) => (
+            <motion.div
+              key={story.id}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: i * 0.1 }}
+              className="bg-card rounded-xl border border-border overflow-hidden hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200"
+            >
+              <div className="h-48 bg-primary/5 flex items-center justify-center overflow-hidden">
+                <img
+                  src={story.image}
+                  alt={story.name}
+                  className="w-full h-full object-cover"
+                  onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                />
+              </div>
+              <div className="p-5">
+                <h4 className="font-bold text-foreground text-lg">{story.name}</h4>
+                <p className="text-sm text-primary font-medium">{story.founder}</p>
+                <p className="text-sm text-muted-foreground mt-2 leading-relaxed">{story.desc}</p>
+                <div className="mt-4 pt-4 border-t border-border flex items-center justify-between">
+                  <span className="text-xs text-muted-foreground">Annual Revenue</span>
+                  <span className="text-sm font-bold text-primary">{story.revenue}</span>
+                </div>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      )}
+
+      {testimonials.length > 0 && (
+        <>
+          <h3 className="font-semibold text-foreground">Stakeholder Voices</h3>
+          <div className="grid md:grid-cols-3 gap-4">
+            {testimonials.map((t) => (
+              <div key={t.id} className="bg-card rounded-xl border border-border p-5 space-y-3">
+                <Quote className="w-5 h-5 text-primary/40" />
+                <p className="text-sm text-muted-foreground leading-relaxed italic">"{t.quote}"</p>
+                <div className="flex items-center gap-3 pt-2 border-t border-border">
+                  <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+                    <Users className="w-4 h-4 text-primary" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">{t.author}</p>
+                    <p className="text-xs text-muted-foreground">{t.role} · {t.company}</p>
+                  </div>
+                </div>
+              </div>
             ))}
           </div>
-
-          {/* Pipeline Overview */}
-          <div className="bg-card rounded-xl border border-border p-5">
-            <h3 className="font-semibold text-foreground mb-4">Startup Distribution by Stage</h3>
-            <div className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={pipelineDistribution}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                  <XAxis dataKey="stage" tick={{ fontSize: 12 }} />
-                  <YAxis tick={{ fontSize: 12 }} />
-                  <Tooltip
-                    contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}
-                    formatter={(value: number) => [value, 'Startups']}
-                  />
-                  <Bar dataKey="count" fill="#2D5A27" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </motion.div>
+        </>
       )}
-
-      {activeTab === 'impact' && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid md:grid-cols-2 gap-6">
-          <div className="bg-card rounded-xl border border-border p-5">
-            <h3 className="font-semibold text-foreground mb-4">Graduation Trend</h3>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={quarterlyData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                  <XAxis dataKey="quarter" tick={{ fontSize: 10 }} angle={-45} textAnchor="end" />
-                  <YAxis tick={{ fontSize: 12 }} />
-                  <Tooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }} />
-                  <Bar dataKey="graduated" fill="#C5A028" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-          <div className="bg-card rounded-xl border border-border p-5">
-            <h3 className="font-semibold text-foreground mb-4">Jobs Created by Quarter</h3>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={quarterlyData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                  <XAxis dataKey="quarter" tick={{ fontSize: 10 }} angle={-45} textAnchor="end" />
-                  <YAxis tick={{ fontSize: 12 }} />
-                  <Tooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }} />
-                  <Bar dataKey="startupsEntered" fill="#2D5A27" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </motion.div>
-      )}
-
-      {activeTab === 'performance' && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
-          <h3 className="font-semibold text-foreground">Quarterly Performance</h3>
-          <div className="bg-card rounded-xl border border-border overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-gray-50 border-b border-border">
-                  <tr>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Quarter</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Entered</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Graduated</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Profit Share</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Success Rate</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {quarterlyData.map((q, i) => (
-                    <tr key={i} className="hover:bg-secondary transition-colors">
-                      <td className="px-4 py-3 text-sm font-medium text-foreground">{q.quarter}</td>
-                      <td className="px-4 py-3 text-sm text-muted-foreground">{q.startupsEntered}</td>
-                      <td className="px-4 py-3 text-sm text-muted-foreground">{q.graduated}</td>
-                      <td className="px-4 py-3 text-sm font-medium text-primary">{q.profitShare.toLocaleString()} ETB</td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="w-16 h-2 bg-primary/10 rounded-full overflow-hidden">
-                            <div className="h-full bg-primary rounded-full" style={{ width: `${q.successRate}%` }} />
-                          </div>
-                          <span className="text-xs font-medium text-foreground">{q.successRate}%</span>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </motion.div>
-      )}
-
-      {activeTab === 'stories' && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
-          <h3 className="font-semibold text-foreground">Success Stories</h3>
-          <div className="relative">
-            <div className="flex gap-6 overflow-x-auto pb-4 snap-x snap-mandatory">
-              {stories.map((story, i) => (
-                <div
-                  key={i}
-                  className="min-w-[320px] md:min-w-[380px] bg-card rounded-xl border border-border overflow-hidden snap-center hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200"
-                >
-                  <div className="h-48 overflow-hidden">
-                    <img src={story.image} alt={story.name} className="w-full h-full object-cover" />
-                  </div>
-                  <div className="p-5">
-                    <h4 className="font-bold text-foreground text-lg">{story.name}</h4>
-                    <p className="text-sm text-primary font-medium">{story.founder}</p>
-                    <p className="text-sm text-muted-foreground mt-2 leading-relaxed">{story.desc}</p>
-                    <div className="mt-4 pt-4 border-t border-border flex items-center justify-between">
-                      <span className="text-xs text-muted-foreground">Annual Revenue</span>
-                      <span className="text-sm font-bold text-primary">{story.revenue}</span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </motion.div>
-      )}
-    </div>
+    </motion.div>
   );
+}
+
+// ── Award Letters ─────────────────────────────────────────────────────────────
+
+function AwardLettersSection() {
+  const [items, setItems] = useState<(AwardLetter & { startup_name: string; startup_id: string; innovator_name: string })[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    getAllAwardLetters()
+      .then(setItems)
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    const urls: Record<string, string> = {};
+    const fetchAll = async () => {
+      for (const item of items) {
+        try {
+          urls[item.startup_id] = await fetchPdfBlobUrl(`/incubation/documents/${item.startup_id}/award-letter/pdf`);
+        } catch { /* skip */ }
+      }
+      setBlobUrls(urls);
+    };
+    if (items.length > 0) fetchAll();
+    return () => { Object.values(urls).forEach(u => URL.revokeObjectURL(u)); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold text-foreground">Issued Award Letters</h2>
+        <p className="text-sm text-muted-foreground mt-1">All award letters issued to innovation grant recipients.</p>
+      </div>
+      {loading ? (
+        <SectionLoader />
+      ) : items.length === 0 ? (
+        <div className="bg-card border border-border rounded-2xl p-8 text-center">
+          <p className="text-sm text-muted-foreground">No award letters have been issued yet.</p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {items.map(item => (
+            <div key={item.id} className="bg-card border border-border rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="font-semibold text-foreground">{item.startup_name}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Innovator: {item.innovator_name} &nbsp;·&nbsp;
+                    Issued by: {item.issued_by_name} &nbsp;·&nbsp;
+                    {new Date(item.issued_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  </p>
+                </div>
+                <button
+                  onClick={async () => {
+                    try {
+                      const url = await fetchPdfBlobUrl(`/incubation/documents/${item.startup_id}/award-letter/pdf`);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `award_letter_${item.startup_name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    } catch { /* ignore */ }
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-xl text-xs font-medium hover:bg-secondary transition">
+                  <Download className="w-3.5 h-3.5" /> Download PDF
+                </button>
+              </div>
+              {blobUrls[item.startup_id]
+                ? <iframe src={blobUrls[item.startup_id]} title="Award Letter" className="w-full rounded-xl border border-border" style={{ height: '480px' }} />
+                : <div className="flex items-center justify-center h-24 text-xs text-muted-foreground gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading PDF…</div>
+              }
+            </div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ── Root ──────────────────────────────────────────────────────────────────────
+
+export function PresidentDashboard() {
+  const [searchParams] = useSearchParams();
+  const tab = searchParams.get('tab');
+
+  if (tab === 'impact')        return <ImpactSection />;
+  if (tab === 'performance')   return <PerformanceSection />;
+  if (tab === 'stories')       return <StoriesSection />;
+  if (tab === 'award-letters') return <AwardLettersSection />;
+  return <OverviewSection />;
 }

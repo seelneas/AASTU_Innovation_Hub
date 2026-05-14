@@ -12,6 +12,9 @@ router.post('/', documentController.uploadDocument);
 // Get all documents for current user
 router.get('/', documentController.getMyDocuments);
 
+// Download a document
+router.get('/:id/download', documentController.downloadDocument);
+
 // Delete a document
 router.delete('/:id', documentController.deleteDocument);
 

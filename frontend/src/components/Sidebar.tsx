@@ -1,57 +1,83 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
+import { applicationService } from '@/services/applicationService';
 import {
   GraduationCap, Users, LayoutDashboard, UserCheck, Briefcase,
-  BarChart3, Crown, ChevronLeft, ChevronRight, Menu, X,
-  Bell, Settings, User, LogOut, FileEdit
+  BarChart3, Crown, ChevronLeft, ChevronRight, X,
+  Bell, Settings, User, LogOut, FileEdit, TrendingUp, CalendarRange, UserCog,
+  BookOpen, Calendar, Package, Star, Trophy, UserCircle, Link2, DollarSign, FileText
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const roleNavItems: Record<string, { label: string; path: string; icon: React.ElementType }[]> = {
   innovator: [
-    { label: 'Dashboard', path: '/dashboard/innovator', icon: LayoutDashboard },
-    { label: 'Apply', path: '/dashboard/innovator/apply', icon: FileEdit },
-    { label: 'My Startup', path: '/dashboard/innovator?tab=startup', icon: GraduationCap },
-    { label: 'Documents', path: '/dashboard/innovator?tab=documents', icon: Briefcase },
-    { label: 'Notifications', path: '/notifications', icon: Bell },
+    { label: 'Dashboard',    path: '/dashboard/innovator',                   icon: LayoutDashboard },
+    { label: 'Apply',        path: '/dashboard/innovator/apply',             icon: FileEdit },
+    { label: 'My Startup',   path: '/dashboard/innovator?tab=startup',       icon: GraduationCap },
+    { label: 'Documents',    path: '/dashboard/innovator?tab=documents',     icon: Briefcase },
+    { label: 'Incubation',   path: '/dashboard/innovator?tab=incubation',    icon: FileText },
+    { label: 'Advisors',     path: '/dashboard/innovator/advisors',          icon: Link2 },
+    { label: 'Events',       path: '/dashboard/innovator?tab=events',        icon: Calendar },
+    { label: 'Resources',    path: '/dashboard/innovator?tab=resources',     icon: Package },
+    { label: 'Notifications',path: '/notifications',                         icon: Bell },
   ],
   mentor: [
-    { label: 'Dashboard', path: '/dashboard/mentor', icon: LayoutDashboard },
-    { label: 'Assessments', path: '/dashboard/mentor?tab=assessments', icon: UserCheck },
-    { label: 'Startups', path: '/dashboard/mentor?tab=startups', icon: Users },
-    { label: 'Calendar', path: '/dashboard/mentor?tab=calendar', icon: Briefcase },
-    { label: 'Notifications', path: '/notifications', icon: Bell },
+    { label: 'Dashboard',    path: '/dashboard/mentor',                      icon: LayoutDashboard },
+    { label: 'Assessments',  path: '/dashboard/mentor?tab=assessments',      icon: UserCheck },
+    { label: 'Evaluations',  path: '/dashboard/mentor?tab=evaluations',      icon: Star },
+    { label: 'Doc Reviews',  path: '/dashboard/mentor?tab=documents',        icon: FileText },
+    { label: 'Award Letters', path: '/dashboard/mentor?tab=award-letters',   icon: Trophy },
+    { label: 'Grant Evidence',path: '/dashboard/mentor?tab=grants',          icon: DollarSign },
+    { label: 'Events',       path: '/dashboard/mentor?tab=events',           icon: Calendar },
+    { label: 'Resources',    path: '/dashboard/mentor?tab=resources',        icon: Package },
+    { label: 'Startups',     path: '/dashboard/mentor?tab=startups',         icon: Users },
+    { label: 'Calendar',     path: '/dashboard/mentor?tab=calendar',         icon: Briefcase },
+    { label: 'Notifications',path: '/notifications',                         icon: Bell },
   ],
   coordinator: [
-    { label: 'Dashboard', path: '/dashboard/coordinator', icon: LayoutDashboard },
-    { label: 'Pipeline', path: '/dashboard/coordinator?tab=pipeline', icon: BarChart3 },
-    { label: 'Competitions', path: '/dashboard/coordinator?tab=competitions', icon: Crown },
-    { label: 'Proposals', path: '/dashboard/coordinator?tab=proposals', icon: Briefcase },
-    { label: 'Advisors', path: '/dashboard/coordinator?tab=advisors', icon: UserCheck },
-    { label: 'Notifications', path: '/notifications', icon: Bell },
+    { label: 'Dashboard',    path: '/dashboard/coordinator',                    icon: LayoutDashboard },
+    { label: 'Pipeline',     path: '/dashboard/coordinator?tab=pipeline',       icon: BarChart3 },
+    { label: 'Evaluations',  path: '/dashboard/coordinator?tab=evaluations',    icon: Star },
+    { label: 'Rubrics',      path: '/dashboard/coordinator?tab=rubrics',        icon: BookOpen },
+    { label: 'Events',       path: '/dashboard/coordinator?tab=events',         icon: Calendar },
+    { label: 'Demo Day',     path: '/dashboard/coordinator?tab=demoday',        icon: Trophy },
+    { label: 'Competitions', path: '/dashboard/coordinator?tab=competitions',   icon: Crown },
+    { label: 'Proposals',    path: '/dashboard/coordinator?tab=proposals',      icon: Briefcase },
+    { label: 'Grant Requests',path: '/dashboard/coordinator?tab=grants',        icon: DollarSign },
+    { label: 'Award Letters',path: '/dashboard/coordinator?tab=award-letters',  icon: Trophy },
+    { label: 'Profit Reports',path: '/dashboard/coordinator?tab=profit',        icon: TrendingUp },
+    { label: 'Advisors',     path: '/dashboard/coordinator?tab=advisors',       icon: UserCheck },
+    { label: 'App Window',   path: '/dashboard/coordinator?tab=window',         icon: CalendarRange },
+    { label: 'Assignments',  path: '/dashboard/coordinator?tab=assignments',    icon: UserCog },
+    { label: 'Users',        path: '/dashboard/coordinator?tab=users',          icon: Users },
+    { label: 'Notifications',path: '/notifications',                            icon: Bell },
   ],
   advisor: [
-    { label: 'Dashboard', path: '/dashboard/advisor', icon: LayoutDashboard },
-    { label: 'Startups', path: '/dashboard/advisor?tab=startups', icon: Users },
-    { label: 'Proposals', path: '/dashboard/advisor?tab=proposals', icon: Briefcase },
-    { label: 'Reviews', path: '/dashboard/advisor?tab=reviews', icon: UserCheck },
-    { label: 'Calendar', path: '/dashboard/advisor?tab=calendar', icon: Briefcase },
-    { label: 'Notifications', path: '/notifications', icon: Bell },
+    { label: 'Dashboard',    path: '/dashboard/advisor',                  icon: LayoutDashboard },
+    { label: 'Connections',  path: '/dashboard/advisor?tab=connections',  icon: Link2 },
+    { label: 'My Startups',  path: '/dashboard/advisor?tab=startups',     icon: Users },
+    { label: 'Documents',    path: '/dashboard/advisor?tab=documents',    icon: FileText },
+    { label: 'My Profile',   path: '/dashboard/advisor/profile',          icon: UserCircle },
+    { label: 'Notifications',path: '/notifications',                      icon: Bell },
   ],
   uil: [
     { label: 'Dashboard', path: '/dashboard/uil', icon: LayoutDashboard },
     { label: 'Budgets', path: '/dashboard/uil?tab=budgets', icon: BarChart3 },
     { label: 'Partners', path: '/dashboard/uil?tab=partners', icon: Users },
     { label: 'Introductions', path: '/dashboard/uil?tab=introductions', icon: Briefcase },
-    { label: 'Notifications', path: '/notifications', icon: Bell },
+    { label: 'Agreements',    path: '/dashboard/uil?tab=agreements',    icon: FileText },
+    { label: 'Award Letters', path: '/dashboard/uil?tab=award-letters', icon: Trophy },
+    { label: 'Notifications', path: '/notifications',                   icon: Bell },
   ],
   vp: [
-    { label: 'Dashboard', path: '/dashboard/vp', icon: LayoutDashboard },
-    { label: 'Metrics', path: '/dashboard/vp?tab=metrics', icon: BarChart3 },
-    { label: 'Budgets', path: '/dashboard/vp?tab=budgets', icon: Briefcase },
-    { label: 'Profit Share', path: '/dashboard/vp?tab=profit', icon: Crown },
-    { label: 'Notifications', path: '/notifications', icon: Bell },
+    { label: 'Dashboard',    path: '/dashboard/vp',                    icon: LayoutDashboard },
+    { label: 'Metrics',      path: '/dashboard/vp?tab=metrics',        icon: BarChart3 },
+    { label: 'Budgets',      path: '/dashboard/vp?tab=budgets',        icon: Briefcase },
+    { label: 'Profit Share', path: '/dashboard/vp?tab=profit',         icon: Crown },
+    { label: 'Agreements',   path: '/dashboard/vp?tab=agreements',     icon: FileText },
+    { label: 'Award Letters',path: '/dashboard/vp?tab=award-letters',  icon: Trophy },
+    { label: 'Notifications',path: '/notifications',                   icon: Bell },
   ],
   president: [
     { label: 'Dashboard', path: '/dashboard/president', icon: LayoutDashboard },
@@ -77,14 +103,33 @@ const roleColors: Record<string, string> = {
   president: 'bg-indigo-100 text-indigo-700'
 };
 
+const INCUBATION_ONLY_LABELS = new Set(['Incubation', 'Advisors']);
+
 export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; onMobileClose: () => void }) {
   const { user, logout } = useAuth();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const [innovatorStage, setInnovatorStage] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!user || user.role !== 'innovator') return;
+    applicationService.getMyApplications()
+      .then(apps => {
+        const app = apps.find(a => a.pipeline_stage != null && a.startup_id)
+          ?? apps.find(a => a.pipeline_stage != null);
+        setInnovatorStage(app?.pipeline_stage ?? 0);
+      })
+      .catch(() => setInnovatorStage(0));
+  }, [user?.id]);
 
   if (!user) return null;
 
-  const navItems = roleNavItems[user.role] || [];
+  const allNavItems = roleNavItems[user.role] || [];
+  const navItems = user.role === 'innovator'
+    ? allNavItems.filter(item =>
+        !INCUBATION_ONLY_LABELS.has(item.label) || (innovatorStage != null && innovatorStage >= 4)
+      )
+    : allNavItems;
 
   const sidebarContent = (
     <div className="flex flex-col h-full">

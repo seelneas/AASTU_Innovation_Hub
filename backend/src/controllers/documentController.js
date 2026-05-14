@@ -115,6 +115,49 @@ exports.getMyDocuments = async (req, res) => {
 };
 
 /**
+ * Download a document
+ * GET /api/v1/documents/:id/download
+ */
+exports.downloadDocument = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user.id;
+    const userRole = req.user.role;
+    const staffRoles = ['MTR', 'CRD', 'ADV', 'UIL', 'VP', 'PRES'];
+
+    const query = staffRoles.includes(userRole)
+      ? 'SELECT * FROM documents WHERE id = $1'
+      : 'SELECT * FROM documents WHERE id = $1 AND user_id = $2';
+    const params = staffRoles.includes(userRole) ? [id] : [id, userId];
+
+    const result = await db.query(query, params);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Document not found.' }
+      });
+    }
+
+    const doc = result.rows[0];
+    if (!fs.existsSync(doc.file_path)) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'File not found on server.' }
+      });
+    }
+
+    res.download(doc.file_path, doc.original_name);
+  } catch (error) {
+    console.error('Download document error:', error);
+    res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to download document.' }
+    });
+  }
+};
+
+/**
  * Delete a document
  * DELETE /api/v1/documents/:id
  */

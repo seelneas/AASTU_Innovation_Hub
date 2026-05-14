@@ -4,9 +4,10 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { applicationService } from '@/services/applicationService';
 import type { ApplicationFormData } from '@/services/applicationService';
+import { getWindowStatus } from '@/services/windowService';
 import {
   User, GraduationCap, Lightbulb, Target, MapPin, Calendar,
-  Upload, CheckCircle2, ChevronRight, ChevronLeft, FileText,
+  Upload, CheckCircle2, XCircle, ChevronRight, ChevronLeft, FileText,
   AlertCircle, Loader2, X, Paperclip, Send, Save
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -52,47 +53,76 @@ export function InnovationApplication() {
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
+  const [isRevision, setIsRevision] = useState(false);
+  const [reviewerNotes, setReviewerNotes] = useState<string | null>(null);
   const [draftLoading, setDraftLoading] = useState(true);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
+  const [savedBanner, setSavedBanner] = useState(false);
+  const [windowClosed, setWindowClosed] = useState(false);
+  const [windowReason, setWindowReason] = useState('');
+  const [resubmissionCount, setResubmissionCount] = useState(0);
+  const [autoRejected, setAutoRejected] = useState(false);
   const ganttRef = useRef<HTMLInputElement>(null);
   const budgetRef = useRef<HTMLInputElement>(null);
 
-  // Load existing draft on mount
+  // Load existing draft or pending revision on mount
   useEffect(() => {
-    const loadDraft = async () => {
+    const loadExisting = async () => {
       try {
-        const draft = await applicationService.getDraft();
-        if (draft) {
-          setDraftId(draft.id);
-          setStep(draft.last_completed_step || 1);
-          setForm({
-            full_name: draft.full_name || user?.name || '',
-            university_name: draft.university_name || '',
-            school_college: draft.school_college || '',
-            department: draft.department || user?.department || '',
-            phone_number: draft.phone_number || '',
-            email_address: draft.email_address || user?.email || '',
-            submission_date: draft.submission_date ? new Date(draft.submission_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-            year_of_study: draft.year_of_study || '',
-            project_title: draft.project_title || '',
-            short_summary: draft.short_summary || '',
-            background_justification: draft.background_justification || '',
-            general_objective: draft.general_objective || '',
-            specific_objectives: draft.specific_objectives || '',
-            application_area: draft.application_area || '',
-            methodology: draft.methodology || '',
-            expected_output: draft.expected_output || '',
-            timeline_workplan: draft.timeline_workplan || '',
-            budget_materials: draft.budget_materials || '',
-            confirmation_checked: false,
-            gantt_chart: null, budget_table: null,
-          });
-          setLastSaved(draft.updated_at);
+        // Revision takes priority over draft
+        const [draft, revision] = await Promise.all([
+          applicationService.getDraft(),
+          applicationService.getPendingRevision(),
+        ]);
+
+        const source = revision || draft;
+
+        if (revision) {
+          setIsRevision(true);
+          setReviewerNotes(revision.reviewer_notes || null);
+          setResubmissionCount(revision.resubmission_count ?? 0);
+        } else {
+          // Only check window for fresh (non-revision) submissions
+          try {
+            const winRes = await getWindowStatus();
+            if (!winRes.data.open) {
+              setWindowClosed(true);
+              setWindowReason(winRes.data.reason || 'The application window is not currently open.');
+            }
+          } catch { /* window API unavailable — allow submission */ }
         }
-      } catch (err) { console.error('Failed to load draft:', err); }
+
+        if (!source) return;
+
+        setDraftId(source.id);
+        setStep(source.last_completed_step || 1);
+        setForm({
+          full_name: source.full_name || user?.name || '',
+          university_name: source.university_name || '',
+          school_college: source.school_college || '',
+          department: source.department || user?.department || '',
+          phone_number: source.phone_number || '',
+          email_address: source.email_address || user?.email || '',
+          submission_date: source.submission_date ? new Date(source.submission_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+          year_of_study: source.year_of_study || '',
+          project_title: source.project_title || '',
+          short_summary: source.short_summary || '',
+          background_justification: source.background_justification || '',
+          general_objective: source.general_objective || '',
+          specific_objectives: source.specific_objectives || '',
+          application_area: source.application_area || '',
+          methodology: source.methodology || '',
+          expected_output: source.expected_output || '',
+          timeline_workplan: source.timeline_workplan || '',
+          budget_materials: source.budget_materials || '',
+          confirmation_checked: false,
+          gantt_chart: null, budget_table: null,
+        });
+        setLastSaved(source.updated_at);
+      } catch (err) { console.error('Failed to load existing application:', err); }
       finally { setDraftLoading(false); }
     };
-    loadDraft();
+    loadExisting();
   }, [user]);
 
   const set = (field: keyof ApplicationFormData, value: any) => {
@@ -126,6 +156,8 @@ export function InnovationApplication() {
         setDraftId(res.data.id);
       }
       setLastSaved(new Date().toISOString());
+      setSavedBanner(true);
+      setTimeout(() => setSavedBanner(false), 3000);
     } catch (err: any) {
       const msg = err?.response?.data?.error?.message || 'Failed to save draft.';
       setErrors({ _global: msg });
@@ -136,8 +168,12 @@ export function InnovationApplication() {
     if (!validateStep(step)) return;
     setSubmitting(true);
     try {
-      await applicationService.submitApplication(form, draftId || undefined);
-      setSuccess(true);
+      const result = await applicationService.submitApplication(form, draftId || undefined);
+      if (result?.data?.rejected) {
+        setAutoRejected(true);
+      } else {
+        setSuccess(true);
+      }
     } catch (err: any) {
       const msg = err?.response?.data?.error?.message || 'Submission failed. Please try again.';
       setErrors({ _global: msg });
@@ -164,6 +200,19 @@ export function InnovationApplication() {
           <h2 className="text-2xl font-bold text-foreground mb-2">Application Submitted!</h2>
           <p className="text-muted-foreground text-sm mb-6">Your innovation project application has been received. You will be notified once it has been reviewed.</p>
           <button onClick={() => navigate('/dashboard/innovator')} className="px-6 py-2.5 bg-primary text-primary-foreground rounded-lg font-medium hover:opacity-90 transition">Back to Dashboard</button>
+        </motion.div>
+      </div>
+    );
+  }
+
+  if (autoRejected) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center">
+        <motion.div initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-card border border-border rounded-2xl p-10 text-center max-w-md w-full">
+          <div className="w-16 h-16 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-4"><XCircle className="w-8 h-8 text-red-400" /></div>
+          <h2 className="text-2xl font-bold text-foreground mb-2">Application Rejected</h2>
+          <p className="text-muted-foreground text-sm mb-6">The maximum number of resubmissions has been reached. Your application has been permanently rejected. Please contact the coordinator if you have questions.</p>
+          <button onClick={() => navigate('/dashboard/innovator')} className="px-6 py-2.5 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition">Back to Dashboard</button>
         </motion.div>
       </div>
     );
@@ -225,6 +274,22 @@ export function InnovationApplication() {
           <div className="grid md:grid-cols-2 gap-4">{[{ label: 'Full Name', val: form.full_name },{ label: 'University', val: form.university_name },{ label: 'Department', val: form.department },{ label: 'Year', val: form.year_of_study },{ label: 'Email', val: form.email_address },{ label: 'Phone', val: form.phone_number }].map(({ label, val }) => (<div key={label} className="bg-secondary/50 rounded-lg p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="text-sm text-foreground font-medium truncate">{val || '—'}</p></div>))}</div>
           <div className="bg-secondary/50 rounded-lg p-3"><p className="text-xs text-muted-foreground">Project Title</p><p className="text-sm text-foreground font-medium">{form.project_title || '—'}</p></div>
           <div className="bg-secondary/50 rounded-lg p-3"><p className="text-xs text-muted-foreground mb-2">Attachments</p>{form.gantt_chart ? <p className="text-sm text-foreground flex items-center gap-2"><Paperclip className="w-3 h-3" /> {form.gantt_chart.name}</p> : <p className="text-sm text-muted-foreground/60">No Gantt Chart uploaded</p>}{form.budget_table ? <p className="text-sm text-foreground flex items-center gap-2 mt-1"><Paperclip className="w-3 h-3" /> {form.budget_table.name}</p> : <p className="text-sm text-muted-foreground/60 mt-1">No Budget Table uploaded</p>}</div>
+          {isRevision && (
+            <div className={cn(
+              'flex items-center gap-3 px-4 py-3 rounded-lg border text-sm',
+              resubmissionCount >= 2
+                ? 'bg-red-50 border-red-200 text-red-700'
+                : 'bg-amber-50 border-amber-200 text-amber-700'
+            )}>
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              <span>
+                {resubmissionCount >= 2
+                  ? 'Maximum resubmissions reached. Submitting will permanently reject this application.'
+                  : <>Resubmission <strong>{resubmissionCount}</strong> of <strong>2</strong> used. {resubmissionCount >= 1 && 'This is your final resubmission opportunity.'}</>
+                }
+              </span>
+            </div>
+          )}
           <div className={cn('border rounded-lg p-4 transition', errors.confirmation_checked ? 'border-red-400 bg-red-400/5' : 'border-border')}><label className="flex items-start gap-3 cursor-pointer"><input type="checkbox" checked={form.confirmation_checked} onChange={e => set('confirmation_checked', e.target.checked)} className="mt-0.5 w-5 h-5 rounded border-border" /><span className="text-sm text-foreground leading-relaxed">I confirm that all information provided is accurate and that this innovation proposal is my original work. <span className="text-red-400">*</span></span></label><FieldError msg={errors.confirmation_checked} /></div>
           {errors._global && <div className="bg-red-400/10 border border-red-400/30 rounded-lg p-3 text-sm text-red-400 flex items-center gap-2"><AlertCircle className="w-4 h-4 flex-shrink-0" />{errors._global}</div>}
         </motion.div>
@@ -236,12 +301,35 @@ export function InnovationApplication() {
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {/* Header */}
-      <div className="bg-gradient-to-r from-primary to-primary/70 rounded-xl p-6 text-primary-foreground">
+      <div className={cn("rounded-xl p-6 text-primary-foreground", isRevision ? "bg-gradient-to-r from-orange-500 to-orange-400" : "bg-gradient-to-r from-primary to-primary/70")}>
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3 mb-1"><FileText className="w-6 h-6" /><div><h1 className="text-2xl font-bold">Innovation Project Application</h1><p className="text-sm opacity-80">Complete all sections to submit your innovation proposal for review</p></div></div>
-          {draftId && lastSaved && <div className="text-xs opacity-70 text-right"><p>Draft saved</p><p>{new Date(lastSaved).toLocaleTimeString()}</p></div>}
+          <div className="flex items-center gap-3 mb-1"><FileText className="w-6 h-6" /><div><h1 className="text-2xl font-bold">{isRevision ? 'Revise & Resubmit Application' : 'Innovation Project Application'}</h1><p className="text-sm opacity-80">{isRevision ? 'Address the reviewer feedback below and resubmit your updated proposal.' : 'Complete all sections to submit your innovation proposal for review'}</p></div></div>
+          {draftId && lastSaved && !isRevision && <div className="text-xs opacity-70 text-right"><p>Draft saved</p><p>{new Date(lastSaved).toLocaleTimeString()}</p></div>}
         </div>
       </div>
+
+      {/* Window closed banner — blocks fresh submissions */}
+      {windowClosed && !isRevision && (
+        <div className="flex items-start gap-3 px-5 py-4 bg-red-50 border border-red-300 rounded-xl text-red-800">
+          <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-500" />
+          <div>
+            <p className="text-sm font-bold mb-1">Applications Closed</p>
+            <p className="text-sm leading-relaxed">{windowReason}</p>
+            <p className="text-xs text-red-600 mt-1">Contact the coordinator for more information.</p>
+          </div>
+        </div>
+      )}
+
+      {/* Reviewer feedback banner */}
+      {isRevision && reviewerNotes && (
+        <div className="flex items-start gap-3 px-5 py-4 bg-orange-50 border border-orange-300 rounded-xl text-orange-800">
+          <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-orange-500" />
+          <div>
+            <p className="text-sm font-bold mb-1">Reviewer Feedback</p>
+            <p className="text-sm leading-relaxed whitespace-pre-wrap">{reviewerNotes}</p>
+          </div>
+        </div>
+      )}
 
       {/* Stepper */}
       <div className="bg-card border border-border rounded-xl p-4 overflow-x-auto">
@@ -260,6 +348,25 @@ export function InnovationApplication() {
           })}
         </div>
       </div>
+
+      {/* Draft saved banner */}
+      <AnimatePresence>
+        {savedBanner && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.25 }}
+            className="flex items-center gap-3 px-5 py-3 bg-green-500/10 border border-green-500/30 rounded-xl text-green-700"
+          >
+            <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-green-500" />
+            <div>
+              <p className="text-sm font-semibold">Draft saved successfully</p>
+              <p className="text-xs text-green-600/80">Your progress has been saved. You can continue anytime from your dashboard.</p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Form Body */}
       <div className="bg-card border border-border rounded-xl p-6">
@@ -281,8 +388,8 @@ export function InnovationApplication() {
           {step < 6 ? (
             <button onClick={next} className="flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-lg font-medium text-sm hover:opacity-90 transition">Next <ChevronRight className="w-4 h-4" /></button>
           ) : (
-            <button onClick={handleSubmit} disabled={submitting} className="flex items-center gap-2 px-6 py-2.5 bg-green-600 text-white rounded-lg font-medium text-sm hover:bg-green-700 transition disabled:opacity-50">
-              {submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Submitting...</> : <><Send className="w-4 h-4" /> Submit Application</>}
+            <button onClick={handleSubmit} disabled={submitting || (windowClosed && !isRevision) || !form.confirmation_checked} className={cn("flex items-center gap-2 px-6 py-2.5 text-white rounded-lg font-medium text-sm transition disabled:opacity-50 disabled:cursor-not-allowed", isRevision ? "bg-orange-500 hover:bg-orange-600" : "bg-green-600 hover:bg-green-700")}>
+              {submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Submitting...</> : <><Send className="w-4 h-4" /> {isRevision ? 'Resubmit Application' : 'Submit Application'}</>}
             </button>
           )}
         </div>

@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { ThemeProvider } from 'next-themes';
 import { AuthProvider, useAuth, getDashboardPath } from '@/context/AuthContext';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { Landing } from '@/pages/Landing';
@@ -21,7 +22,11 @@ import { Notifications } from '@/pages/Notifications';
 import { Unauthorized } from '@/pages/Unauthorized';
 import { VerifyOTP } from '@/pages/VerifyOTP';
 import { ForceChangePassword } from '@/pages/ForceChangePassword';
+import { RegisterAdvisor } from '@/pages/RegisterAdvisor';
+import { BrowseAdvisors } from '@/pages/BrowseAdvisors';
+import { AdvisorProfile } from '@/pages/AdvisorProfile';
 import { ToastProvider } from '@/context/ToastContext';
+import { NotificationProvider } from '@/context/NotificationContext';
 
 import { ToastContainer } from '@/components/Toast';
 import type { UserRole } from '@/types';
@@ -114,6 +119,7 @@ function AppRoutes() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/reset-password/:token" element={<ResetPassword />} />
+        <Route path="/register-advisor" element={<RegisterAdvisor />} />
 
         <Route path="/unauthorized" element={<Unauthorized />} />
         <Route path="/change-password" element={<ProtectedRoute><ForceChangePassword /></ProtectedRoute>} />
@@ -129,9 +135,11 @@ function AppRoutes() {
         <Route element={<DashboardLayout />}>
           <Route path="/dashboard/innovator" element={<ProtectedRoute allowedRoles={['innovator']}><InnovatorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/innovator/apply" element={<ProtectedRoute allowedRoles={['innovator']}><InnovationApplication /></ProtectedRoute>} />
+          <Route path="/dashboard/innovator/advisors" element={<ProtectedRoute allowedRoles={['innovator']}><BrowseAdvisors /></ProtectedRoute>} />
           <Route path="/dashboard/mentor" element={<ProtectedRoute allowedRoles={['mentor']}><MentorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/coordinator" element={<ProtectedRoute allowedRoles={['coordinator']}><CoordinatorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/advisor" element={<ProtectedRoute allowedRoles={['advisor']}><AdvisorDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/advisor/profile" element={<ProtectedRoute allowedRoles={['advisor']}><AdvisorProfile /></ProtectedRoute>} />
           <Route path="/dashboard/uil" element={<ProtectedRoute allowedRoles={['uil']}><UILDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/vp" element={<ProtectedRoute allowedRoles={['vp']}><VPDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/president" element={<ProtectedRoute allowedRoles={['president']}><PresidentDashboard /></ProtectedRoute>} />
@@ -154,14 +162,18 @@ function GlobalToasts() {
 
 function App() {
   return (
-    <ToastProvider>
-      <AuthProvider>
-        <BrowserRouter>
-          <AppRoutes />
-          <GlobalToasts />
-        </BrowserRouter>
-      </AuthProvider>
-    </ToastProvider>
+    <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+      <ToastProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <NotificationProvider>
+              <AppRoutes />
+              <GlobalToasts />
+            </NotificationProvider>
+          </BrowserRouter>
+        </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
 

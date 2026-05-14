@@ -4,14 +4,18 @@ const { isTokenBlacklisted } = require('../services/tokenBlacklist');
 module.exports = async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  // Allow token via query param as fallback for browser-direct requests (e.g. PDF iframes)
+  let token;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    token = authHeader.split(' ')[1];
+  } else if (req.query.token) {
+    token = req.query.token;
+  } else {
     return res.status(401).json({
       success: false,
       error: { code: 'AUTH_004', message: 'Authentication required' }
     });
   }
-
-  const token = authHeader.split(' ')[1];
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
