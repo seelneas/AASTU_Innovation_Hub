@@ -9,8 +9,9 @@ export interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password: string, remember: boolean) => Promise<User>;
   logout: () => Promise<void>;
-  register: (userData: any) => Promise<void>;
+  register: (userData: Record<string, unknown>) => Promise<void>;
   switchRole: (role: UserRole) => void;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -126,9 +127,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     console.log('[Auth] Login successful. User:', mappedUser);
 
     setUser(mappedUser);
-    
+
     const storage = remember ? localStorage : sessionStorage;
-    
+
     storage.setItem('aastu_access_token', access_token);
     storage.setItem('aastu_refresh_token', refresh_token);
     storage.setItem('aastu_user', JSON.stringify(mappedUser));
@@ -142,7 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return mappedUser;
   }, []);
 
-  const register = useCallback(async (userData: any) => {
+  const register = useCallback(async (userData: Record<string, unknown>) => {
     await authService.register(userData);
   }, []);
 
@@ -158,6 +159,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('aastu_user', JSON.stringify(demoUser));
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    try {
+      const userData = await authService.getMe();
+      setUser(userData);
+      const storage = localStorage.getItem('aastu_access_token') ? localStorage : sessionStorage;
+      storage.setItem('aastu_user', JSON.stringify(userData));
+    } catch (error) {
+      console.error('Failed to refresh user:', error);
+    }
+  }, []);
+
   return (
     <AuthContext.Provider value={{
       user,
@@ -166,7 +178,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       logout,
       register,
-      switchRole
+      switchRole,
+      refreshUser,
     }}>
       {children}
     </AuthContext.Provider>

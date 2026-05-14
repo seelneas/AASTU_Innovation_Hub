@@ -33,6 +33,12 @@ export interface ApplicationSummary {
   created_at: string;
   updated_at: string;
   last_completed_step?: number;
+  resubmission_count?: number;
+  assigned_mentor_id?: string | null;
+  assigned_mentor_name?: string | null;
+  startup_id?: string | null;
+  pipeline_stage?: number | null;
+  pipeline_status?: string | null;
 }
 
 export interface ApplicationDetail extends ApplicationFormData {
@@ -47,6 +53,9 @@ export interface ApplicationDetail extends ApplicationFormData {
   budget_table_path: string | null;
   budget_table_original_name: string | null;
   last_completed_step: number;
+  resubmission_count: number;
+  assigned_mentor_id: string | null;
+  assigned_mentor_name: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -129,6 +138,51 @@ function buildFormData(data: Partial<ApplicationFormData>, extra?: Record<string
   return formData;
 }
 
+export interface MentorStats {
+  stats: {
+    pending: string;
+    under_review: string;
+    approved: string;
+    rejected: string;
+    revision_requested: string;
+  };
+  recent_pending: ApplicationListItem[];
+  recent_reviewed: Array<{
+    id: string;
+    project_title: string;
+    full_name: string;
+    department: string;
+    status: string;
+    reviewed_at: string;
+    reviewer_notes: string | null;
+  }>;
+  notifications: {
+    unread_count: number;
+    recent: Array<{
+      id: string;
+      type: 'success' | 'error' | 'warning' | 'info';
+      title: string;
+      message: string;
+      link: string | null;
+      is_read: boolean;
+      created_at: string;
+    }>;
+  };
+}
+
+export interface ApplicationListItem {
+  id: string;
+  project_title: string;
+  full_name: string;
+  department: string;
+  university_name: string;
+  status: string;
+  submission_date: string;
+  created_at: string;
+  applicant_email: string;
+  year_of_study?: string;
+}
+
 export const applicationService = {
   async submitApplication(data: ApplicationFormData, draftId?: string): Promise<any> {
     const extra: Record<string, string> = {};
@@ -183,5 +237,40 @@ export const applicationService = {
   async getDashboardStats(): Promise<DashboardStats> {
     const response = await api.get('/applications/dashboard-stats');
     return response.data.data;
+  },
+
+  async getPendingRevision(): Promise<ApplicationDetail | null> {
+    const response = await api.get('/applications/pending-revision');
+    return response.data.data;
+  },
+
+  async getMentorDashboardStats(): Promise<MentorStats> {
+    const response = await api.get('/applications/mentor-stats');
+    return response.data.data;
+  },
+
+  async getAllApplications(params?: { status?: string; page?: number; limit?: number }): Promise<{ data: ApplicationListItem[]; pagination: { total: number; page: number; limit: number; totalPages: number } }> {
+    const response = await api.get('/applications', { params });
+    return { data: response.data.data, pagination: response.data.pagination };
+  },
+
+  async reviewApplication(id: string, status: string, reviewer_notes: string): Promise<any> {
+    const response = await api.patch(`/applications/${id}/status`, { status, reviewer_notes });
+    return response.data;
+  },
+
+  async resubmitApplication(id: string): Promise<{ status: string; resubmission_count: number; resubmissions_remaining: number }> {
+    const response = await api.post(`/applications/${id}/resubmit`);
+    return response.data.data;
+  },
+
+  async downloadApplicationFile(id: string, fileType: 'gantt_chart' | 'budget_table', filename: string): Promise<void> {
+    const response = await api.get(`/applications/${id}/download/${fileType}`, { responseType: 'blob' });
+    const url = URL.createObjectURL(response.data);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   },
 };

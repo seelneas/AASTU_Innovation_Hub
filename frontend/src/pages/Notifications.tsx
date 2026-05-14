@@ -1,26 +1,32 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Bell, CheckCircle2, AlertCircle, AlertTriangle, Info, Loader2 } from 'lucide-react';
 import { notificationService } from '@/services/notificationService';
 import type { NotificationItem } from '@/services/notificationService';
+import { useNotifications } from '@/context/NotificationContext';
 import { cn } from '@/lib/utils';
 
 const iconMap = { success: CheckCircle2, error: AlertCircle, warning: AlertTriangle, info: Info };
 const colorMap = { success: 'text-primary bg-primary/10', error: 'text-red-600 bg-red-100', warning: 'text-primary bg-amber-100', info: 'text-blue-600 bg-blue-100' };
 
-function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+function formatTimestamp(dateStr: string): string {
+  const date = new Date(dateStr);
+  if (isNaN(date.getTime())) return 'Unknown';
+  const now = new Date();
+  const isToday = date.toDateString() === now.toDateString();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday = date.toDateString() === yesterday.toDateString();
+  const time = date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  if (isToday) return `Today at ${time}`;
+  if (isYesterday) return `Yesterday at ${time}`;
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ` at ${time}`;
 }
 
 export function Notifications() {
+  const navigate = useNavigate();
+  const { decrementCount, resetCount } = useNotifications();
   const [filter, setFilter] = useState('all');
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,14 +56,19 @@ export function Notifications() {
     try {
       await notificationService.markAllAsRead();
       setItems(prev => prev.map(n => ({ ...n, is_read: true })));
+      resetCount();
     } catch (err) { console.error('Failed to mark all read:', err); }
   };
 
-  const markOneRead = async (id: string) => {
-    try {
-      await notificationService.markAsRead(id);
-      setItems(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
-    } catch (err) { console.error('Failed to mark read:', err); }
+  const handleRowClick = async (n: NotificationItem) => {
+    if (!n.is_read) {
+      try {
+        await notificationService.markAsRead(n.id);
+        setItems(prev => prev.map(item => item.id === n.id ? { ...item, is_read: true } : item));
+        decrementCount(1);
+      } catch (err) { console.error('Failed to mark read:', err); }
+    }
+    if (n.link) navigate(n.link);
   };
 
   if (loading) {
@@ -86,18 +97,27 @@ export function Notifications() {
         {filtered.map((n, i) => {
           const Icon = iconMap[n.type];
           return (
-            <motion.div key={n.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.03 }}
-              className={cn('flex items-start gap-4 p-4 rounded-xl border transition-colors', !n.is_read ? 'bg-primary/5 border-primary/20' : 'bg-card border-border')}>
+            <motion.div
+              key={n.id}
+              initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.03 }}
+              onClick={() => handleRowClick(n)}
+              className={cn(
+                'flex items-start gap-4 p-4 rounded-xl border transition-colors cursor-pointer',
+                !n.is_read
+                  ? 'bg-primary/5 border-primary/20 hover:bg-primary/10'
+                  : 'bg-card border-border hover:bg-secondary'
+              )}
+            >
               <div className={cn('w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0', colorMap[n.type])}><Icon className="w-5 h-5" /></div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <p className={cn('text-sm font-semibold', !n.is_read ? 'text-foreground' : 'text-muted-foreground')}>{n.title}</p>
-                  <span className="text-xs text-muted-foreground flex-shrink-0">{timeAgo(n.created_at)}</span>
+                  <span className="text-xs text-muted-foreground flex-shrink-0">{formatTimestamp(n.created_at)}</span>
                 </div>
                 <p className="text-sm text-muted-foreground mt-0.5">{n.message}</p>
               </div>
               {!n.is_read && (
-                <button onClick={() => markOneRead(n.id)} className="p-1.5 hover:bg-secondary rounded-lg text-muted-foreground flex-shrink-0"><CheckCircle2 className="w-4 h-4" /></button>
+                <span className="w-2 h-2 rounded-full bg-primary flex-shrink-0 mt-2" />
               )}
             </motion.div>
           );

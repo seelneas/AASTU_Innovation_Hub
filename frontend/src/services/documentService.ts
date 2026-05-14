@@ -29,6 +29,16 @@ export const documentService = {
     return response.data.data;
   },
 
+  async downloadDocument(id: string, filename: string): Promise<void> {
+    const response = await api.get(`/documents/${id}/download`, { responseType: 'blob' });
+    const url = URL.createObjectURL(response.data);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+
   async deleteDocument(id: string): Promise<void> {
     await api.delete(`/documents/${id}`);
   },

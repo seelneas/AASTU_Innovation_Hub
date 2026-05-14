@@ -1,0 +1,246 @@
+import { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Search, Briefcase, Building2, Linkedin, Users,
+  CheckCircle2, Clock, XCircle, Send, X, Loader2
+} from 'lucide-react';
+import { listAvailableAdvisors, requestConnection, getMyConnections } from '@/services/advisorService';
+import type { AdvisorProfile, AdvisorConnection } from '@/types';
+import { cn } from '@/lib/utils';
+
+const statusConfig = {
+  pending: { label: 'Request Sent', color: 'bg-amber-100 text-amber-700', icon: Clock },
+  accepted: { label: 'Connected', color: 'bg-green-100 text-green-700', icon: CheckCircle2 },
+  declined: { label: 'Declined', color: 'bg-red-100 text-red-700', icon: XCircle },
+};
+
+export function BrowseAdvisors() {
+  const [advisors, setAdvisors] = useState<AdvisorProfile[]>([]);
+  const [connections, setConnections] = useState<AdvisorConnection[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [connectModal, setConnectModal] = useState<AdvisorProfile | null>(null);
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const [tab, setTab] = useState<'browse' | 'my-connections'>('browse');
+
+  useEffect(() => {
+    Promise.all([listAvailableAdvisors(), getMyConnections()])
+      .then(([a, c]) => { setAdvisors(a); setConnections(c); })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const getConnectionStatus = (advisorId: string) =>
+    connections.find(c => c.advisor_id === advisorId);
+
+  const filtered = advisors.filter(a =>
+    !search ||
+    a.full_name.toLowerCase().includes(search.toLowerCase()) ||
+    a.institution?.toLowerCase().includes(search.toLowerCase()) ||
+    a.expertise_areas?.some(e => e.toLowerCase().includes(search.toLowerCase()))
+  );
+
+  const handleConnect = async () => {
+    if (!connectModal) return;
+    setSending(true);
+    setError('');
+    try {
+      const conn = await requestConnection(connectModal.user_id, message);
+      setConnections(prev => [...prev, conn]);
+      setConnectModal(null);
+      setMessage('');
+    } catch (e: unknown) {
+      setError((e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || 'Failed to send request.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="bg-primary rounded-2xl p-6 text-primary-foreground relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-48 h-48 bg-white/10 rounded-full -mr-24 -mt-24" />
+        <div className="relative z-10">
+          <h1 className="text-2xl font-bold mb-1">Browse Advisors</h1>
+          <p className="text-primary-foreground/80 text-sm">Find an advisor who matches your startup's needs and send a connection request.</p>
+        </div>
+      </div>
+
+      {/* Tab switcher */}
+      <div className="flex gap-1 bg-secondary/30 border border-border rounded-xl p-1 w-fit">
+        {([['browse', 'Browse Advisors'], ['my-connections', `My Connections (${connections.length})`]] as const).map(([key, label]) => (
+          <button key={key} onClick={() => setTab(key)}
+            className={cn('px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors',
+              tab === key ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'
+            )}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'browse' && (
+        <>
+          {/* Search */}
+          <div className="relative max-w-sm">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text" placeholder="Search by name, expertise, institution..."
+              value={search} onChange={e => setSearch(e.target.value)}
+              className="w-full pl-9 pr-4 py-2.5 bg-card border border-border rounded-xl text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+            />
+          </div>
+
+          {loading ? (
+            <div className="flex items-center justify-center py-20">
+              <Loader2 className="w-8 h-8 animate-spin text-primary" />
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="text-center py-16 bg-card border border-border rounded-2xl">
+              <Users className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+              <p className="text-muted-foreground font-medium text-sm">No advisors found.</p>
+            </div>
+          ) : (
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filtered.map((advisor, i) => {
+                const conn = getConnectionStatus(advisor.user_id);
+                const StatusIcon = conn ? statusConfig[conn.status].icon : null;
+                return (
+                  <motion.div key={advisor.user_id} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
+                    className="bg-card border border-border rounded-2xl p-5 hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200">
+                    <div className="flex items-start justify-between mb-3">
+                      <div className="w-11 h-11 bg-primary/10 rounded-xl flex items-center justify-center text-primary font-bold text-sm">
+                        {advisor.full_name.slice(0, 2).toUpperCase()}
+                      </div>
+                      <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-black uppercase',
+                        advisor.is_available ? 'bg-green-100 text-green-700' : 'bg-secondary text-muted-foreground'
+                      )}>
+                        {advisor.is_available ? 'Available' : 'Unavailable'}
+                      </span>
+                    </div>
+
+                    <h4 className="font-bold text-foreground mb-0.5">{advisor.full_name}</h4>
+                    {advisor.institution && (
+                      <div className="flex items-center gap-1 text-xs text-muted-foreground mb-2">
+                        <Building2 className="w-3 h-3" /> {advisor.institution}
+                      </div>
+                    )}
+                    {advisor.years_experience > 0 && (
+                      <div className="flex items-center gap-1 text-xs text-muted-foreground mb-2">
+                        <Briefcase className="w-3 h-3" /> {advisor.years_experience} years experience
+                      </div>
+                    )}
+
+                    {advisor.expertise_areas?.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mb-3">
+                        {advisor.expertise_areas.slice(0, 3).map(tag => (
+                          <span key={tag} className="text-[10px] px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">{tag}</span>
+                        ))}
+                      </div>
+                    )}
+
+                    {advisor.bio && (
+                      <p className="text-xs text-muted-foreground leading-relaxed mb-3 line-clamp-2">{advisor.bio}</p>
+                    )}
+
+                    <div className="flex gap-2 mt-auto">
+                      {advisor.linkedin_url && (
+                        <a href={advisor.linkedin_url} target="_blank" rel="noopener noreferrer"
+                          className="p-2 border border-border rounded-lg text-muted-foreground hover:text-primary hover:border-primary/30 transition">
+                          <Linkedin className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                      {conn ? (
+                        <div className={cn('flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold', statusConfig[conn.status].color)}>
+                          {StatusIcon && <StatusIcon className="w-3.5 h-3.5" />}
+                          {statusConfig[conn.status].label}
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => { setConnectModal(advisor); setError(''); }}
+                          disabled={!advisor.is_available}
+                          className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-bold hover:opacity-90 transition disabled:opacity-40"
+                        >
+                          <Send className="w-3.5 h-3.5" /> Connect
+                        </button>
+                      )}
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === 'my-connections' && (
+        <div className="space-y-3">
+          {connections.length === 0 ? (
+            <div className="text-center py-16 bg-card border border-border rounded-2xl">
+              <Users className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+              <p className="text-muted-foreground font-medium text-sm">No connection requests sent yet.</p>
+            </div>
+          ) : (
+            connections.map((conn, i) => {
+              const cfg = statusConfig[conn.status];
+              const Icon = cfg.icon;
+              return (
+                <motion.div key={conn.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
+                  className="bg-card border border-border rounded-2xl p-5 flex items-center gap-4">
+                  <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center text-primary font-bold text-sm flex-shrink-0">
+                    {(conn.advisor_name || 'AD').slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-foreground truncate">{conn.advisor_name}</p>
+                    <p className="text-xs text-muted-foreground">{conn.advisor_email}</p>
+                    {conn.message && <p className="text-xs text-muted-foreground mt-1 italic">"{conn.message}"</p>}
+                  </div>
+                  <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase flex-shrink-0', cfg.color)}>
+                    <Icon className="w-3 h-3" /> {cfg.label}
+                  </span>
+                </motion.div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* Connect modal */}
+      {connectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setConnectModal(null)} />
+          <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}
+            className="relative z-10 w-full max-w-md bg-card border border-border rounded-2xl shadow-2xl p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-bold text-foreground">Connect with {connectModal.full_name}</h3>
+              <button onClick={() => setConnectModal(null)} className="p-1.5 hover:bg-secondary rounded-lg transition">
+                <X className="w-4 h-4 text-muted-foreground" />
+              </button>
+            </div>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">Introduction Message (optional)</label>
+                <textarea value={message} onChange={e => setMessage(e.target.value)} rows={4}
+                  placeholder="Briefly describe your startup and why you'd like to connect..."
+                  className="w-full px-4 py-2.5 border border-border rounded-xl text-sm text-foreground bg-background placeholder:text-muted-foreground/50 focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none"
+                />
+              </div>
+              {error && <p className="text-xs text-red-500">{error}</p>}
+            </div>
+            <div className="flex gap-3 mt-5">
+              <button onClick={() => setConnectModal(null)}
+                className="flex-1 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition">
+                Cancel
+              </button>
+              <button onClick={handleConnect} disabled={sending}
+                className="flex-1 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:opacity-90 transition disabled:opacity-40 flex items-center justify-center gap-2">
+                {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Send Request
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </div>
+  );
+}

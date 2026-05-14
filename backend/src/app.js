@@ -62,6 +62,16 @@ app.use('/api/v1/users', require('./routes/userRoutes'));
 app.use('/api/v1/applications', require('./routes/applicationRoutes'));
 app.use('/api/v1/notifications', require('./routes/notificationRoutes'));
 app.use('/api/v1/documents', require('./routes/documentRoutes'));
+app.use('/api/v1/coordinator', require('./routes/coordinatorRoutes'));
+app.use('/api/v1/evaluation', require('./routes/evaluationRoutes'));
+app.use('/api/v1/events', require('./routes/eventRoutes'));
+app.use('/api/v1/resources', require('./routes/resourceRoutes'));
+app.use('/api/v1/advisor', require('./routes/advisorRoutes'));
+app.use('/api/v1/incubation', require('./routes/incubationRoutes'));
+app.use('/api/v1/grants', require('./routes/grantRoutes'));
+app.use('/api/v1/president', require('./routes/presidentRoutes'));
+app.use('/api/v1/vp', require('./routes/vpRoutes'));
+app.use('/api/v1/uil', require('./routes/uilRoutes'));
 
 // 404 Handler
 app.use((req, res) => {
