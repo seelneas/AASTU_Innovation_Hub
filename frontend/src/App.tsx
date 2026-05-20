@@ -16,12 +16,15 @@ import { AdvisorDashboard } from '@/pages/AdvisorDashboard';
 import { UILDashboard } from '@/pages/UILDashboard';
 import { VPDashboard } from '@/pages/VPDashboard';
 import { PresidentDashboard } from '@/pages/PresidentDashboard';
+import { ApplyAsInvestor } from '@/pages/ApplyAsInvestor';
+import { InvestorDashboard } from '@/pages/InvestorDashboard';
 import { Profile } from '@/pages/Profile';
 import { Settings } from '@/pages/Settings';
 import { Notifications } from '@/pages/Notifications';
 import { Unauthorized } from '@/pages/Unauthorized';
 import { VerifyOTP } from '@/pages/VerifyOTP';
 import { ForceChangePassword } from '@/pages/ForceChangePassword';
+import { InnovatorWelcome } from '@/pages/InnovatorWelcome';
 import { RegisterAdvisor } from '@/pages/RegisterAdvisor';
 import { BrowseAdvisors } from '@/pages/BrowseAdvisors';
 import { AdvisorProfile } from '@/pages/AdvisorProfile';
@@ -120,10 +123,12 @@ function AppRoutes() {
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/reset-password/:token" element={<ResetPassword />} />
         <Route path="/register-advisor" element={<RegisterAdvisor />} />
+        <Route path="/apply-as-investor" element={<ApplyAsInvestor />} />
 
         <Route path="/unauthorized" element={<Unauthorized />} />
         <Route path="/change-password" element={<ProtectedRoute><ForceChangePassword /></ProtectedRoute>} />
-
+        <Route path="/dashboard/innovator/welcome" element={<ProtectedRoute allowedRoles={['innovator']}><InnovatorWelcome /></ProtectedRoute>} />
+        <Route path="/dashboard/innovator/apply" element={<ProtectedRoute allowedRoles={['innovator']}><InnovationApplication /></ProtectedRoute>} />
 
         {/* OAuth callback route */}
         <Route path="/auth/callback" element={<AuthCallback />} />
@@ -134,7 +139,6 @@ function AppRoutes() {
         {/* Role-specific Dashboard Routes */}
         <Route element={<DashboardLayout />}>
           <Route path="/dashboard/innovator" element={<ProtectedRoute allowedRoles={['innovator']}><InnovatorDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/innovator/apply" element={<ProtectedRoute allowedRoles={['innovator']}><InnovationApplication /></ProtectedRoute>} />
           <Route path="/dashboard/innovator/advisors" element={<ProtectedRoute allowedRoles={['innovator']}><BrowseAdvisors /></ProtectedRoute>} />
           <Route path="/dashboard/mentor" element={<ProtectedRoute allowedRoles={['mentor']}><MentorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/coordinator" element={<ProtectedRoute allowedRoles={['coordinator']}><CoordinatorDashboard /></ProtectedRoute>} />
@@ -143,6 +147,7 @@ function AppRoutes() {
           <Route path="/dashboard/uil" element={<ProtectedRoute allowedRoles={['uil']}><UILDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/vp" element={<ProtectedRoute allowedRoles={['vp']}><VPDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/president" element={<ProtectedRoute allowedRoles={['president']}><PresidentDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/investor" element={<ProtectedRoute allowedRoles={['investor']}><InvestorDashboard /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
           <Route path="/notifications" element={<ProtectedRoute><Notifications /></ProtectedRoute>} />

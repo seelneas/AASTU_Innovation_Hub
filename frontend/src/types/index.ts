@@ -1,4 +1,4 @@
-export type UserRole = 'innovator' | 'mentor' | 'coordinator' | 'advisor' | 'uil' | 'vp' | 'president';
+export type UserRole = 'innovator' | 'mentor' | 'coordinator' | 'advisor' | 'uil' | 'vp' | 'president' | 'investor';
 
 // Backend Role Mapping
 export const ROLE_MAP: Record<string, UserRole> = {
@@ -8,7 +8,8 @@ export const ROLE_MAP: Record<string, UserRole> = {
   'ADV': 'advisor',
   'UIL': 'uil',
   'VP': 'vp',
-  'PRES': 'president'
+  'PRES': 'president',
+  'INV': 'investor',
 };
 
 export const REVERSE_ROLE_MAP: Record<UserRole, string> = {
@@ -18,7 +19,8 @@ export const REVERSE_ROLE_MAP: Record<UserRole, string> = {
   'advisor': 'ADV',
   'uil': 'UIL',
   'vp': 'VP',
-  'president': 'PRES'
+  'president': 'PRES',
+  'investor': 'INV',
 };
 
 export interface User {
@@ -56,12 +58,12 @@ export interface AuthResponse {
   };
 }
 
-export type StartupStage = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type StartupStage = 0 | 1 | 2 | 3 | 4 | 5 | 7;
 
 export type PipelineStatus =
   | 'submitted' | 'under_review' | 'approved'
   | 'prototyping' | 'competition_ready' | 'competition_winner'
-  | 'proposal_review' | 'incubating' | 'business' | 'graduated';
+  | 'incubating' | 'graduated';
 
 export interface Startup {
   id: string;
@@ -166,14 +168,6 @@ export interface Meeting {
   status: 'scheduled' | 'completed' | 'cancelled';
 }
 
-export interface Document {
-  id: string;
-  name: string;
-  type: string;
-  status: 'pending' | 'approved' | 'rejected';
-  uploadedAt: string;
-  size: string;
-}
 
 export interface Deadline {
   id: string;
@@ -286,9 +280,19 @@ export interface AdvisorConnection {
   startup_id: string;
   startup_name?: string;
   startup_department?: string;
+  pipeline_stage?: number;
+  pipeline_status?: string;
+  startup_description?: string | null;
+  project_title?: string | null;
+  application_area?: string | null;
+  general_objective?: string | null;
+  specific_objectives?: string | null;
+  founder_name?: string;
+  budget_requested?: number | null;
   advisor_id: string;
   advisor_name?: string;
   advisor_email?: string;
+  advisor_department?: string | null;
   bio?: string | null;
   expertise_areas?: string[];
   institution?: string | null;
@@ -301,6 +305,21 @@ export interface AdvisorConnection {
   message: string | null;
   responded_at: string | null;
   created_at: string;
+}
+
+export interface IncubationProject {
+  id: string;
+  name: string;
+  department: string | null;
+  founder_name: string;
+  pipeline_stage: number;
+  pipeline_status: string;
+  description: string | null;
+  budget_requested: number | null;
+  innovator_email: string;
+  application_id: string | null;
+  request_id: string | null;
+  request_status: 'pending' | 'accepted' | 'declined' | null;
 }
 
 export type DocType = 'detailed_proposal' | 'agreement_letter' | 'budget_list';
@@ -398,8 +417,12 @@ export interface GrantEvidence {
   grant_request_id: string;
   startup_id: string;
   description: string;
-  evidence_type: 'receipt' | 'bank_statement' | 'photo' | 'report' | 'other';
+  evidence_type: 'receipt' | 'bank_statement' | 'photo' | 'invoice' | 'report' | 'other';
   form_data: Record<string, unknown>;
+  file_paths: string[];
+  original_names: string[];
+  spent_at: string | null;
+  expense_items: Array<{ description: string; amount: number }>;
   status: 'pending' | 'verified' | 'rejected';
   verified_by: string | null;
   verified_by_name?: string | null;
@@ -423,6 +446,19 @@ export interface AwardLetter {
   updated_at: string;
 }
 
+export interface AuditLog {
+  id: string;
+  action: string;
+  old_value: Record<string, unknown> | null;
+  new_value: Record<string, unknown> | null;
+  ip_address: string | null;
+  created_at: string;
+  actor_name: string;
+  actor_email: string;
+  target_name: string | null;
+  target_email: string | null;
+}
+
 export interface AwardLetterPrefill {
   recipient_title: string;
   recipient_name: string;
@@ -431,4 +467,86 @@ export interface AwardLetterPrefill {
   ref_no: string;
   date: string;
   code_no: string;
+}
+
+// ── Investor types ────────────────────────────────────────────────────────────
+
+export type InvestorApplicationStatus = 'pending' | 'under_review' | 'approved' | 'rejected';
+export type InvestorInterestStatus = 'pending' | 'introduced' | 'meeting_scheduled' | 'partnership_formed' | 'declined';
+export type InterestType = 'equity' | 'grant' | 'partnership' | 'mentorship';
+
+export interface InvestorApplication {
+  id: string;
+  company_name: string;
+  company_type: string;
+  investment_focus: string[];
+  description: string | null;
+  rep_full_name: string;
+  rep_title: string | null;
+  rep_email: string;
+  rep_phone: string | null;
+  country: string | null;
+  city: string | null;
+  address: string | null;
+  website_url: string | null;
+  business_registration_path: string | null;
+  tin_certificate_path: string | null;
+  letter_of_intent_path: string | null;
+  company_profile_path: string | null;
+  representative_id_path: string | null;
+  status: InvestorApplicationStatus;
+  reviewed_by: string | null;
+  reviewer_name: string | null;
+  reviewer_notes: string | null;
+  reviewed_at: string | null;
+  created_user_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InvestorCompany {
+  id: string;
+  user_id: string;
+  company_name: string;
+  company_type: string;
+  investment_focus: string[];
+  description: string | null;
+  country: string | null;
+  city: string | null;
+  website_url: string | null;
+  logo_path: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InvestorInterest {
+  id: string;
+  investor_id: string;
+  startup_id: string;
+  startup_name: string;
+  department: string | null;
+  pipeline_stage: number;
+  investor_company?: string;
+  investor_email?: string;
+  interest_type: InterestType;
+  message: string | null;
+  investment_range: string | null;
+  status: InvestorInterestStatus;
+  uil_notes: string | null;
+  uil_officer_name: string | null;
+  introduced_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StartupForInvestor {
+  id: string;
+  name: string;
+  department: string | null;
+  pipeline_stage: number;
+  pipeline_status: string;
+  tagline: string | null;
+  founder_name: string;
+  interest_id: string | null;
+  interest_status: InvestorInterestStatus | null;
 }

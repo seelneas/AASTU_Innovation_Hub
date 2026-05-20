@@ -50,6 +50,26 @@ export async function getPendingAgreementLetters(): Promise<(IncubationDocument 
   return res.data.data;
 }
 
+export interface MentorAgreementStartup {
+  startup_id: string;
+  startup_name: string;
+  innovator_name: string;
+  proposal_status: string | null;
+  budget_status: string | null;
+  agreement_status: string | null;
+  agreement_form_data: string | null;
+}
+
+export async function getMentorAgreementStartups(): Promise<MentorAgreementStartup[]> {
+  const res = await api.get('/incubation/mentor-agreement-startups');
+  return res.data.data;
+}
+
+export async function mentorGenerateAgreementLetter(startupId: string, formData: Record<string, unknown>): Promise<IncubationDocument> {
+  const res = await api.post(`/incubation/documents/${startupId}/agreement-letter/mentor-generate`, { form_data: formData });
+  return res.data.data;
+}
+
 // ── Agreement Letter PDF flow ─────────────────────────────────────────────────
 
 function getAuthToken(): string {

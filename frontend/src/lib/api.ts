@@ -26,7 +26,7 @@ const processQueue = (error: any, token: string | null = null) => {
 // Request interceptor: attach access token
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('aastu_access_token');
+    const token = localStorage.getItem('aastu_access_token') || sessionStorage.getItem('aastu_access_token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -66,7 +66,8 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const refreshToken = localStorage.getItem('aastu_refresh_token');
+        const inLocalStorage = !!localStorage.getItem('aastu_refresh_token');
+        const refreshToken = localStorage.getItem('aastu_refresh_token') || sessionStorage.getItem('aastu_refresh_token');
         if (!refreshToken) {
           throw new Error('No refresh token available');
         }
@@ -77,7 +78,8 @@ api.interceptors.response.use(
         );
 
         const { access_token } = response.data.data;
-        localStorage.setItem('aastu_access_token', access_token);
+        const tokenStorage = inLocalStorage ? localStorage : sessionStorage;
+        tokenStorage.setItem('aastu_access_token', access_token);
 
         processQueue(null, access_token);
 
@@ -90,6 +92,9 @@ api.interceptors.response.use(
         localStorage.removeItem('aastu_access_token');
         localStorage.removeItem('aastu_refresh_token');
         localStorage.removeItem('aastu_user');
+        sessionStorage.removeItem('aastu_access_token');
+        sessionStorage.removeItem('aastu_refresh_token');
+        sessionStorage.removeItem('aastu_user');
         window.location.href = '/login';
         return Promise.reject(refreshError);
       } finally {

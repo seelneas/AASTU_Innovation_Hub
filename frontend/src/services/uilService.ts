@@ -27,6 +27,21 @@ export interface IncubatingStartup {
   department: string;
 }
 
+export interface UILDashboardStats {
+  pending_grants: number;
+  active_partners: number;
+  total_partners: number;
+  total_introductions: number;
+  partnerships_formed: number;
+  deals_in_progress: number;
+  incubating_startups: number;
+}
+
+export async function getDashboardStats(): Promise<UILDashboardStats> {
+  const res = await api.get('/uil/dashboard-stats');
+  return res.data.data;
+}
+
 export async function getPartners(): Promise<Partner[]> {
   const res = await api.get('/uil/partners');
   return res.data.data;
@@ -40,6 +55,15 @@ export async function addPartner(payload: {
 }): Promise<Partner> {
   const res = await api.post('/uil/partners', payload);
   return res.data.data;
+}
+
+export async function updatePartnerStatus(id: string, status: 'active' | 'inactive'): Promise<Partner> {
+  const res = await api.patch(`/uil/partners/${id}/status`, { status });
+  return res.data.data;
+}
+
+export async function deletePartner(id: string): Promise<void> {
+  await api.delete(`/uil/partners/${id}`);
 }
 
 export async function getIntroductions(): Promise<Introduction[]> {
@@ -63,6 +87,10 @@ export async function updateIntroductionStatus(
 ): Promise<Introduction> {
   const res = await api.patch(`/uil/introductions/${id}/status`, { status, notes });
   return res.data.data;
+}
+
+export async function deleteIntroduction(id: string): Promise<void> {
+  await api.delete(`/uil/introductions/${id}`);
 }
 
 export async function getIncubatingStartups(): Promise<IncubatingStartup[]> {

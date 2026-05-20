@@ -8,7 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 export function Register() {
   const [step, setStep] = useState(1);
   const [form, setForm] = useState({
-    fullName: '', college: '', department: '', email: '', phone: '',
+    fullName: '', email: '', phone: '',
     password: '', confirmPassword: '', agreeTerms: false
   });
   const [errors, setErrors] = useState<string[]>([]);
@@ -28,16 +28,6 @@ export function Register() {
       update('confirmPassword', form.password);
     }
   }, [form.password]);
-
-  const departmentsByCollege: Record<string, string[]> = {
-    ELEC: ['Software Engineering', 'Electro Mechanical', 'Electrical Engineering'],
-    MECH: ['Mechanical Engineering', 'Chemical Engineering', 'Environmental Engineering'],
-    CIVIL: ['Civil Engineering', 'Architecture', 'Mining Engineering'],
-    APPL: ['Biotechnology', 'Food Science', 'Geology'],
-    Others: ['Others']
-  };
-
-  const filteredDepartments = form.college ? departmentsByCollege[form.college] || [] : [];
 
   const passwordStrength = () => {
     const p = form.password;
@@ -68,10 +58,8 @@ export function Register() {
     try {
       const payload = {
         full_name: form.fullName,
-        college: form.college,
         email: form.email,
         password: form.password,
-        department: form.department,
         phone: form.phone
       };
 
@@ -178,50 +166,6 @@ export function Register() {
                 />
               </div>
               <div>
-                <label htmlFor="reg-college" className="block text-sm font-medium text-foreground mb-1.5">
-                  School / College <span className="text-red-500">*</span>
-                </label>
-                <select
-                  id="reg-college"
-                  value={form.college}
-                  onChange={e => {
-                    const newCollege = e.target.value;
-                    setForm(f => ({ ...f, college: newCollege, department: '' })); // Reset department
-                    if (errors.includes('college')) setErrors(errors.filter(f => f !== 'college'));
-                  }}
-                  className={getInputClass('college')}
-                  required
-                >
-                  <option value="">Select College</option>
-                  <option value="ELEC">Electrical Engineering & Computing</option>
-                  <option value="MECH">Mechanical, Chemical & Materials</option>
-                  <option value="CIVIL">Civil Engineering & Architecture</option>
-                  <option value="APPL">Applied Sciences</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="reg-department" className="block text-sm font-medium text-foreground mb-1.5">
-                  Department <span className="text-red-500">*</span>
-                </label>
-                <select
-                  id="reg-department"
-                  value={form.department}
-                  onChange={e => {
-                    update('department', e.target.value);
-                    if (errors.includes('department')) setErrors(errors.filter(f => f !== 'department'));
-                  }}
-                  className={getInputClass('department')}
-                  required
-                  disabled={!form.college}
-                >
-                  <option value="">{form.college ? 'Select Department' : 'Select College First'}</option>
-                  {filteredDepartments.map(dept => (
-                    <option key={dept} value={dept}>{dept}</option>
-                  ))}
-                  {!filteredDepartments.includes('Others') && <option value="Others">Others / Staff</option>}
-                </select>
-              </div>
-              <div>
                 <label htmlFor="reg-email" className="block text-sm font-medium text-foreground mb-1.5">
                   Email <span className="text-red-500">*</span>
                 </label>
@@ -264,8 +208,6 @@ export function Register() {
                   const phoneRegex = /^(\+251|0)[1-9]\d{8}$/;
 
                   if (!form.fullName) missing.push('fullName');
-                  if (!form.college) missing.push('college');
-                  if (!form.department) missing.push('department');
                   if (!form.email || !emailRegex.test(form.email)) missing.push('email');
                   if (!form.phone || !phoneRegex.test(form.phone)) missing.push('phone');
 

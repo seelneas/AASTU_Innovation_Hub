@@ -28,14 +28,10 @@ const deleteFileSafe = (relativePath) => {
  * Find all draft applications untouched for STALE_DAYS and remove them.
  *
  * For each stale draft:
- *   1. Collect document file paths from the `documents` table
- *      (foreign key is ON DELETE SET NULL — paths are lost after delete)
- *   2. DELETE document records
- *   3. DELETE the application
+ *   1. DELETE the application
  *      (mentor_assignments are ON DELETE CASCADE — cleaned automatically)
- *   4. Delete all collected disk files (gantt_chart_path, budget_table_path,
- *      and any uploaded documents)
- *   5. Notify the user
+ *   2. Delete disk files (gantt_chart_path, budget_table_path)
+ *   3. Notify the user
  *
  * Each application is wrapped in its own try/catch so one failure does not
  * prevent the rest from being processed.
@@ -58,22 +54,12 @@ const processStaleDraftCleanup = async () => {
 
   for (const app of staleResult.rows) {
     try {
-      // Collect document file paths before ON DELETE SET NULL erases the FK
-      const docFiles = await db.query(
-        `SELECT file_path FROM documents WHERE application_id = $1`,
-        [app.id]
-      );
-
-      // Remove document records first
-      await db.query(`DELETE FROM documents WHERE application_id = $1`, [app.id]);
-
       // Delete the application (CASCADE removes mentor_assignments)
       await db.query(`DELETE FROM innovation_applications WHERE id = $1`, [app.id]);
 
       // Delete files from disk — non-fatal
       deleteFileSafe(app.gantt_chart_path);
       deleteFileSafe(app.budget_table_path);
-      for (const doc of docFiles.rows) deleteFileSafe(doc.file_path);
 
       await createNotificationInternal(
         app.user_id, 'info',
@@ -82,10 +68,7 @@ const processStaleDraftCleanup = async () => {
         '/dashboard/innovator'
       );
 
-      logger.info(
-        `[DraftCleanup] Removed draft ${app.id} ("${app.project_title}") — ` +
-        `${docFiles.rows.length} document file(s) deleted`
-      );
+      logger.info(`[DraftCleanup] Removed draft ${app.id} ("${app.project_title}")`);
     } catch (err) {
       logger.error(`[DraftCleanup] Failed to clean up draft ${app.id}: ${err.message}`);
     }

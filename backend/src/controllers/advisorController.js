@@ -215,11 +215,15 @@ exports.requestConnection = async (req, res) => {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'advisor_id is required.' } });
     }
 
-    const startupRow = await db.query(`SELECT id, name FROM startups WHERE user_id = $1 LIMIT 1`, [innovatorId]);
+    const startupRow = await db.query(`SELECT id, name, is_competition_winner FROM startups WHERE user_id = $1 LIMIT 1`, [innovatorId]);
     if (startupRow.rows.length === 0) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No startup found for this user.' } });
     }
     const startup = startupRow.rows[0];
+
+    if (!startup.is_competition_winner) {
+      return res.status(403).json({ success: false, error: { code: 'WINNERS_ONLY', message: 'Advisor connections are available to competition winners only.' } });
+    }
 
     // Check advisor exists
     const advisorRow = await db.query(`SELECT id, full_name FROM users WHERE id = $1 AND role = 'ADV'`, [advisor_id]);
@@ -257,9 +261,13 @@ exports.getIncomingConnections = async (req, res) => {
   try {
     const result = await db.query(
       `SELECT ac.*, s.name AS startup_name, s.department AS startup_department,
+              s.pipeline_stage, s.pipeline_status, s.founder_name, s.budget_requested,
+              ia.project_title, ia.short_summary AS startup_description,
+              ia.application_area, ia.general_objective, ia.specific_objectives,
               u.full_name AS innovator_name, u.email AS innovator_email
        FROM advisor_connections ac
        JOIN startups s ON s.id = ac.startup_id
+       JOIN innovation_applications ia ON ia.id = s.application_id
        JOIN users u ON u.id = ac.requested_by
        WHERE ac.advisor_id = $1
        ORDER BY ac.created_at DESC`,
@@ -269,6 +277,180 @@ exports.getIncomingConnections = async (req, res) => {
   } catch (err) {
     console.error('Get incoming connections error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch connections.' } });
+  }
+};
+
+// ─── Advisor: Browse incubation-stage projects ────────────────────────────────
+
+exports.browseIncubationProjects = async (req, res) => {
+  try {
+    const advisorId = req.user.id;
+
+    const result = await db.query(
+      `SELECT s.id, s.name, s.department, s.founder_name, s.pipeline_stage,
+              s.pipeline_status, s.notes AS description, s.budget_requested,
+              s.application_id,
+              u.email AS innovator_email,
+              ac.id AS request_id, ac.status AS request_status
+       FROM startups s
+       JOIN users u ON u.id = s.user_id
+       LEFT JOIN advisor_connections ac ON ac.startup_id = s.id AND ac.advisor_id = $1
+       WHERE s.pipeline_status = 'incubating'
+         AND s.is_competition_winner = TRUE
+         AND NOT EXISTS (
+           SELECT 1 FROM advisor_connections ac2
+           WHERE ac2.startup_id = s.id AND ac2.status = 'accepted'
+         )
+       ORDER BY s.created_at DESC`,
+      [advisorId]
+    );
+
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Browse incubation projects error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch projects.' } });
+  }
+};
+
+// ─── Advisor: Request to advise a startup ────────────────────────────────────
+
+exports.requestToAdvise = async (req, res) => {
+  try {
+    const { startup_id, message } = req.body;
+    const advisorId = req.user.id;
+
+    if (!startup_id) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id is required.' } });
+    }
+
+    const startupRow = await db.query(
+      `SELECT id, name, user_id FROM startups
+       WHERE id = $1 AND pipeline_status = 'incubating' AND is_competition_winner = TRUE`,
+      [startup_id]
+    );
+    if (startupRow.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Startup not found, not in incubation stage, or not a competition winner.' } });
+    }
+    const startup = startupRow.rows[0];
+
+    const existingAccepted = await db.query(
+      `SELECT id FROM advisor_connections WHERE startup_id = $1 AND status = 'accepted'`,
+      [startup_id]
+    );
+    if (existingAccepted.rows.length > 0) {
+      return res.status(409).json({ success: false, error: { code: 'CONFLICT', message: 'This startup already has an accepted advisor.' } });
+    }
+
+    const result = await db.query(
+      `INSERT INTO advisor_connections (startup_id, advisor_id, requested_by, message)
+       VALUES ($1, $2, $2, $3)
+       ON CONFLICT (startup_id, advisor_id) DO NOTHING
+       RETURNING *`,
+      [startup_id, advisorId, message || null]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(409).json({ success: false, error: { code: 'DUPLICATE', message: 'You already sent a request for this startup.' } });
+    }
+
+    await createNotificationInternal(
+      startup.user_id, 'info',
+      'Advisor Request Received',
+      `An advisor has requested to join your project "${startup.name}". Review and respond in your Advisors page.`,
+      '/dashboard/innovator/advisors?tab=offers'
+    );
+
+    res.status(201).json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Request to advise error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to send request.' } });
+  }
+};
+
+// ─── Innovator: See advisor-initiated requests ────────────────────────────────
+
+exports.getAdvisorOffers = async (req, res) => {
+  try {
+    const innovatorId = req.user.id;
+
+    const startupRow = await db.query(
+      `SELECT id FROM startups WHERE user_id = $1 LIMIT 1`,
+      [innovatorId]
+    );
+    if (startupRow.rows.length === 0) {
+      return res.json({ success: true, data: [] });
+    }
+
+    const result = await db.query(
+      `SELECT ac.*,
+              u.full_name AS advisor_name, u.email AS advisor_email, u.department AS advisor_department,
+              ap.bio, ap.expertise_areas, ap.institution, ap.years_experience, ap.linkedin_url
+       FROM advisor_connections ac
+       JOIN users u ON u.id = ac.advisor_id
+       LEFT JOIN advisor_profiles ap ON ap.user_id = ac.advisor_id
+       WHERE ac.startup_id = $1 AND ac.requested_by = ac.advisor_id
+       ORDER BY ac.created_at DESC`,
+      [startupRow.rows[0].id]
+    );
+
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get advisor offers error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch advisor offers.' } });
+  }
+};
+
+// ─── Innovator: Respond to advisor-initiated request ─────────────────────────
+
+exports.respondToAdvisorOffer = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+    const innovatorId = req.user.id;
+
+    if (!['accepted', 'declined'].includes(status)) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'status must be accepted or declined.' } });
+    }
+
+    const connRow = await db.query(
+      `SELECT ac.*, s.name AS startup_name, u.full_name AS advisor_full_name
+       FROM advisor_connections ac
+       JOIN startups s ON s.id = ac.startup_id AND s.user_id = $1
+       JOIN users u ON u.id = ac.advisor_id
+       WHERE ac.id = $2 AND ac.requested_by = ac.advisor_id AND ac.status = 'pending'`,
+      [innovatorId, id]
+    );
+    if (connRow.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Offer not found.' } });
+    }
+    const conn = connRow.rows[0];
+
+    const result = await db.query(
+      `UPDATE advisor_connections SET status = $1, responded_at = NOW() WHERE id = $2 RETURNING *`,
+      [status, id]
+    );
+
+    if (status === 'accepted') {
+      await db.query(
+        `UPDATE startups SET advisor_connection_id = $1 WHERE id = $2`,
+        [id, conn.startup_id]
+      );
+    }
+
+    await createNotificationInternal(
+      conn.advisor_id,
+      status === 'accepted' ? 'success' : 'info',
+      status === 'accepted' ? 'Advising Request Accepted' : 'Advising Request Declined',
+      status === 'accepted'
+        ? `"${conn.startup_name}" accepted your advising request. You can now collaborate on incubation documents.`
+        : `"${conn.startup_name}" declined your advising request.`,
+      '/dashboard/advisor?tab=startups'
+    );
+
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Respond to advisor offer error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to update offer.' } });
   }
 };
 

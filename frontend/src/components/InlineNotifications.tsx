@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Bell, Loader2 } from 'lucide-react';
+import { Inbox, Loader2, ChevronRight } from 'lucide-react';
 import { notificationService, type NotificationItem } from '@/services/notificationService';
 import { useNotifications } from '@/context/NotificationContext';
+import { useAuth, getDashboardPath } from '@/context/AuthContext';
 import { cn } from '@/lib/utils';
 
 function timeAgo(dateStr: string): string {
@@ -10,28 +11,28 @@ function timeAgo(dateStr: string): string {
   if (isNaN(date.getTime())) return '';
   const diff = Date.now() - date.getTime();
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return 'Now';
+  if (mins < 60) return `${mins}m`;
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return `${hours}h`;
   const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return days === 1 ? 'Yday' : `${days}d`;
 }
 
-const typeColor: Record<NotificationItem['type'], string> = {
-  success: 'border-l-green-500',
-  error:   'border-l-red-500',
-  warning: 'border-l-amber-500',
-  info:    'border-l-primary',
+const typeDot: Record<NotificationItem['type'], string> = {
+  success: 'bg-green-500',
+  error:   'bg-red-500',
+  warning: 'bg-amber-500',
+  info:    'bg-blue-500',
 };
 
 /**
- * Self-contained notification panel used on dashboard overview pages.
- * Handles fetching, mark-as-read, navigation, and badge decrement automatically.
+ * Compact email-style notification widget for dashboard overview panels.
+ * Marks as read and navigates to the notification's link on click.
  */
-export function InlineNotifications({ limit = 5 }: { limit?: number }) {
+export function InlineNotifications({ limit = 5, bare = false }: { limit?: number; bare?: boolean }) {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { decrementCount } = useNotifications();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unread, setUnread] = useState(0);
@@ -54,10 +55,9 @@ export function InlineNotifications({ limit = 5 }: { limit?: number }) {
         setItems(prev => prev.map(item => item.id === n.id ? { ...item, is_read: true } : item));
         setUnread(prev => Math.max(0, prev - 1));
         decrementCount(1);
-      } catch { /* silent — UI already updated optimistically via state */ }
+      } catch { /* silent */ }
     }
-    const dest = n.link ?? '/notifications';
-    // If the link is an absolute URL (shouldn't happen in practice), fall back
+    const dest = n.link ?? getDashboardPath(user?.role ?? '');
     if (dest.startsWith('http')) {
       window.location.href = dest;
     } else {
@@ -65,58 +65,88 @@ export function InlineNotifications({ limit = 5 }: { limit?: number }) {
     }
   };
 
-  return (
-    <div className="bg-card border border-border rounded-2xl p-6">
-      <div className="flex items-center justify-between mb-5">
-        <h3 className="text-lg font-bold flex items-center gap-2">
-          <Bell className="text-primary" size={20} /> Updates
-        </h3>
+  const inner = (
+    <>
+      {/* Header */}
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-1.5">
+          <Inbox className="w-3.5 h-3.5 text-muted-foreground" />
+          <p className="text-[10px] font-black uppercase tracking-[0.15em] text-muted-foreground">
+            Inbox
+          </p>
+        </div>
         {unread > 0 && (
-          <span className="bg-primary text-primary-foreground text-[10px] font-black px-2 py-0.5 rounded-full">
-            {unread} New
+          <span className="bg-primary text-primary-foreground text-[10px] font-black px-2 py-0.5 rounded-full leading-none">
+            {unread}
           </span>
         )}
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="animate-spin text-primary" size={20} />
+        <div className="flex justify-center py-6">
+          <Loader2 className="animate-spin text-primary" size={18} />
         </div>
       ) : items.length === 0 ? (
-        <p className="text-center py-6 text-sm text-muted-foreground italic">No recent notifications.</p>
+        <p className="py-6 text-xs text-muted-foreground italic text-center">No messages.</p>
       ) : (
-        <div className="space-y-2">
+        <div className="divide-y divide-border -mx-1">
           {items.map(n => (
             <button
               key={n.id}
               onClick={() => handleClick(n)}
-              className={cn(
-                'w-full text-left p-3 rounded-xl transition-all border-l-4',
-                !n.is_read
-                  ? cn('border-opacity-100', typeColor[n.type], 'bg-primary/5 hover:bg-primary/10')
-                  : 'border-transparent bg-secondary/30 hover:bg-secondary/50'
-              )}
+              className="w-full text-left flex items-start gap-2 px-1 py-2.5 hover:bg-secondary/50 transition-colors rounded group"
             >
-              <div className="flex items-start justify-between gap-2">
-                <p className={cn('text-xs font-bold leading-snug', !n.is_read ? 'text-foreground' : 'text-muted-foreground')}>
-                  {n.title}
-                </p>
-                {!n.is_read && (
-                  <span className="w-2 h-2 rounded-full bg-primary flex-shrink-0 mt-0.5" />
-                )}
+              {/* Unread dot */}
+              <div className="flex-shrink-0 pt-[5px]">
+                <span className={cn(
+                  'block w-1.5 h-1.5 rounded-full',
+                  !n.is_read ? typeDot[n.type] : 'bg-transparent'
+                )} />
               </div>
-              <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed mt-0.5">{n.message}</p>
-              <p className="text-[9px] text-muted-foreground/50 mt-1.5 font-medium">{timeAgo(n.created_at)}</p>
+
+              {/* Content */}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-baseline justify-between gap-1">
+                  <p className={cn(
+                    'text-[11px] truncate',
+                    !n.is_read ? 'font-bold text-foreground' : 'font-medium text-muted-foreground'
+                  )}>
+                    {n.title}
+                  </p>
+                  <span className="text-[9px] text-muted-foreground/50 flex-shrink-0">
+                    {timeAgo(n.created_at)}
+                  </span>
+                </div>
+                <p className="text-[10px] text-muted-foreground/60 truncate">
+                  {n.message}
+                </p>
+              </div>
+
+              {/* Chevron */}
+              {n.link && (
+                <ChevronRight className="w-3 h-3 text-muted-foreground/20 flex-shrink-0 mt-1 group-hover:text-muted-foreground/50 transition-colors" />
+              )}
             </button>
           ))}
-          <Link
-            to="/notifications"
-            className="block text-center text-xs font-bold text-primary hover:underline pt-2"
-          >
-            View All Notifications
-          </Link>
+
+          <div className="pt-2.5 px-1">
+            <Link
+              to="/notifications"
+              className="block text-center text-[10px] font-bold text-primary hover:underline"
+            >
+              Open Inbox →
+            </Link>
+          </div>
         </div>
       )}
+    </>
+  );
+
+  if (bare) return <>{inner}</>;
+
+  return (
+    <div className="bg-card border border-border rounded-2xl p-5">
+      {inner}
     </div>
   );
 }

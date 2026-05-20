@@ -148,3 +148,113 @@ exports.getIncubatingStartups = async (_req, res) => {
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch startups.' } });
   }
 };
+
+// ─── Dashboard Stats ──────────────────────────────────────────────────────────
+
+exports.getDashboardStats = async (_req, res) => {
+  try {
+    const [grantRes, partnerRes, introRes, startupRes] = await Promise.all([
+      db.query(`
+        SELECT COUNT(*) AS pending_uil
+        FROM grant_requests
+        WHERE status = 'pending_uil'
+      `),
+      db.query(`
+        SELECT
+          COUNT(*) FILTER (WHERE status = 'active') AS active,
+          COUNT(*)                                   AS total
+        FROM industry_partners
+      `),
+      db.query(`
+        SELECT
+          COUNT(*)                                                      AS total,
+          COUNT(*) FILTER (WHERE status = 'partnership_formed')        AS partnerships_formed,
+          COUNT(*) FILTER (WHERE status = 'deal_in_progress')          AS deals_in_progress
+        FROM startup_introductions
+      `),
+      db.query(`
+        SELECT COUNT(*) AS incubating
+        FROM startups
+        WHERE pipeline_status = 'incubating'
+      `),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        pending_grants:       parseInt(grantRes.rows[0].pending_uil)         || 0,
+        active_partners:      parseInt(partnerRes.rows[0].active)            || 0,
+        total_partners:       parseInt(partnerRes.rows[0].total)             || 0,
+        total_introductions:  parseInt(introRes.rows[0].total)               || 0,
+        partnerships_formed:  parseInt(introRes.rows[0].partnerships_formed) || 0,
+        deals_in_progress:    parseInt(introRes.rows[0].deals_in_progress)   || 0,
+        incubating_startups:  parseInt(startupRes.rows[0].incubating)        || 0,
+      },
+    });
+  } catch (err) {
+    console.error('getDashboardStats error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch dashboard stats.' } });
+  }
+};
+
+// ─── Partner management ───────────────────────────────────────────────────────
+
+exports.deletePartner = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await db.query(
+      `DELETE FROM industry_partners WHERE id = $1 RETURNING id`,
+      [id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Partner not found.' } });
+    }
+    res.json({ success: true });
+  } catch (err) {
+    console.error('deletePartner error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to delete partner.' } });
+  }
+};
+
+exports.updatePartnerStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+    if (!['active', 'inactive'].includes(status)) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'status must be active or inactive.' } });
+    }
+    const result = await db.query(
+      `UPDATE industry_partners
+       SET status = $1, updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, name, sector, contact_phone AS contact, email, status, created_at`,
+      [status, id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Partner not found.' } });
+    }
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('updatePartnerStatus error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to update partner.' } });
+  }
+};
+
+// ─── Introduction management ──────────────────────────────────────────────────
+
+exports.deleteIntroduction = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await db.query(
+      `DELETE FROM startup_introductions WHERE id = $1 RETURNING id`,
+      [id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Introduction not found.' } });
+    }
+    res.json({ success: true });
+  } catch (err) {
+    console.error('deleteIntroduction error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to delete introduction.' } });
+  }
+};

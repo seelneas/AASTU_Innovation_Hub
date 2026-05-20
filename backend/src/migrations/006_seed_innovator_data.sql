@@ -23,7 +23,6 @@ BEGIN
 
     -- Clean up old seed data if any (to allow re-running)
     DELETE FROM notifications WHERE user_id = v_user_id;
-    DELETE FROM documents WHERE user_id = v_user_id;
     DELETE FROM innovation_applications WHERE user_id = v_user_id;
 
     -- 1. Applications
@@ -88,11 +87,5 @@ BEGIN
     (v_user_id, 'info', 'Application Received', 'Your application "Smart Agriculture IoT System" has been received.', '/dashboard/innovator', false),
     (v_user_id, 'warning', 'Incomplete Application', 'You have a draft application "AI Powered Health Assistant" waiting for completion.', '/dashboard/innovator/apply', false);
 
-    -- 3. Documents
-    INSERT INTO documents (user_id, name, original_name, file_path, file_type, file_size, status)
-    VALUES 
-    (v_user_id, 'Project Proposal v1', 'proposal_v1.pdf', 'uploads/documents/dummy_proposal.pdf', 'PDF', 1048576, 'approved'),
-    (v_user_id, 'Technical Specs', 'specs.docx', 'uploads/documents/dummy_specs.docx', 'DOCX', 524288, 'pending'),
-    (v_user_id, 'Budget Breakdown', 'budget.xlsx', 'uploads/documents/dummy_budget.xlsx', 'XLSX', 262144, 'pending');
 
 END $$;

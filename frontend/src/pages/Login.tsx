@@ -3,7 +3,6 @@ import { useState, useEffect } from 'react';
 import { useAuth, getDashboardPath } from '@/context/AuthContext';
 import { Eye, EyeOff, Mail, Lock, ArrowRight, GraduationCap, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@/hooks/useToast';
-import type { UserRole } from '@/types';
 import loginImg from '@/assets/login_v1.png';
 
 export function Login() {
@@ -12,7 +11,7 @@ export function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
-  const { login, switchRole } = useAuth();
+  const { login } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
 
@@ -50,12 +49,6 @@ export function Login() {
     } finally {
       setLoading(false);
     }
-  };
-
-  const demoLogin = (role: UserRole) => {
-    switchRole(role);
-    addToast('success', `Logged in as ${role}`);
-    window.location.href = `/dashboard/${role}`;
   };
 
   return (

@@ -38,12 +38,19 @@ export async function getAllGrants(): Promise<GrantRequest[]> {
   return res.data.data;
 }
 
+
 export async function submitEvidence(
   requestId: string,
-  payload: { description: string; evidence_type?: string; form_data?: Record<string, unknown> }
+  formData: FormData
 ): Promise<GrantEvidence> {
-  const res = await api.post(`/grants/${requestId}/evidence`, payload);
+  const res = await api.post(`/grants/${requestId}/evidence`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
   return res.data.data;
+}
+
+export function evidenceFileUrl(evidenceId: string, fileIndex: number): string {
+  return `/api/v1/grants/evidence/${evidenceId}/file/${fileIndex}`;
 }
 
 export async function getEvidence(requestId: string): Promise<GrantEvidence[]> {

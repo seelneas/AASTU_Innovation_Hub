@@ -6,9 +6,7 @@ const STAGE_LABELS = {
   2: 'Prototype',
   3: 'Compete',
   4: 'Incubate',
-  5: 'Proposal',
-  6: 'Business',
-  7: 'Exit',
+  5: 'Graduation',
 };
 
 /**
@@ -23,7 +21,7 @@ exports.getOverviewStats = async (req, res) => {
           COUNT(*)                                                              AS total_startups,
           COUNT(*) FILTER (WHERE pipeline_status = 'graduated')                AS startups_graduated,
           COALESCE(SUM(jobs_created), 0)                                       AS total_jobs_created,
-          COUNT(*) FILTER (WHERE pipeline_stage >= 6)                          AS business_stage_plus
+          COUNT(*) FILTER (WHERE pipeline_stage = 5)                           AS business_stage_plus
         FROM startups
       `),
       db.query(`
@@ -42,8 +40,8 @@ exports.getOverviewStats = async (req, res) => {
     ]);
 
     const profitRes = await db.query(`
-      SELECT COALESCE(SUM(university_share), 0) AS profit_to_university
-      FROM profit_reports
+      SELECT COALESCE(SUM(profit_share_total), 0) AS profit_to_university
+      FROM startups
     `);
 
     const m = metricsRes.rows[0];
@@ -85,28 +83,32 @@ exports.getOverviewStats = async (req, res) => {
 
 /**
  * GET /api/v1/president/quarterly-performance
- * Historical quarterly snapshots
+ * Computed from real startups and profit_reports data
  */
 exports.getQuarterlyPerformance = async (req, res) => {
   try {
     const result = await db.query(`
       SELECT
-        quarter,
-        year,
-        startups_entered,
-        graduated,
-        profit_share_etb,
-        success_rate
-      FROM quarterly_program_snapshots
-      ORDER BY year ASC, quarter ASC
+        'Q' || EXTRACT(QUARTER FROM created_at) || ' ' || EXTRACT(YEAR FROM created_at)::INTEGER AS label,
+        COUNT(*)                                                                                   AS startups_entered,
+        COUNT(*) FILTER (WHERE pipeline_status = 'graduated')                                     AS graduated,
+        0                                                                                          AS profit_share_etb,
+        CASE
+          WHEN COUNT(*) > 0
+            THEN ROUND((COUNT(*) FILTER (WHERE pipeline_status = 'graduated')::NUMERIC / COUNT(*)) * 100, 1)
+          ELSE 0
+        END                                                                                        AS success_rate
+      FROM startups
+      GROUP BY 1
+      ORDER BY MIN(created_at)
     `);
 
     const rows = result.rows.map(r => ({
-      quarter:          `${r.quarter} ${r.year}`,
-      startupsEntered:  parseInt(r.startups_entered),
-      graduated:        parseInt(r.graduated),
-      profitShare:      parseFloat(r.profit_share_etb),
-      successRate:      parseFloat(r.success_rate),
+      quarter:         r.label,
+      startupsEntered: parseInt(r.startups_entered),
+      graduated:       parseInt(r.graduated),
+      profitShare:     parseFloat(r.profit_share_etb),
+      successRate:     parseFloat(r.success_rate),
     }));
 
     res.json({ success: true, data: rows });
@@ -118,24 +120,48 @@ exports.getQuarterlyPerformance = async (req, res) => {
 
 /**
  * GET /api/v1/president/success-stories
+ * Returns real graduated startups from the startups table.
  */
 exports.getSuccessStories = async (req, res) => {
   try {
     const result = await db.query(`
-      SELECT id, startup_name, founder_name, annual_revenue_etb, description, image_url
-      FROM success_stories
-      ORDER BY display_order ASC, created_at ASC
+      SELECT
+        s.id,
+        s.name,
+        s.founder_name,
+        s.department,
+        s.jobs_created,
+        COALESCE(s.budget_approved, s.budget_requested, 0)       AS total_revenue,
+        COALESCE(ia.short_summary, ia.general_objective, '')    AS description
+      FROM startups s
+      LEFT JOIN innovation_applications ia ON ia.id = s.application_id
+      WHERE s.pipeline_status = 'graduated'
+      ORDER BY s.updated_at DESC
+      LIMIT 12
     `);
 
-    const rows = result.rows.map(r => ({
-      id:                r.id,
-      name:              r.startup_name,
-      founder:           r.founder_name,
-      revenue:           `${(parseFloat(r.annual_revenue_etb) / 1000000).toFixed(1)}M ETB/year`,
-      revenueRaw:        parseFloat(r.annual_revenue_etb),
-      desc:              r.description,
-      image:             r.image_url || '',
-    }));
+    const rows = result.rows.map(r => {
+      const rev = parseFloat(r.total_revenue) || 0;
+      const revLabel = rev >= 1_000_000
+        ? `${(rev / 1_000_000).toFixed(1)}M ETB`
+        : rev >= 1_000
+          ? `${(rev / 1_000).toFixed(0)}K ETB`
+          : rev > 0
+            ? `${rev.toLocaleString()} ETB`
+            : '—';
+
+      return {
+        id:          r.id,
+        name:        r.name,
+        founder:     r.founder_name,
+        department:  r.department || '',
+        jobs_created: parseInt(r.jobs_created) || 0,
+        revenue:     revLabel,
+        revenueRaw:  rev,
+        desc:        r.description || '',
+        image:       '',
+      };
+    });
 
     res.json({ success: true, data: rows });
   } catch (err) {

@@ -169,7 +169,7 @@ exports.submitDemoResults = async (req, res) => {
       );
     }
 
-    // Advance winners to incubation stage; mark non-winners as exited
+    // All participants advance to incubation; winners get is_competition_winner = TRUE
     const winnerIds = winners.map(r => r.startup_id);
     const nonWinnerIds = results.filter(r => !r.is_winner).map(r => r.startup_id);
 
@@ -191,15 +191,15 @@ exports.submitDemoResults = async (req, res) => {
 
     if (nonWinnerIds.length > 0) {
       const nonWinnerRows = await db.query(
-        `UPDATE startups SET pipeline_status = 'exited', updated_at = NOW()
+        `UPDATE startups SET pipeline_stage = 4, pipeline_status = 'incubating', is_competition_winner = FALSE, updated_at = NOW()
          WHERE id = ANY($1) RETURNING id, user_id, name`,
         [nonWinnerIds]
       );
       for (const s of nonWinnerRows.rows) {
         await createNotificationInternal(
           s.user_id, 'info',
-          'Demo Day Results',
-          `Thank you for participating in the Demo Day. "${s.name}" was not selected for the incubation track this cycle.`,
+          'Demo Day Complete — Advanced to Incubation',
+          `Demo Day results are in. "${s.name}" has advanced to the Incubation stage. Business development opportunities are now available.`,
           '/dashboard/innovator'
         );
       }

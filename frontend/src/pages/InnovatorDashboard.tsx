@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import {
   Upload, ClipboardCheck, FlaskConical, Trophy, Building2,
-  TrendingUp, GraduationCap, Bell, Calendar,
+  GraduationCap, Calendar,
   FileText, ChevronRight, Clock, User, AlertCircle,
   CheckCircle2, XCircle, Loader2, FolderOpen,
-  FileEdit, Send, Eye, Trash2, Download, Search, Filter, Plus,
-  Package, BarChart2
+  FileEdit, Send, Eye, Download, Plus,
+  Package, BarChart2, Crown, UserPlus, UserMinus
 } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
@@ -14,8 +14,6 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { applicationService } from '@/services/applicationService';
 import type { DashboardStats, ApplicationSummary, ApplicationDetail } from '@/services/applicationService';
-import { documentService } from '@/services/documentService';
-import type { DocumentItem } from '@/services/documentService';
 import { cn } from '@/lib/utils';
 import { listEvents, registerForEvent, cancelRegistration, type EventItem } from '@/services/eventService';
 import { getDocuments, getAwardLetter, fetchPdfBlobUrl } from '@/services/incubationDocService';
@@ -24,16 +22,16 @@ import type { AwardLetter } from '@/types';
 import { IncubationDocumentForm } from '@/components/IncubationDocumentForm';
 import { DocStatusBadge } from '@/components/ScrollToSign';
 import type { IncubationDocument, GrantSummary } from '@/types';
-import { listRequests, createRequest, resubmitRequest, type ResourceRequest } from '@/services/resourceService';
+import { listRequests, createRequest, resubmitRequest, listResourceListings, type ResourceRequest, type ResourceListing } from '@/services/resourceService';
 import {
-  getProgress, listPeriods, getMyPeriodStatus, getMyAssessmentDetail,
+  getProgress, listPeriods, getMyPeriodStatus, getMyAssessmentDetail, getMyProgressReports,
   type EvaluationPeriod, type PeriodStatus, type DetailedAssessment,
 } from '@/services/evaluationService';
 import { MilestoneInput } from '@/components/MilestoneInput';
 import { ProgressReportForm } from '@/components/ProgressReportForm';
 import { AssessmentDetailCard } from '@/components/AssessmentDetailCard';
-import { InlineNotifications } from '@/components/InlineNotifications';
 import { getWindowStatus, type WindowStatus } from '@/services/windowService';
+import { getOpenCompetitions, registerForCompetition, unregisterFromCompetition, type InnovatorCompetition } from '@/services/competitionService';
 
 console.log('[InnovatorDashboard] File loaded and executing');
 
@@ -48,25 +46,41 @@ const statusConfig: Record<string, { label: string; color: string; icon: React.E
 };
 
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
-function timeAgo(dateStr: string): string {
-  if (!dateStr) return 'Unknown';
-  const date = new Date(dateStr);
-  if (isNaN(date.getTime())) return 'Invalid date';
-  const diff = Date.now() - date.getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+// Returns the period the innovator should currently be working on.
+// submittedPeriodIds: periods where the innovator has already filed a progress report.
+// evaluatedPeriodIds: periods where the mentor has submitted an assessment.
+// A future quarter unlocks early only after the mentor evaluates the previous quarter.
+function findActivePeriod(
+  periods: EvaluationPeriod[],
+  submittedPeriodIds: Set<string>,
+  evaluatedPeriodIds: Set<string>,
+): EvaluationPeriod | null {
+  const now = new Date();
+  const sorted = [...periods].sort((a, b) => (a.quarter ?? 99) - (b.quarter ?? 99));
+
+  for (const p of sorted) {
+    if (now > new Date(p.end_date)) continue;
+
+    const hasReport = submittedPeriodIds.has(p.id);
+    const hasAssessment = evaluatedPeriodIds.has(p.id);
+    if (hasReport && hasAssessment) continue; // quarter fully complete
+
+    if (now >= new Date(p.start_date)) return p; // time-based open
+
+    // Early access: mentor evaluated the previous quarter in the same cycle
+    if (p.quarter && p.quarter > 1 && p.cycle_id) {
+      const prev = sorted.find(pp => pp.quarter === p.quarter! - 1 && pp.cycle_id === p.cycle_id);
+      if (prev && evaluatedPeriodIds.has(prev.id)) return p;
+    }
+  }
+
+  // Fallback: show most recent submitted period still within its window (awaiting evaluation)
+  for (const p of [...sorted].reverse()) {
+    if (submittedPeriodIds.has(p.id) && now <= new Date(p.end_date)) return p;
+  }
+
+  return null;
 }
 
 // ── Incubation View ───────────────────────────────────────────────────────────
@@ -77,19 +91,26 @@ const DOC_LABELS: Record<string, string> = {
   budget_list: 'Budget List',
 };
 
-function IncubationView({ startupId }: { startupId: string | null }) {
+function IncubationView({ startupId, isWinner }: { startupId: string | null; isWinner: boolean }) {
   const [docs, setDocs] = useState<IncubationDocument[]>([]);
   const [grantSummary, setGrantSummary] = useState<GrantSummary | null>(null);
   const [awardLetter, setAwardLetter] = useState<AwardLetter | null>(null);
   const [loadingDocs, setLoadingDocs] = useState(true);
-  const [subTab, setSubTab] = useState<'documents' | 'grants'>('documents');
+  const [subTab, setSubTab] = useState<'development' | 'documents' | 'grants'>(isWinner ? 'documents' : 'development');
   const [showGrantForm, setShowGrantForm] = useState(false);
   const [grantForm, setGrantForm] = useState({ amount: '', purpose: '' });
   const [submittingGrant, setSubmittingGrant] = useState(false);
   const [grantError, setGrantError] = useState('');
   const [showEvidenceFor, setShowEvidenceFor] = useState<string | null>(null);
-  const [evidenceForm, setEvidenceForm] = useState({ description: '', evidence_type: 'receipt' });
+  const [evidenceForm, setEvidenceForm] = useState({
+    description: '',
+    evidence_type: 'receipt',
+    spent_at: '',
+    expense_items: [{ description: '', amount: '' }] as { description: string; amount: string }[],
+  });
+  const [evidenceFiles, setEvidenceFiles] = useState<File[]>([]);
   const [submittingEvidence, setSubmittingEvidence] = useState(false);
+  const [evidenceError, setEvidenceError] = useState('');
   const [refreshingGrants, setRefreshingGrants] = useState(false);
   const [checkingAward, setCheckingAward] = useState(false);
   const [awardError, setAwardError] = useState<string | null>(null);
@@ -139,8 +160,9 @@ function IncubationView({ startupId }: { startupId: string | null }) {
       setGrantError('Amount must be a positive number.');
       return;
     }
-    if (amt > 500000) {
-      setGrantError('Amount cannot exceed the maximum grant of 500,000 ETB.');
+    const grantTotal = grantSummary?.grant_total ?? 0;
+    if (amt > grantTotal) {
+      setGrantError(`Amount cannot exceed the grant limit of ${grantTotal.toLocaleString()} ETB.`);
       return;
     }
     if (amt > remaining) {
@@ -171,23 +193,45 @@ function IncubationView({ startupId }: { startupId: string | null }) {
     finally { setRefreshingGrants(false); }
   };
 
-  const handleSubTabChange = (tab: 'documents' | 'grants') => {
+  const handleSubTabChange = (tab: 'development' | 'documents' | 'grants') => {
     setSubTab(tab);
     if (tab === 'grants' && startupId) {
       refreshGrants();
     }
   };
 
+  const closeEvidenceModal = () => {
+    setShowEvidenceFor(null);
+    setEvidenceFiles([]);
+    setEvidenceError('');
+    setEvidenceForm({ description: '', evidence_type: 'receipt', spent_at: '', expense_items: [{ description: '', amount: '' }] });
+  };
+
   const handleEvidenceSubmit = async () => {
-    if (!showEvidenceFor || !evidenceForm.description) return;
+    if (!showEvidenceFor || !evidenceForm.description.trim()) {
+      setEvidenceError('Description is required.');
+      return;
+    }
     setSubmittingEvidence(true);
+    setEvidenceError('');
     try {
-      await submitEvidence(showEvidenceFor, evidenceForm);
-      setShowEvidenceFor(null);
-      setEvidenceForm({ description: '', evidence_type: 'receipt' });
+      const fd = new FormData();
+      fd.append('description', evidenceForm.description.trim());
+      fd.append('evidence_type', evidenceForm.evidence_type);
+      if (evidenceForm.spent_at) fd.append('spent_at', evidenceForm.spent_at);
+      const validItems = evidenceForm.expense_items.filter(i => i.description.trim() && parseFloat(i.amount) > 0);
+      if (validItems.length) {
+        fd.append('expense_items', JSON.stringify(validItems.map(i => ({ description: i.description.trim(), amount: parseFloat(i.amount) }))));
+      }
+      evidenceFiles.forEach(f => fd.append('files', f));
+      await submitEvidence(showEvidenceFor, fd);
+      closeEvidenceModal();
       await loadAll();
-    } catch { /* silent */ }
-    finally { setSubmittingEvidence(false); }
+    } catch (e: unknown) {
+      setEvidenceError((e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || 'Failed to submit evidence.');
+    } finally {
+      setSubmittingEvidence(false);
+    }
   };
 
   if (!startupId) {
@@ -204,25 +248,25 @@ function IncubationView({ startupId }: { startupId: string | null }) {
   }
 
   const grantStatusColors: Record<string, string> = {
-    pending:           'bg-amber-100 text-amber-700',
-    pending_uil:       'bg-blue-100 text-blue-700',
-    pending_vp:        'bg-purple-100 text-purple-700',
+    pending: 'bg-amber-100 text-amber-700',
+    pending_uil: 'bg-blue-100 text-blue-700',
+    pending_vp: 'bg-purple-100 text-purple-700',
     awaiting_evidence: 'bg-green-100 text-green-700',
-    evidence_pending:  'bg-teal-100 text-teal-700',
+    evidence_pending: 'bg-teal-100 text-teal-700',
     evidence_approved: 'bg-green-100 text-green-800',
-    approved:          'bg-green-100 text-green-700',
-    rejected:          'bg-red-100 text-red-700',
+    approved: 'bg-green-100 text-green-700',
+    rejected: 'bg-red-100 text-red-700',
   };
 
   const grantStatusLabel: Record<string, string> = {
-    pending:           'Pending Review',
-    pending_uil:       'Pending UIL Approval',
-    pending_vp:        'Pending VP Approval',
+    pending: 'Pending Review',
+    pending_uil: 'Pending UIL Approval',
+    pending_vp: 'Pending VP Approval',
     awaiting_evidence: 'Approved — Submit Evidence',
-    evidence_pending:  'Evidence Under Review',
+    evidence_pending: 'Evidence Under Review',
     evidence_approved: 'Evidence Approved',
-    approved:          'Approved',
-    rejected:          'Rejected',
+    approved: 'Approved',
+    rejected: 'Rejected',
   };
 
   const hasPendingGrant = grantSummary?.requests.some(r =>
@@ -233,24 +277,131 @@ function IncubationView({ startupId }: { startupId: string | null }) {
     ['awaiting_evidence', 'evidence_pending'].includes(r.status)
   ) ?? false;
 
-  const remaining = grantSummary?.grant_remaining ?? 500000;
+  const remaining = grantSummary?.grant_remaining ?? 0;
   const canRequestGrant = allDocsApproved && !hasPendingGrant && !hasEvidenceBlocked && remaining > 0;
 
   return (
     <div className="space-y-4">
       {/* Sub-tabs */}
-      <div className="flex gap-1 bg-secondary/30 border border-border rounded-xl p-1 w-fit">
-        {([['documents', 'Documents'], ['grants', 'Grants']] as const).map(([key, label]) => (
-          <button key={key} onClick={() => handleSubTabChange(key)}
-            className={cn('px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors',
-              subTab === key ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'
-            )}>
-            {label}
-          </button>
-        ))}
+      <div className="flex gap-1 bg-secondary/30 border border-border rounded-xl p-1 w-fit flex-wrap">
+        <button onClick={() => handleSubTabChange('development')}
+          className={cn('px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors',
+            subTab === 'development' ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'
+          )}>
+          Business Development
+        </button>
+        {isWinner && (
+          <>
+            <button onClick={() => handleSubTabChange('documents')}
+              className={cn('px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors',
+                subTab === 'documents' ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'
+              )}>
+              Documents
+            </button>
+            <button onClick={() => handleSubTabChange('grants')}
+              className={cn('px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors',
+                subTab === 'grants' ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'
+              )}>
+              Grants
+            </button>
+          </>
+        )}
       </div>
 
-      {subTab === 'documents' && (
+      {subTab === 'development' && (
+        <div className="space-y-6">
+          {/* Header */}
+          <div className="bg-gradient-to-r from-primary/10 to-emerald-500/10 border border-primary/20 rounded-2xl p-6">
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-10 h-10 bg-primary/15 rounded-xl flex items-center justify-center">
+                <BarChart2 className="w-5 h-5 text-primary" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-foreground">Business Development & Investor Network</h3>
+                <p className="text-xs text-muted-foreground">
+                  {isWinner
+                    ? 'You have won the competition. Alongside your incubation documents and grant funding, prepare your business for investor introductions and graduation.'
+                    : 'You are in the incubation stage. Focus on building your business, connecting with investors, and preparing for graduation.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Graduation readiness checklist */}
+          <div className="bg-card border border-border rounded-2xl p-5">
+            <h4 className="text-sm font-bold text-foreground mb-4 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-primary" /> Graduation Readiness Checklist
+            </h4>
+            <div className="space-y-3">
+              {[
+                { label: 'Develop a validated business model canvas', sub: 'Define value proposition, customer segments, and revenue streams.' },
+                { label: 'Prepare a pitch deck for investors', sub: 'Cover problem, solution, market size, traction, team, and financials.' },
+                { label: 'Build financial projections (3-year)', sub: 'Revenue forecast, operating costs, break-even analysis.' },
+                { label: 'Register your business entity', sub: 'Obtain business license and tax registration with relevant authorities.' },
+                { label: 'Document your IP and product roadmap', sub: 'Protect inventions and outline short and long-term development plans.' },
+                ...(isWinner ? [
+                  { label: 'Submit all three incubation documents', sub: 'Detailed Proposal, Agreement Letter, and Budget List must be approved.' },
+                  { label: 'Request and track grant funding', sub: 'Use your awarded grant responsibly and submit evidence of expenditure.' },
+                ] : []),
+              ].map((item, i) => (
+                <div key={i} className="flex items-start gap-3 p-3 bg-secondary/30 rounded-xl">
+                  <div className="w-6 h-6 rounded-full border-2 border-border flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="text-[10px] font-bold text-muted-foreground">{i + 1}</span>
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">{item.label}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">{item.sub}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Investor connection guidance */}
+          <div className="bg-card border border-border rounded-2xl p-5">
+            <h4 className="text-sm font-bold text-foreground mb-4 flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-amber-500" /> Investor & Partner Introductions
+            </h4>
+            <p className="text-sm text-muted-foreground mb-4">
+              The AASTU IIC coordinator connects incubation-stage startups with potential investors and industry partners.
+              To request an introduction, reach out through your advisor or contact the coordination office directly.
+            </p>
+            <div className="grid md:grid-cols-2 gap-4">
+              {[
+                { title: 'Angel Investors', desc: 'Early-stage funding from individual investors. Suitable for seed rounds under 2M ETB.' },
+                { title: 'Venture Capital', desc: 'Institutional funding for scalable startups with proven traction and growth potential.' },
+                { title: 'Industry Partners', desc: 'Strategic partnerships with companies for market access, mentorship, and co-development.' },
+                { title: 'Government Grants', desc: 'Non-dilutive funding from government innovation funds and export development programs.' },
+              ].map(card => (
+                <div key={card.title} className="bg-secondary/20 rounded-xl p-4 border border-border">
+                  <p className="text-sm font-semibold text-foreground">{card.title}</p>
+                  <p className="text-xs text-muted-foreground mt-1">{card.desc}</p>
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 bg-primary/5 border border-primary/20 rounded-xl p-4">
+              <p className="text-xs text-primary font-semibold">How to get connected</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                Contact your assigned advisor or the IIC coordination office to schedule an investor introduction session.
+                Make sure your pitch deck and financial projections are ready before the meeting.
+              </p>
+            </div>
+          </div>
+
+          {/* Path to graduation */}
+          <div className="bg-emerald-50 dark:bg-emerald-900/10 border border-emerald-200 dark:border-emerald-800 rounded-2xl p-5">
+            <h4 className="text-sm font-bold text-emerald-800 dark:text-emerald-300 mb-2 flex items-center gap-2">
+              <GraduationCap className="w-4 h-4" /> Path to Graduation
+            </h4>
+            <p className="text-sm text-emerald-700 dark:text-emerald-400">
+              Once you complete the incubation requirements and your coordinator confirms readiness, you will be advanced to
+              the Graduation stage — marking your startup as a fully independent, operational business.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'documents' && isWinner && (
         <div className="space-y-4">
           {/* Doc status cards */}
           <div className="grid md:grid-cols-3 gap-4">
@@ -335,11 +486,11 @@ function IncubationView({ startupId }: { startupId: string | null }) {
           )}
 
           {/* Full form */}
-          <IncubationDocumentForm startupId={startupId} documents={docs} onRefresh={loadAll} />
+          <IncubationDocumentForm startupId={startupId} documents={docs} onRefresh={loadAll} grantTotal={grantSummary?.grant_total} />
         </div>
       )}
 
-      {subTab === 'grants' && (
+      {subTab === 'grants' && isWinner && (
         <div className="space-y-4">
           {/* Grant balance */}
           {grantSummary && (
@@ -466,32 +617,132 @@ function IncubationView({ startupId }: { startupId: string | null }) {
             </div>
           )}
 
-          {/* Evidence modal */}
+          {/* Evidence submission modal */}
           {showEvidenceFor && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-              <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowEvidenceFor(null)} />
-              <div className="relative z-10 w-full max-w-md bg-card border border-border rounded-2xl shadow-2xl p-6 space-y-4">
-                <h4 className="font-bold text-foreground">Submit Evidence</h4>
-                <div>
-                  <label className="block text-xs font-semibold text-foreground mb-1.5">Evidence Type</label>
-                  <select value={evidenceForm.evidence_type} onChange={e => setEvidenceForm(p => ({ ...p, evidence_type: e.target.value }))}
-                    className="w-full px-4 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary transition">
-                    {['receipt', 'bank_statement', 'photo', 'report', 'other'].map(t => (
-                      <option key={t} value={t}>{t.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}</option>
-                    ))}
-                  </select>
+              <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={closeEvidenceModal} />
+              <div className="relative z-10 w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
+                {/* Header */}
+                <div className="flex items-center justify-between px-6 py-4 border-b border-border shrink-0">
+                  <div>
+                    <h4 className="font-bold text-foreground text-lg">Submit Fund Usage Evidence</h4>
+                    <p className="text-xs text-muted-foreground mt-0.5">Provide a detailed breakdown of how the grant funds were used.</p>
+                  </div>
+                  <button onClick={closeEvidenceModal} className="p-1.5 hover:bg-secondary rounded-lg transition">
+                    <XCircle className="w-5 h-5 text-muted-foreground" />
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-foreground mb-1.5">Description</label>
-                  <textarea value={evidenceForm.description} onChange={e => setEvidenceForm(p => ({ ...p, description: e.target.value }))} rows={3}
-                    className="w-full px-4 py-2.5 border border-border rounded-xl text-sm bg-background resize-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
-                    placeholder="Describe the evidence you are submitting..." />
+
+                {/* Scrollable body */}
+                <div className="overflow-y-auto flex-1 px-6 py-5 space-y-5">
+                  {/* Row 1: type + date */}
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-foreground mb-1.5">Evidence Type</label>
+                      <select value={evidenceForm.evidence_type} onChange={e => setEvidenceForm(p => ({ ...p, evidence_type: e.target.value }))}
+                        className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition">
+                        {[['receipt','Receipt'],['bank_statement','Bank Statement'],['photo','Photo / Image'],['invoice','Invoice'],['report','Report'],['other','Other']].map(([v, l]) => (
+                          <option key={v} value={v}>{l}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-foreground mb-1.5">Date of Expenditure</label>
+                      <input type="date" value={evidenceForm.spent_at} onChange={e => setEvidenceForm(p => ({ ...p, spent_at: e.target.value }))}
+                        className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition" />
+                    </div>
+                  </div>
+
+                  {/* Description */}
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground mb-1.5">Description <span className="text-red-500">*</span></label>
+                    <textarea value={evidenceForm.description} onChange={e => setEvidenceForm(p => ({ ...p, description: e.target.value }))} rows={4}
+                      className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background resize-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                      placeholder="Describe in detail how the grant funds were used — what was purchased, from whom, and for what purpose..." />
+                  </div>
+
+                  {/* Expense line items */}
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="text-xs font-semibold text-foreground">Expense Breakdown</label>
+                      <button onClick={() => setEvidenceForm(p => ({ ...p, expense_items: [...p.expense_items, { description: '', amount: '' }] }))}
+                        className="flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+                        <Plus className="w-3.5 h-3.5" /> Add Item
+                      </button>
+                    </div>
+                    <div className="space-y-2">
+                      {evidenceForm.expense_items.map((item, i) => (
+                        <div key={i} className="flex gap-2 items-center">
+                          <input value={item.description} onChange={e => setEvidenceForm(p => { const items = [...p.expense_items]; items[i] = { ...items[i], description: e.target.value }; return { ...p, expense_items: items }; })}
+                            className="flex-1 px-3 py-2 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                            placeholder="Item description (e.g. Microcontroller × 3)" />
+                          <input type="number" min="0" value={item.amount} onChange={e => setEvidenceForm(p => { const items = [...p.expense_items]; items[i] = { ...items[i], amount: e.target.value }; return { ...p, expense_items: items }; })}
+                            className="w-32 px-3 py-2 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                            placeholder="ETB" />
+                          {evidenceForm.expense_items.length > 1 && (
+                            <button onClick={() => setEvidenceForm(p => ({ ...p, expense_items: p.expense_items.filter((_, j) => j !== i) }))}
+                              className="p-1.5 text-muted-foreground hover:text-red-500 hover:bg-red-50 rounded-lg transition">
+                              <XCircle className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {evidenceForm.expense_items.some(i => parseFloat(i.amount) > 0) && (
+                      <p className="text-xs text-muted-foreground mt-2 text-right">
+                        Total: <span className="font-semibold text-foreground">
+                          {evidenceForm.expense_items.reduce((s, i) => s + (parseFloat(i.amount) || 0), 0).toLocaleString()} ETB
+                        </span>
+                      </p>
+                    )}
+                  </div>
+
+                  {/* File uploads */}
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground mb-1.5">Supporting Documents / Photos <span className="text-muted-foreground font-normal">(up to 5 files, 10 MB each)</span></label>
+                    <label className={cn('flex flex-col items-center justify-center gap-2 border-2 border-dashed rounded-xl p-6 cursor-pointer transition',
+                      evidenceFiles.length >= 5 ? 'border-border opacity-50 cursor-not-allowed' : 'border-border hover:border-primary/50 hover:bg-primary/5')}>
+                      <Upload className="w-6 h-6 text-muted-foreground" />
+                      <span className="text-sm text-muted-foreground text-center">Click to upload receipts, photos, bank statements, or invoices<br /><span className="text-xs">PDF, DOCX, XLSX, PNG, JPG</span></span>
+                      <input type="file" multiple accept=".pdf,.docx,.xlsx,.doc,.xls,.png,.jpg,.jpeg" className="hidden"
+                        disabled={evidenceFiles.length >= 5}
+                        onChange={e => {
+                          const picked = Array.from(e.target.files || []);
+                          setEvidenceFiles(prev => [...prev, ...picked].slice(0, 5));
+                          e.target.value = '';
+                        }} />
+                    </label>
+                    {evidenceFiles.length > 0 && (
+                      <ul className="mt-2 space-y-1">
+                        {evidenceFiles.map((f, i) => (
+                          <li key={i} className="flex items-center gap-2 text-sm text-foreground bg-secondary/50 px-3 py-1.5 rounded-lg">
+                            <FileText className="w-3.5 h-3.5 text-primary shrink-0" />
+                            <span className="flex-1 truncate">{f.name}</span>
+                            <span className="text-xs text-muted-foreground shrink-0">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
+                            <button onClick={() => setEvidenceFiles(prev => prev.filter((_, j) => j !== i))}
+                              className="text-muted-foreground hover:text-red-500 transition shrink-0">
+                              <XCircle className="w-4 h-4" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  {evidenceError && (
+                    <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
+                      <AlertCircle className="w-4 h-4 shrink-0" /> {evidenceError}
+                    </div>
+                  )}
                 </div>
-                <div className="flex gap-3">
-                  <button onClick={() => setShowEvidenceFor(null)} className="flex-1 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition">Cancel</button>
-                  <button onClick={handleEvidenceSubmit} disabled={submittingEvidence || !evidenceForm.description}
+
+                {/* Footer */}
+                <div className="flex gap-3 px-6 py-4 border-t border-border shrink-0">
+                  <button onClick={closeEvidenceModal} className="flex-1 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition">Cancel</button>
+                  <button onClick={handleEvidenceSubmit} disabled={submittingEvidence || !evidenceForm.description.trim()}
                     className="flex-1 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:opacity-90 disabled:opacity-40 flex items-center justify-center gap-2 transition">
-                    {submittingEvidence ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Submit
+                    {submittingEvidence ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                    Submit Evidence
                   </button>
                 </div>
               </div>
@@ -693,27 +944,33 @@ function ResourceRequestForm({
   );
 }
 
-function ResourcesView({ startupId }: { startupId: string | null }) {
+function ResourcesView({ startupId, pipelineStage }: { startupId: string | null; pipelineStage: number | null }) {
   const [requests, setRequests] = useState<ResourceRequest[]>([]);
+  const [listings, setListings] = useState<ResourceListing[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showNewForm, setShowNewForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [prefillFromListing, setPrefillFromListing] = useState<ResourceListing | null>(null);
 
   const blankForm = { resource_type: 'materials' as ResourceRequest['resource_type'], title: '', description: '', quantity: '' };
 
   const load = useCallback(async () => {
     if (!startupId) { setLoading(false); return; }
     try {
-      const res = await listRequests({ startup_id: startupId });
-      setRequests(res.data);
+      const [reqRes, listRes] = await Promise.all([
+        listRequests({ startup_id: startupId }),
+        pipelineStage !== null && pipelineStage >= 2 ? listResourceListings(true) : Promise.resolve({ data: [] }),
+      ]);
+      setRequests(reqRes.data);
+      setListings(listRes.data);
     } catch {
       setError('Failed to load resource requests.');
     } finally {
       setLoading(false);
     }
-  }, [startupId]);
+  }, [startupId, pipelineStage]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -724,6 +981,7 @@ function ResourcesView({ startupId }: { startupId: string | null }) {
     try {
       await createRequest({ startup_id: startupId, ...form });
       setShowNewForm(false);
+      setPrefillFromListing(null);
       load();
     } catch (err: any) {
       setError(err?.response?.data?.error?.message || 'Failed to submit request.');
@@ -747,12 +1005,67 @@ function ResourcesView({ startupId }: { startupId: string | null }) {
     }
   };
 
-  if (!startupId) {
+  if (!startupId || pipelineStage === null || pipelineStage < 2) {
+    const miniPhases = [
+      { label: 'Application', icon: Upload, done: true, active: false },
+      { label: 'Prototyping', icon: FlaskConical, done: false, active: true },
+      { label: 'Incubation', icon: Building2, done: false, active: false },
+      { label: 'Graduation', icon: GraduationCap, done: false, active: false },
+    ];
     return (
-      <div className="bg-card border border-dashed border-border rounded-2xl p-16 text-center">
-        <Package className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
-        <p className="font-bold text-foreground mb-1">No active startup</p>
-        <p className="text-sm text-muted-foreground">Resource requests are available once your application is approved and a startup is created.</p>
+      <div className="bg-card border border-border rounded-2xl p-10 space-y-6">
+        <div className="flex items-start gap-4">
+          <div className="w-12 h-12 bg-secondary rounded-2xl flex items-center justify-center shrink-0">
+            <Package className="text-muted-foreground/40" size={24} />
+          </div>
+          <div>
+            <h2 className="text-xl font-black text-foreground">Resources Locked</h2>
+            <p className="text-sm text-muted-foreground mt-1">
+              Resource requests (lab access, materials, equipment) unlock when your project enters the{' '}
+              <strong className="text-foreground">Prototyping phase</strong>.
+            </p>
+          </div>
+        </div>
+
+        {/* Mini 4-phase roadmap */}
+        <div className="relative pt-2">
+          <div className="absolute top-8 left-0 right-0 h-1 bg-border rounded-full" />
+          <div className="relative flex justify-between">
+            {miniPhases.map((phase) => {
+              const Icon = phase.icon;
+              return (
+                <div key={phase.label} className="flex flex-col items-center text-center">
+                  <div className={cn(
+                    'w-10 h-10 rounded-xl border-2 border-card flex items-center justify-center z-10',
+                    phase.done ? 'bg-primary text-primary-foreground' :
+                      phase.active ? 'bg-secondary border-primary text-primary' :
+                        'bg-secondary text-muted-foreground'
+                  )}>
+                    {phase.done ? <CheckCircle2 size={18} /> : <Icon size={16} />}
+                  </div>
+                  <p className={cn('text-[10px] font-black uppercase tracking-widest mt-2',
+                    phase.done || phase.active ? 'text-foreground' : 'text-muted-foreground/50')}>
+                    {phase.label}
+                  </p>
+                  {phase.active && (
+                    <span className="text-[8px] font-bold bg-primary/10 text-primary px-1.5 py-0.5 rounded-full mt-0.5 uppercase">
+                      Required
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-start gap-3 px-5 py-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-800">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+          <p className="text-sm">
+            {!startupId
+              ? 'Your application must first be approved and a startup profile created before resources become available.'
+              : 'Your project is in the Application phase. Resources unlock when you advance to Prototyping (Phase 2).'}
+          </p>
+        </div>
       </div>
     );
   }
@@ -780,17 +1093,57 @@ function ResourcesView({ startupId }: { startupId: string | null }) {
 
       {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
 
-      {showNewForm && (
+      {/* Available resources from mentors */}
+      {listings.length > 0 && (
+        <div className="space-y-3">
+          <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+            <Package size={12} /> Available from Your Mentor ({listings.length})
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {listings.map(l => (
+              <div key={l.id} className="bg-card border border-border rounded-2xl p-4 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-foreground text-sm truncate">{l.title}</p>
+                    <p className="text-[10px] text-muted-foreground uppercase tracking-wide font-medium">
+                      {l.resource_type.replace('_', ' ')}
+                      {l.quantity ? ` · ${l.quantity}` : ''}
+                    </p>
+                  </div>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-green-100 text-green-700 font-black uppercase tracking-widest flex-shrink-0">Available</span>
+                </div>
+                {l.description && <p className="text-xs text-muted-foreground">{l.description}</p>}
+                {l.location && <p className="text-xs text-muted-foreground">📍 {l.location}</p>}
+                <button
+                  onClick={() => {
+                    setPrefillFromListing(l);
+                    setShowNewForm(true);
+                    setEditingId(null);
+                  }}
+                  className="w-full mt-1 py-1.5 text-xs font-bold bg-primary/10 text-primary border border-primary/20 rounded-xl hover:bg-primary/20 transition"
+                >
+                  Request This Resource
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {(showNewForm || prefillFromListing) && (
         <ResourceRequestForm
-          title="New Resource Request"
-          initial={blankForm}
+          title={prefillFromListing ? `Request: ${prefillFromListing.title}` : 'New Resource Request'}
+          initial={prefillFromListing
+            ? { resource_type: prefillFromListing.resource_type, title: prefillFromListing.title, description: prefillFromListing.description || '', quantity: '' }
+            : blankForm
+          }
           submitting={submitting}
           onSubmit={handleCreate}
-          onCancel={() => setShowNewForm(false)}
+          onCancel={() => { setShowNewForm(false); setPrefillFromListing(null); }}
         />
       )}
 
-      {requests.length === 0 && !showNewForm ? (
+      {requests.length === 0 && !showNewForm && !prefillFromListing ? (
         <div className="bg-card border border-dashed border-border rounded-2xl p-14 text-center">
           <BarChart2 className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
           <p className="font-bold text-foreground mb-1">No requests yet</p>
@@ -936,6 +1289,162 @@ function RubricProgressChart({ startupId }: { startupId: string | null }) {
   );
 }
 
+// ── Competitions View ─────────────────────────────────────────────────────────
+
+function CompetitionsView() {
+  const [competitions, setCompetitions] = useState<InnovatorCompetition[]>([]);
+  const [startupId, setStartupId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [actionId, setActionId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const { competitions: data, startup_id } = await getOpenCompetitions();
+      setCompetitions(data);
+      setStartupId(startup_id);
+    } catch {
+      setError('Failed to load competitions.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleRegister = async (id: string) => {
+    setActionId(id);
+    try {
+      await registerForCompetition(id);
+      await load();
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+      setError(msg || 'Failed to register.');
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const handleWithdraw = async (id: string) => {
+    setActionId(id);
+    try {
+      await unregisterFromCompetition(id);
+      await load();
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+      setError(msg || 'Failed to withdraw.');
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  if (loading) return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-xl font-black">Competitions</h2>
+        <p className="text-sm text-muted-foreground mt-1">Register your startup for open competitions. Winners advance directly to the Incubation stage.</p>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+          <AlertCircle size={15} /> {error}
+        </div>
+      )}
+
+      {!startupId && (
+        <div className="text-center py-16 bg-card border border-border rounded-2xl">
+          <Crown className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+          <p className="text-sm font-semibold text-muted-foreground">You need an approved startup to register for competitions.</p>
+          <p className="text-xs text-muted-foreground mt-1">Submit an innovation application and wait for approval first.</p>
+        </div>
+      )}
+
+      {startupId && competitions.length === 0 && (
+        <div className="text-center py-16 bg-card border border-border rounded-2xl">
+          <Crown className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+          <p className="text-sm font-semibold text-muted-foreground">No open competitions right now.</p>
+          <p className="text-xs text-muted-foreground mt-1">Check back later — the coordinator will announce new competitions here.</p>
+        </div>
+      )}
+
+      {startupId && competitions.map(c => {
+        const isBusy = actionId === c.id;
+        const date = new Date(c.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+        return (
+          <div key={c.id} className={cn(
+            'bg-card border rounded-2xl p-5 space-y-4',
+            c.is_registered ? 'border-primary/40 bg-primary/5' : 'border-border'
+          )}>
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-black text-base">{c.name}</h3>
+                  {c.is_winner && (
+                    <span className="text-[10px] px-2.5 py-0.5 bg-amber-100 text-amber-700 rounded-full font-black uppercase tracking-widest flex items-center gap-1">
+                      <Trophy size={10} /> Winner
+                    </span>
+                  )}
+                  {c.is_registered && !c.is_winner && (
+                    <span className="text-[10px] px-2.5 py-0.5 bg-primary/10 text-primary rounded-full font-black uppercase tracking-widest">Registered</span>
+                  )}
+                  <span className={cn(
+                    'text-[10px] px-2.5 py-0.5 rounded-full font-black uppercase tracking-widest',
+                    c.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-blue-100 text-blue-700'
+                  )}>{c.status}</span>
+                </div>
+                {c.description && <p className="text-sm text-muted-foreground mt-1">{c.description}</p>}
+              </div>
+
+              <div className="shrink-0">
+                {c.is_registered ? (
+                  <button
+                    onClick={() => handleWithdraw(c.id)}
+                    disabled={isBusy}
+                    className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold border border-red-300 text-red-600 rounded-xl hover:bg-red-50 transition disabled:opacity-60"
+                  >
+                    {isBusy ? <Loader2 size={12} className="animate-spin" /> : <UserMinus size={13} />}
+                    Withdraw
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => handleRegister(c.id)}
+                    disabled={isBusy}
+                    className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition disabled:opacity-60"
+                  >
+                    {isBusy ? <Loader2 size={12} className="animate-spin" /> : <UserPlus size={13} />}
+                    Register
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+              <div className="bg-background border border-border rounded-xl py-2 px-3">
+                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-0.5">Date</p>
+                <p className="text-xs font-bold">{date}</p>
+              </div>
+              <div className="bg-background border border-border rounded-xl py-2 px-3">
+                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-0.5">Max Winners</p>
+                <p className="text-xs font-bold">{c.max_winners}</p>
+              </div>
+              <div className="bg-background border border-border rounded-xl py-2 px-3">
+                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-0.5">Grant Prize</p>
+                <p className="text-xs font-bold">{Number(c.grant_limit).toLocaleString()} ETB</p>
+              </div>
+              <div className="bg-background border border-border rounded-xl py-2 px-3">
+                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-0.5">Participants</p>
+                <p className="text-xs font-bold">{c.participant_count}</p>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function InnovatorDashboard() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
@@ -944,7 +1453,6 @@ export function InnovatorDashboard() {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [allApplications, setAllApplications] = useState<ApplicationSummary[]>([]);
-  const [allDocuments, setAllDocuments] = useState<DocumentItem[]>([]);
   const [windowStatus, setWindowStatus] = useState<WindowStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -953,16 +1461,14 @@ export function InnovatorDashboard() {
     const fetchData = async () => {
       try {
         setLoading(true);
-        const [statsData, appsData, docsData] = await Promise.all([
+        const [statsData, appsData] = await Promise.all([
           applicationService.getDashboardStats(),
           applicationService.getMyApplications(),
-          documentService.getMyDocuments()
         ]);
 
         if (mounted) {
           setStats(statsData);
           setAllApplications(appsData || []);
-          setAllDocuments(docsData || []);
           setError(null);
         }
 
@@ -1006,72 +1512,656 @@ export function InnovatorDashboard() {
     );
   }
 
-  // Resolve the startup ID from the approved application (if any)
-  const startupId = allApplications.find(a => a.startup_id)?.startup_id ?? null;
+  // Redirect first-time users to the standalone welcome page
+  const totalAppsForRedirect = parseInt(String(stats?.applications?.stats?.total_applications || 0));
+  const hasDraftForRedirect = parseInt(String(stats?.applications?.stats?.drafts || 0)) > 0;
+  if (totalAppsForRedirect === 0 && !hasDraftForRedirect) {
+    return <Navigate to="/dashboard/innovator/welcome" replace />;
+  }
+
+  // Resolve the startup ID and pipeline stage from the approved application (if any)
+  const approvedApp = allApplications.find(a => a.startup_id);
+  const startupId = approvedApp?.startup_id ?? null;
+  const pipelineStage: number | null = approvedApp?.pipeline_stage ?? null;
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
-      {activeTab === 'startup' && <StartupView applications={allApplications} user={user} />}
-      {activeTab === 'documents' && <DocumentsView documents={allDocuments} applications={allApplications} />}
-      {activeTab === 'overview' && <OverviewView stats={stats} user={user} windowStatus={windowStatus} />}
+      {activeTab === 'startup' && <StartupView applications={allApplications} />}
+      {activeTab === 'overview' && <OverviewView stats={stats} user={user} windowStatus={windowStatus} allApplications={allApplications} />}
       {activeTab === 'events' && <EventsView />}
-      {activeTab === 'resources' && <ResourcesView startupId={startupId} />}
-      {activeTab === 'incubation' && <IncubationView startupId={startupId} />}
+      {activeTab === 'resources' && <ResourcesView startupId={startupId} pipelineStage={pipelineStage} />}
+      {activeTab === 'incubation' && <IncubationView startupId={startupId} isWinner={approvedApp?.is_competition_winner ?? false} />}
+      {activeTab === 'competitions' && <CompetitionsView />}
 
-      {!['overview', 'startup', 'documents', 'events', 'resources', 'incubation'].includes(activeTab) && (
-        <OverviewView stats={stats} user={user} windowStatus={windowStatus} />
+      {!['overview', 'startup', 'events', 'resources', 'incubation', 'competitions'].includes(activeTab) && (
+        <OverviewView stats={stats} user={user} windowStatus={windowStatus} allApplications={allApplications} />
       )}
     </div>
   );
 }
 
-function OverviewView({ stats, user, windowStatus }: { stats: DashboardStats | null; user: any; windowStatus: WindowStatus | null }) {
+// ── Post-submission status metadata ──────────────────────────────────────────
+
+const POST_SUB_CONFIG: Record<string, {
+  accent: string; badge: string; title: string; subtitle: string;
+  description: string; currentStep: number; urgent: boolean;
+}> = {
+  submitted: {
+    accent: 'bg-blue-500/5 border-b border-blue-500/20',
+    badge: 'bg-blue-100 text-blue-700',
+    title: 'Application Received',
+    subtitle: 'Waiting to be assigned to a mentor',
+    description: 'Your innovation proposal has been submitted to the AASTU IIC. The coordination team will review it and assign a mentor who will evaluate your project. This typically happens within 1–3 business days.',
+    currentStep: 1, urgent: false,
+  },
+  under_review: {
+    accent: 'bg-amber-500/5 border-b border-amber-500/20',
+    badge: 'bg-amber-100 text-amber-700',
+    title: 'Under Active Review',
+    subtitle: 'A mentor is evaluating your proposal right now',
+    description: 'A mentor has been assigned and is actively reviewing your innovation proposal against our assessment rubrics — evaluating originality, feasibility, impact potential, and methodology.',
+    currentStep: 2, urgent: false,
+  },
+  revision_requested: {
+    accent: 'bg-orange-500/5 border-b border-orange-500/20',
+    badge: 'bg-orange-100 text-orange-700',
+    title: 'Revision Required',
+    subtitle: 'Action needed — your mentor has feedback for you',
+    description: 'After reviewing your proposal, your mentor has requested revisions. Read the feedback carefully and submit an improved version. You have a limited number of resubmissions allowed.',
+    currentStep: 2, urgent: true,
+  },
+  approved: {
+    accent: 'bg-green-500/5 border-b border-green-500/20',
+    badge: 'bg-green-100 text-green-700',
+    title: 'Application Approved!',
+    subtitle: 'You are now part of the AASTU Innovation Program',
+    description: 'Congratulations! Your innovation proposal has been accepted. You are officially enrolled in the AASTU IIC, your startup profile has been created, and you are entering the Prototyping phase.',
+    currentStep: 4, urgent: false,
+  },
+  rejected: {
+    accent: 'bg-red-400/5 border-b border-red-400/20',
+    badge: 'bg-red-100 text-red-700',
+    title: 'Application Not Accepted',
+    subtitle: 'Your proposal was not approved in this round',
+    description: 'After careful evaluation, your proposal was not accepted in this application round. Review any feedback provided, refine your idea, and look out for the next application window.',
+    currentStep: 4, urgent: false,
+  },
+};
+
+const REVIEW_STEPS = [
+  { label: 'Submitted', desc: 'Application received' },
+  { label: 'Assigned', desc: 'Mentor matched' },
+  { label: 'Reviewing', desc: 'Proposal evaluated' },
+  { label: 'Decision', desc: 'Outcome delivered' },
+];
+
+const WHAT_TO_EXPECT: Record<string, string[]> = {
+  submitted: [
+    'A coordinator will assign a mentor to your project within 1–3 business days.',
+    'You will receive an in-app notification the moment your application is picked up.',
+    'Your mentor is matched based on your innovation domain and academic department.',
+    'No action is required right now — check the Notifications tab regularly for updates.',
+  ],
+  under_review: [
+    'Your mentor is scoring your proposal using our multi-criteria innovation rubric.',
+    'They may reach out through the platform with clarifying questions — check notifications.',
+    'Evaluation typically takes 2–5 business days once a mentor has been assigned.',
+    'Possible outcomes: Approved, Revision Requested, or Not Accepted.',
+  ],
+  revision_requested: [
+    'Click "Review Feedback & Revise" below to read the mentor\'s full written notes.',
+    'Address every point raised in the reviewer feedback carefully and thoroughly.',
+    'You have a limited number of resubmissions allowed — each one matters.',
+    'Resubmit as soon as possible to stay active in the review queue.',
+  ],
+  approved: [
+    'A startup profile has been created — visit the Startup tab to see your details.',
+    'Your mentor will guide you through the Prototyping phase milestones and evaluations.',
+    'You now have access to lab resources, equipment, and material request forms.',
+    'Complete your evaluation milestones to advance toward the Incubation phase.',
+  ],
+  rejected: [
+    'Review any mentor feedback in the Startup tab before preparing to reapply.',
+    'Application windows open periodically — watch for the next announcement.',
+    'Contact the IIC coordinator for guidance on how to strengthen your proposal.',
+    'Many successful innovators refined and reapplied — keep developing your idea.',
+  ],
+};
+
+// ── Journey Guide Banner ───────────────────────────────────────────────────────
+
+type JourneyPhaseKey = 'application' | 'prototyping' | 'competition' | 'incubation' | 'graduation';
+
+interface JourneyConfig {
+  phaseKey: JourneyPhaseKey;
+  phaseLabel: string;
+  title: string;
+  description: string;
+  actions: Array<{ label: string; href: string; icon: React.ElementType; isPrimary?: boolean }>;
+  isUrgent?: boolean;
+  whatComesNext?: string;
+}
+
+const JOURNEY_NODES: Array<{ key: JourneyPhaseKey; label: string; Icon: React.ElementType }> = [
+  { key: 'application', label: 'Application', Icon: Upload },
+  { key: 'prototyping', label: 'Prototyping', Icon: FlaskConical },
+  { key: 'competition', label: 'Competition', Icon: Trophy },
+  { key: 'incubation', label: 'Incubation', Icon: Building2 },
+  { key: 'graduation', label: 'Graduation', Icon: GraduationCap },
+];
+
+function resolveJourneyConfig({
+  allApplications, appStats, windowStatus,
+}: {
+  allApplications: ApplicationSummary[];
+  appStats: { total_applications: string; approved: string; submitted: string; under_review: string; drafts: string };
+  windowStatus: WindowStatus | null;
+}): JourneyConfig {
+  const approvedApp = allApplications.find(a => a.startup_id);
+  const pipelineStage = approvedApp?.pipeline_stage ?? null;
+  const hasDraft = parseInt(String(appStats.drafts || 0)) > 0;
+  const submitted = parseInt(String(appStats.submitted || 0));
+  const underReview = parseInt(String(appStats.under_review || 0));
+  const revisionApp = allApplications.find(a => a.status === 'revision_requested');
+
+  if (approvedApp && pipelineStage === 5) {
+    return {
+      phaseKey: 'graduation', phaseLabel: 'Graduated',
+      title: 'Congratulations — You Have Graduated!',
+      description: 'You have successfully completed the AASTU IIC program. Your startup has launched as a fully operational, independent business.',
+      actions: [{ label: 'View Your Startup', href: '/dashboard/innovator?tab=startup', icon: Building2, isPrimary: true }],
+    };
+  }
+  if (approvedApp && pipelineStage !== null && pipelineStage >= 4) {
+    const isWinner = approvedApp.is_competition_winner ?? false;
+    return {
+      phaseKey: 'incubation', phaseLabel: 'Incubation',
+      title: isWinner
+        ? 'Complete Your Incubation Documents & Build Your Business'
+        : 'Incubation — Build Your Business & Connect with Investors',
+      description: isWinner
+        ? 'You are a competition winner. Submit your Detailed Proposal, Agreement Letter, and Budget List to unlock grant funding. Use the Business Development tab to connect with investors and prepare for graduation.'
+        : 'You are in the Incubation stage. Focus on building your business, connecting with investors, and preparing for graduation through the Business Development tab.',
+      actions: [
+        { label: 'Business Development & Investors', href: '/dashboard/innovator?tab=incubation', icon: BarChart2, isPrimary: true },
+        ...(isWinner ? [{ label: 'Manage Documents & Grants', href: '/dashboard/innovator?tab=incubation', icon: FileText }] : []),
+        { label: 'View Startup Dashboard', href: '/dashboard/innovator?tab=startup', icon: Building2 },
+      ],
+      whatComesNext: 'Graduation — final program review and launch as an independent business.',
+    };
+  }
+  if (approvedApp && pipelineStage === 3) {
+    return {
+      phaseKey: 'competition', phaseLabel: 'Competition',
+      title: 'Your Prototype is Ready — Register for Demo Day',
+      description: 'You have completed the Prototyping phase. Register for open Demo Day competitions. Winners are selected by the panel and advance directly to the Incubation phase with grant funding.',
+      actions: [
+        { label: 'View Open Competitions', href: '/dashboard/innovator?tab=competitions', icon: Trophy, isPrimary: true },
+        { label: 'View Startup Dashboard', href: '/dashboard/innovator?tab=startup', icon: Building2 },
+      ],
+      whatComesNext: 'Incubation — documents, grant funding, and dedicated business mentorship.',
+    };
+  }
+  if (approvedApp && pipelineStage !== null && pipelineStage >= 2) {
+    return {
+      phaseKey: 'prototyping', phaseLabel: 'Prototyping',
+      title: 'Submit Your Milestone & Progress Report',
+      description: 'You are in the Prototyping phase. Submit your milestone update and progress report for the active evaluation period. Request lab access, materials, or equipment from the Resources tab as needed.',
+      actions: [
+        { label: 'Submit Milestone & Report', href: '/dashboard/innovator?tab=startup', icon: FlaskConical, isPrimary: true },
+        { label: 'Request Resources', href: '/dashboard/innovator?tab=resources', icon: Package },
+      ],
+      whatComesNext: 'Competition — Demo Day registration once your prototype is ready.',
+    };
+  }
+  if (approvedApp) {
+    return {
+      phaseKey: 'prototyping', phaseLabel: 'Prototyping',
+      title: 'Application Approved — Begin the Prototyping Phase',
+      description: 'Your innovation application has been accepted and your startup profile is created. Visit the Startup tab to meet your assigned mentor and start building your prototype.',
+      actions: [
+        { label: 'View Startup Profile & Mentor', href: '/dashboard/innovator?tab=startup', icon: Building2, isPrimary: true },
+        { label: 'Browse Available Resources', href: '/dashboard/innovator?tab=resources', icon: Package },
+      ],
+      whatComesNext: 'Submit milestones and progress reports during active evaluation periods.',
+    };
+  }
+  if (revisionApp) {
+    return {
+      phaseKey: 'application', phaseLabel: 'Application',
+      title: 'Action Required: Revise Your Application',
+      description: 'Your mentor reviewed your proposal and requested changes. Read the feedback carefully and submit an improved version. You have a limited number of resubmissions — make each one count.',
+      actions: [{ label: 'Review Feedback & Revise', href: '/dashboard/innovator/apply', icon: FileEdit, isPrimary: true }],
+      isUrgent: true,
+      whatComesNext: 'Approval decision — accepted projects enter the Prototyping phase.',
+    };
+  }
+  if (underReview > 0) {
+    return {
+      phaseKey: 'application', phaseLabel: 'Application',
+      title: 'Your Proposal is Under Active Review',
+      description: 'A mentor is evaluating your innovation proposal against the AASTU IIC rubrics (originality, feasibility, impact, and methodology). No action needed — you will be notified the moment a decision is made.',
+      actions: [],
+      whatComesNext: 'Decision within 2–5 business days: Approved, Revision Needed, or Not Accepted.',
+    };
+  }
+  if (submitted > 0) {
+    return {
+      phaseKey: 'application', phaseLabel: 'Application',
+      title: 'Application Submitted — Awaiting Mentor Assignment',
+      description: 'Your innovation proposal has been received by the AASTU IIC team. A mentor will be assigned to evaluate your project within 1–3 business days. Check the Notifications tab for updates.',
+      actions: [],
+      whatComesNext: 'Mentor evaluation — your proposal will be scored and a decision delivered.',
+    };
+  }
+  if (hasDraft) {
+    return {
+      phaseKey: 'application', phaseLabel: 'Application',
+      title: 'Finish and Submit Your Application',
+      description: 'You have a draft application in progress. Complete all 6 sections — Applicant Details, Innovation Summary, Objectives, Application Area, Timeline & Resources, and Confirmation — then submit to enter the review queue.',
+      actions: [{ label: 'Continue Application', href: '/dashboard/innovator/apply', icon: FileEdit, isPrimary: true }],
+      whatComesNext: 'Mentor review begins within 1–3 business days of submission.',
+    };
+  }
+  return {
+    phaseKey: 'application', phaseLabel: 'Application',
+    title: windowStatus?.open === false ? 'Application Window is Currently Closed' : 'Start Your Innovation Application',
+    description: windowStatus?.open === false
+      ? (windowStatus.reason || 'No application window is currently open. The coordinator will announce the next window — check back soon.')
+      : 'Begin your journey by submitting an innovation project application. The form covers your idea, objectives, methodology, and project plan — it takes about 20 minutes.',
+    actions: windowStatus?.open !== false
+      ? [{ label: 'Start Application', href: '/dashboard/innovator/apply', icon: Send, isPrimary: true }]
+      : [],
+    whatComesNext: 'Mentor evaluation within 1–3 business days of submission.',
+  };
+}
+
+function JourneyGuideBanner({
+  allApplications, appStats, windowStatus,
+}: {
+  allApplications: ApplicationSummary[];
+  appStats: any;
+  windowStatus: WindowStatus | null;
+}) {
+  const config = resolveJourneyConfig({ allApplications, appStats, windowStatus });
+  const currentIdx = JOURNEY_NODES.findIndex(n => n.key === config.phaseKey);
+
+  return (
+    <div className={cn(
+      'bg-card border rounded-2xl overflow-hidden',
+      config.isUrgent ? 'border-orange-300 shadow-md shadow-orange-100/60' : 'border-border'
+    )}>
+      {/* 6-phase journey strip */}
+      <div className="px-6 pt-5 pb-4 border-b border-border">
+        <p className="text-[10px] font-black uppercase tracking-[0.15em] text-muted-foreground mb-4">Your Innovation Journey</p>
+        <div className="relative flex items-start">
+          <div className="absolute top-3.5 left-3 right-3 h-px bg-border" />
+          {JOURNEY_NODES.map((node, i) => {
+            const done = i < currentIdx;
+            const active = i === currentIdx;
+            const NodeIcon = node.Icon;
+            return (
+              <div key={node.key} className="flex flex-col items-center flex-1 relative z-10">
+                <div className={cn(
+                  'w-7 h-7 rounded-full flex items-center justify-center border-2 bg-card transition-all',
+                  done ? 'border-primary bg-primary text-white' :
+                  active ? 'border-primary bg-primary/10 text-primary' :
+                  'border-border bg-card text-muted-foreground/30'
+                )}>
+                  {done ? <CheckCircle2 size={13} /> : <NodeIcon size={11} />}
+                </div>
+                <p className={cn(
+                  'text-[9px] font-bold uppercase tracking-wide mt-2 text-center leading-tight',
+                  done ? 'text-foreground' : active ? 'text-primary' : 'text-muted-foreground/40'
+                )}>{node.label}</p>
+                {active && (
+                  <span className="mt-0.5 text-[8px] font-black text-primary bg-primary/10 px-1.5 py-0.5 rounded-full uppercase tracking-wide">Now</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Next action area */}
+      <div className={cn('p-5 flex items-start gap-4', config.isUrgent ? 'bg-orange-50/40 dark:bg-orange-900/10' : '')}>
+        {config.isUrgent && (
+          <span className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-pulse shrink-0 mt-1.5" />
+        )}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap mb-1.5">
+            <span className={cn(
+              'text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full',
+              config.isUrgent ? 'bg-orange-100 text-orange-700' : 'bg-primary/10 text-primary'
+            )}>
+              {config.isUrgent ? 'Action Required' : config.phaseLabel}
+            </span>
+          </div>
+          <h3 className={cn('text-[15px] font-bold leading-snug', config.isUrgent ? 'text-orange-800 dark:text-orange-300' : 'text-foreground')}>
+            {config.title}
+          </h3>
+          <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed max-w-2xl">
+            {config.description}
+          </p>
+          {config.whatComesNext && (
+            <p className="text-xs text-muted-foreground mt-2.5 flex items-start gap-1.5">
+              <ChevronRight size={11} className="text-primary/60 shrink-0 mt-0.5" />
+              <span><span className="font-semibold text-foreground/70">Up next:</span> {config.whatComesNext}</span>
+            </p>
+          )}
+          {config.actions.length > 0 && (
+            <div className="flex items-center gap-3 mt-4 flex-wrap">
+              {config.actions.map((action, i) => {
+                const ActionIcon = action.icon;
+                return (
+                  <Link
+                    key={i}
+                    to={action.href}
+                    className={cn(
+                      'flex items-center gap-2 px-4 py-2.5 text-sm font-bold rounded-xl transition-all',
+                      action.isPrimary
+                        ? config.isUrgent
+                          ? 'bg-orange-500 text-white hover:bg-orange-600 shadow-sm'
+                          : 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm'
+                        : 'bg-secondary text-foreground border border-border hover:bg-secondary/80'
+                    )}
+                  >
+                    <ActionIcon size={15} />
+                    {action.label}
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PostSubmissionGuidance({ app }: { app: ApplicationSummary }) {
+  const base = POST_SUB_CONFIG[app.status] ?? POST_SUB_CONFIG.submitted;
+  const bullets = WHAT_TO_EXPECT[app.status] ?? WHAT_TO_EXPECT.submitted;
+
+  // When a mentor is already auto-assigned but status is still 'submitted',
+  // advance the step tracker and update the messaging to reflect reality.
+  const mentorAssigned = app.status === 'submitted' && !!app.assigned_mentor_name;
+  const cfg = mentorAssigned
+    ? {
+        ...base,
+        subtitle: `Mentor assigned — ${app.assigned_mentor_name} is reviewing your proposal`,
+        description: `${app.assigned_mentor_name} has been assigned as your reviewer and is now evaluating your innovation proposal against the AASTU IIC assessment criteria — originality, feasibility, impact potential, and methodology.`,
+        currentStep: 2,
+      }
+    : base;
+
+  return (
+    <div className="bg-card border border-border rounded-2xl overflow-hidden">
+      {/* Status header */}
+      <div className={cn('px-6 py-5', cfg.accent)}>
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            {cfg.urgent && <span className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-pulse shrink-0 mt-1" />}
+            <div>
+              <h3 className="text-lg font-bold text-foreground">{cfg.title}</h3>
+              <p className="text-sm text-muted-foreground mt-0.5">{cfg.subtitle}</p>
+            </div>
+          </div>
+          <span className={cn('px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide shrink-0', cfg.badge)}>
+            {statusConfig[app.status]?.label ?? app.status}
+          </span>
+        </div>
+      </div>
+
+      <div className="p-5 space-y-5">
+        {/* Plain-language description */}
+        <p className="text-sm text-muted-foreground leading-relaxed border-l-2 border-primary/40 pl-4">
+          {cfg.description}
+        </p>
+
+        {/* Mentor card — shown when auto-assigned but status still 'submitted' */}
+        {mentorAssigned && (
+          <div className="flex items-center gap-4 p-4 bg-primary/5 rounded-2xl border border-primary/20">
+            <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center shrink-0">
+              <GraduationCap className="text-primary" size={18} />
+            </div>
+            <div>
+              <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-0.5">Your Assigned Mentor</p>
+              <p className="text-sm font-bold text-foreground">{app.assigned_mentor_name}</p>
+            </div>
+          </div>
+        )}
+
+        {/* 4-step review process timeline */}
+        <div>
+          <p className="text-[11px] font-black uppercase tracking-[0.15em] text-muted-foreground mb-6">Where You Are in the Process</p>
+          <div className="relative flex items-start">
+            <div className="absolute top-3.5 left-0 right-0 h-px bg-border" />
+            {REVIEW_STEPS.map((step, i) => {
+              const done = i < cfg.currentStep;
+              const active = i === cfg.currentStep && cfg.currentStep < 4;
+              const isLastRejected = i === 3 && app.status === 'rejected';
+              return (
+                <div key={step.label} className="flex flex-col items-center text-center flex-1 relative z-10">
+                  <div className={cn(
+                    'w-7 h-7 rounded-full flex items-center justify-center border-2 bg-card shrink-0',
+                    isLastRejected ? 'border-red-400 bg-red-50 text-red-400' :
+                    done ? 'border-green-500 bg-green-500 text-white' :
+                    active ? 'border-primary bg-primary/10 text-primary' :
+                    'border-border text-muted-foreground/30'
+                  )}>
+                    {isLastRejected ? <XCircle size={14} /> :
+                     done ? <CheckCircle2 size={14} /> :
+                     active ? <div className="w-2 h-2 rounded-full bg-primary animate-pulse" /> :
+                     <span className="text-[10px] font-bold text-muted-foreground/40">{i + 1}</span>}
+                  </div>
+                  <p className={cn('text-[11px] font-semibold mt-2.5 leading-tight',
+                    isLastRejected ? 'text-red-400' :
+                    done ? 'text-foreground' :
+                    active ? 'text-primary' :
+                    'text-muted-foreground/40'
+                  )}>{step.label}</p>
+                  <p className="text-[10px] text-muted-foreground/60 mt-0.5 hidden sm:block leading-tight">{step.desc}</p>
+                  {active && (
+                    <span className="mt-1.5 text-[9px] font-bold bg-primary/10 text-primary px-2 py-0.5 rounded-full uppercase tracking-widest">Current</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* What to expect list */}
+        <div className="bg-secondary/20 border border-border rounded-xl p-4">
+          <p className="text-[10px] font-black uppercase tracking-[0.15em] text-muted-foreground mb-3">What Happens Next</p>
+          <ul className="space-y-2">
+            {bullets.slice(0, 2).map((text, i) => (
+              <li key={i} className="flex items-start gap-2 text-sm text-muted-foreground">
+                <ChevronRight size={13} className="text-primary mt-0.5 shrink-0" />
+                <span>{text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        {/* Status-specific CTAs */}
+        {app.status === 'revision_requested' && (
+          <Link
+            to="/dashboard/innovator/apply"
+            className="flex items-center justify-center gap-2 w-full px-6 py-3 bg-orange-500 text-white rounded-xl font-bold hover:bg-orange-600 transition shadow-sm"
+          >
+            <FileEdit size={18} /> Review Feedback & Revise Application
+          </Link>
+        )}
+        {app.status === 'approved' && (
+          <Link
+            to="/dashboard/innovator?tab=startup"
+            className="flex items-center justify-center gap-2 w-full px-6 py-3 bg-green-600 text-white rounded-xl font-bold hover:bg-green-700 transition shadow-sm"
+          >
+            <FlaskConical size={18} /> View Your Startup Profile & Milestones
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function OverviewView({
+  stats, user, windowStatus, allApplications,
+}: {
+  stats: DashboardStats | null; user: any;
+  windowStatus: WindowStatus | null; allApplications: ApplicationSummary[];
+}) {
   if (!stats) return <div className="p-10 text-center text-muted-foreground">No stats available.</div>;
 
   const appStats = stats.applications?.stats || { total_applications: '0', approved: '0', submitted: '0', under_review: '0', drafts: '0' };
   const recentApps = stats.applications?.recent || [];
-  const recentNotifs = stats.notifications?.recent || [];
-  const unreadCount = stats.notifications?.unread_count || 0;
-  const docStats = stats.documents?.stats || { total: '0' };
-
   const totalApps = parseInt(String(appStats.total_applications || 0));
   const hasDraft = parseInt(String(appStats.drafts || 0)) > 0;
+  const submitted = parseInt(String(appStats.submitted || 0));
+  const under_review = parseInt(String(appStats.under_review || 0));
+  const approved = parseInt(String(appStats.approved || 0));
+  const hasActiveApplication = submitted > 0 || under_review > 0 || approved > 0;
+
+  const approvedApp = allApplications.find(a => a.startup_id);
+  const pipelineStage = approvedApp?.pipeline_stage ?? null;
+  const nextGoal = (() => {
+    if (pipelineStage !== null && pipelineStage >= 4)
+      return { title: 'Incubation Prep', desc: 'Complete your technical specs to unlock the next phase.', pct: 45, icon: Building2 };
+    if (pipelineStage !== null && pipelineStage >= 2)
+      return { title: 'Complete Prototyping Milestones', desc: 'Submit your milestone and progress report for the current evaluation period.', pct: Math.min(100, Math.round((pipelineStage / 3) * 100)), icon: FlaskConical };
+    if (submitted > 0 || under_review > 0)
+      return { title: 'Awaiting Review', desc: 'Your application is in the review queue. You will be notified once a decision is made.', pct: 60, icon: Clock };
+    if (hasDraft)
+      return { title: 'Finish Your Application', desc: 'Complete and submit your draft to move forward.', pct: 30, icon: FileEdit };
+    return { title: 'Submit Your Application', desc: 'Start by filling out your innovation project application form.', pct: 0, icon: Send };
+  })();
+
+  // Sidebar: phase stepper data
+  const currentPhaseIndex = pipelineStage === null ? 0
+    : pipelineStage <= 1 ? 0
+      : pipelineStage <= 3 ? 1
+        : pipelineStage <= 5 ? 2
+          : 3;
+  const sidebarPhases = [
+    {
+      label: 'Application', icon: Upload,
+      done: currentPhaseIndex > 0, active: currentPhaseIndex === 0,
+      statusLabel: hasActiveApplication ? 'Under review' : hasDraft ? 'Draft in progress' : 'Not started',
+    },
+    {
+      label: 'Prototyping', icon: FlaskConical,
+      done: currentPhaseIndex > 1, active: currentPhaseIndex === 1,
+      statusLabel: 'Building prototype',
+    },
+    {
+      label: 'Incubation', icon: Building2,
+      done: currentPhaseIndex > 2, active: currentPhaseIndex === 2,
+      statusLabel: 'In incubation program',
+    },
+    {
+      label: 'Graduation', icon: GraduationCap,
+      done: currentPhaseIndex > 3, active: currentPhaseIndex === 3,
+      statusLabel: 'Graduated',
+    },
+  ];
+
+  // Determine whether to show post-submission guidance
+  const activeNonApprovedApp = allApplications
+    .filter(a => a.status !== 'draft' && !a.startup_id)
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0] ?? null;
+  const showPostSubmissionGuidance = !!activeNonApprovedApp && !approvedApp;
+
+  // Banner subtitle varies by state
+  const bannerSubtitle = (() => {
+    if (activeNonApprovedApp?.status === 'revision_requested') return 'Your mentor has requested changes to your application. Review the feedback and resubmit.';
+    if (activeNonApprovedApp?.status === 'under_review') return 'Your application is being actively reviewed by a mentor. Hang tight — you\'ll be notified soon.';
+    if (activeNonApprovedApp?.status === 'submitted') return 'Your application has been received. A mentor will be assigned shortly to evaluate your proposal.';
+    if (activeNonApprovedApp?.status === 'rejected') return 'Your application was not accepted in this round. See the guidance below on your next steps.';
+    if (approvedApp) return `Congratulations! Your project is in the ${pipelineStage != null && pipelineStage >= 4 ? 'Incubation' : 'Prototyping'} phase.`;
+    return `You have ${totalApps} application${totalApps === 1 ? '' : 's'} in our system. Keep up the great work.`;
+  })();
+
+  // Sidebar JSX — identical in both layout branches
+  const sidebar = (
+    <div className="bg-card border border-border rounded-2xl overflow-hidden">
+      <div className="p-6">
+        <p className="text-[10px] font-black uppercase tracking-[0.15em] text-muted-foreground mb-5">Program Progress</p>
+        <div>
+          {sidebarPhases.map((phase, i, arr) => {
+            const PhaseIcon = phase.icon;
+            const isLast = i === arr.length - 1;
+            return (
+              <div key={phase.label} className="flex gap-3">
+                <div className="flex flex-col items-center w-6 shrink-0">
+                  <div className={cn(
+                    'w-6 h-6 rounded-full flex items-center justify-center shrink-0 z-10 border-2',
+                    phase.done ? 'bg-primary border-primary text-primary-foreground' :
+                      phase.active ? 'border-primary bg-primary/10 text-primary' :
+                        'border-border bg-secondary text-muted-foreground/40'
+                  )}>
+                    {phase.done ? <CheckCircle2 size={12} /> : <PhaseIcon size={11} />}
+                  </div>
+                  {!isLast && (
+                    <div className={cn('w-px flex-1 my-1', phase.done ? 'bg-primary/40' : 'bg-border')} style={{ minHeight: 20 }} />
+                  )}
+                </div>
+                <div className={cn('flex-1', isLast ? 'pb-0' : 'pb-4')}>
+                  <p className={cn('text-xs font-bold leading-none',
+                    phase.active ? 'text-primary' :
+                      phase.done ? 'text-foreground' :
+                        'text-muted-foreground/50'
+                  )}>{phase.label}</p>
+                  {(phase.active || phase.done) && (
+                    <p className="text-[10px] text-muted-foreground mt-1">
+                      {phase.done ? 'Completed' : phase.statusLabel}
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
       {/* Welcome Banner */}
-      <div className="bg-primary rounded-2xl p-8 text-primary-foreground shadow-lg shadow-primary/20 relative overflow-hidden group">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full -mr-32 -mt-32 transition-transform duration-700 group-hover:scale-110" />
-        <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div>
-            <h1 className="text-3xl font-bold mb-2">Hello, {user?.name?.split(' ')[0] || 'Innovator'}! 👋</h1>
-            <p className="text-primary-foreground/80 max-w-md">
-              {totalApps === 0
-                ? "Ready to change the world? Start by submitting your innovation project application today."
-                : `You're making great progress! You have ${totalApps} application${totalApps === 1 ? '' : 's'} in our system.`}
-            </p>
-          </div>
-          <div className="flex gap-4">
+      <div className="bg-primary rounded-2xl px-6 py-5 text-primary-foreground flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold">Hello, {user?.name?.split(' ')[0] || 'Innovator'}!</h1>
+          <p className="text-primary-foreground/75 text-sm mt-0.5 max-w-md">{bannerSubtitle}</p>
+        </div>
+        {!showPostSubmissionGuidance && (
+          <div className="flex gap-3 shrink-0">
             {hasDraft && (
-              <Link to="/dashboard/innovator/apply" className="px-6 py-3 bg-white/20 backdrop-blur-md border border-white/30 rounded-xl font-bold hover:bg-white/30 transition flex items-center gap-2">
-                <FileEdit size={18} /> Continue Draft
+              <Link to="/dashboard/innovator/apply" className="px-4 py-2 bg-white/20 border border-white/30 rounded-lg text-sm font-semibold hover:bg-white/30 transition flex items-center gap-2">
+                <FileEdit size={15} /> Continue Draft
               </Link>
             )}
-            {windowStatus?.open === false ? (
-              <div className="px-6 py-3 bg-white/10 border border-white/20 rounded-xl font-bold opacity-50 cursor-not-allowed flex items-center gap-2 text-primary-foreground" title={windowStatus.reason || 'Applications are currently closed'}>
-                <Plus size={18} /> New Project
+            {hasActiveApplication ? (
+              <div className="px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-sm font-semibold opacity-50 cursor-not-allowed flex items-center gap-2"
+                title="You already have an active application">
+                <Plus size={15} /> New Project
+              </div>
+            ) : windowStatus?.open === false ? (
+              <div className="px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-sm font-semibold opacity-50 cursor-not-allowed flex items-center gap-2"
+                title={windowStatus.reason || 'Applications are currently closed'}>
+                <Plus size={15} /> New Project
               </div>
             ) : (
-              <Link to="/dashboard/innovator/apply" className="px-6 py-3 bg-white text-primary rounded-xl font-bold hover:shadow-xl transition flex items-center gap-2">
-                <Plus size={18} /> New Project
+              <Link to="/dashboard/innovator/apply" className="px-4 py-2 bg-white text-primary rounded-lg text-sm font-semibold hover:shadow-lg transition flex items-center gap-2">
+                <Plus size={15} /> New Project
               </Link>
             )}
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Application window notice */}
-      {windowStatus?.open === false && (
+      {/* Window notice — only shown when not in post-submission view */}
+      {!showPostSubmissionGuidance && windowStatus?.open === false && (
         <div className="flex items-start gap-3 px-5 py-4 bg-amber-50 border border-amber-300 rounded-xl text-amber-800">
           <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-amber-500" />
           <div>
@@ -1082,98 +2172,85 @@ function OverviewView({ stats, user, windowStatus }: { stats: DashboardStats | n
         </div>
       )}
 
-      {/* Stats Overview */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: 'Applications', val: appStats.total_applications || '0', icon: ClipboardCheck, color: 'text-blue-500', bg: 'bg-blue-500/10' },
-          { label: 'Approved', val: appStats.approved || '0', icon: CheckCircle2, color: 'text-green-500', bg: 'bg-green-500/10' },
-          { label: 'In Review', val: String(parseInt(String(appStats.under_review || 0)) + parseInt(String(appStats.submitted || 0))), icon: Clock, color: 'text-amber-500', bg: 'bg-amber-500/10' },
-          { label: 'Documents', val: docStats.total || '0', icon: FileText, color: 'text-purple-500', bg: 'bg-purple-500/10' },
-        ].map((item, i) => (
-          <div key={i} className="bg-card border border-border rounded-2xl p-6 hover:shadow-md transition">
-            <div className="flex items-center justify-between mb-4">
-              <div className={cn("p-3 rounded-xl", item.bg)}>
-                <item.icon className={cn("w-6 h-6", item.color)} />
-              </div>
-              <span className="text-3xl font-bold text-foreground">{item.val}</span>
-            </div>
-            <p className="text-sm font-medium text-muted-foreground">{item.label}</p>
+      {/* Journey Guide Banner — always visible, shows current phase and exact next step */}
+      <JourneyGuideBanner allApplications={allApplications} appStats={appStats} windowStatus={windowStatus} />
+
+      {/* Post-submission guidance — detailed review-phase breakdown — 2/3 main + 1/3 sidebar */}
+      {showPostSubmissionGuidance && (
+        <div className="grid lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2">
+            <PostSubmissionGuidance app={activeNonApprovedApp!} />
           </div>
-        ))}
-      </div>
-
-      <div className="grid lg:grid-cols-3 gap-6">
-        {/* Main Feed: Applications */}
-        <div className="lg:col-span-2 bg-card border border-border rounded-2xl p-6">
-          <div className="flex items-center justify-between mb-6">
-            <h3 className="text-lg font-bold flex items-center gap-2">
-              <FlaskConical className="text-primary" size={20} /> My Projects
-            </h3>
-            <Link to="/dashboard/innovator/apply" className="text-sm text-primary font-bold hover:underline">View All</Link>
-          </div>
-
-          {recentApps.length === 0 ? (
-            <div className="text-center py-16 bg-secondary/20 rounded-xl border border-dashed border-border">
-              <FolderOpen className="w-12 h-12 text-muted-foreground/30 mx-auto mb-4" />
-              <p className="text-muted-foreground">No active applications found.</p>
-              <Link to="/dashboard/innovator/apply" className="text-primary font-bold mt-2 inline-block">Submit one now</Link>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {recentApps.map(app => {
-                const config = statusConfig[app.status] || statusConfig.submitted;
-                const Icon = config.icon;
-                const destination = (app.status === 'draft' || app.status === 'revision_requested') ? '/dashboard/innovator/apply' : '/dashboard/innovator?tab=startup';
-
-                return (
-                  <Link
-                    key={app.id}
-                    to={destination}
-                    className="group flex items-center gap-4 p-4 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/5 transition-all cursor-pointer"
-                  >
-                    <div className={cn("w-12 h-12 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110", config.color)}>
-                      <Icon size={24} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <h4 className="font-bold text-foreground truncate group-hover:text-primary transition-colors">{app.project_title || 'Untitled Innovation'}</h4>
-                      <div className="flex items-center gap-3 mt-1">
-                        <span className="text-xs text-muted-foreground flex items-center gap-1">
-                          <Calendar size={12} /> {new Date(app.submission_date || app.created_at).toLocaleDateString()}
-                        </span>
-                        <span className={cn("text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-tight", config.color)}>
-                          {config.label}
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight className="text-muted-foreground group-hover:text-primary transition-transform group-hover:translate-x-1" size={20} />
-                  </Link>
-                );
-              })}
-            </div>
-          )}
+          {sidebar}
         </div>
+      )}
 
-        {/* Sidebar: Notifications */}
-        <div className="space-y-6">
-          <InlineNotifications />
-
-          <div className="bg-card border border-border rounded-2xl p-6">
-            <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-              <Trophy className="text-primary" size={20} /> Next Goal
-            </h3>
-            <div className="p-4 bg-secondary/30 rounded-xl relative overflow-hidden">
-              <div className="relative z-10">
-                <p className="text-xs font-bold text-foreground">Incubation Prep</p>
-                <p className="text-[11px] text-muted-foreground mt-1">Complete your technical specs to unlock the next phase.</p>
-                <div className="mt-4 bg-background h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-primary h-full rounded-full" style={{ width: '45%' }} />
+      {/* Normal view (draft / incubation) — stats + projects + sidebar */}
+      {!showPostSubmissionGuidance && (
+        <>
+          <div className="grid grid-cols-3 gap-3">
+            {[
+              { label: 'Total', val: appStats.total_applications || '0', icon: ClipboardCheck, color: 'text-blue-500', bg: 'bg-blue-500/10' },
+              { label: 'Approved', val: appStats.approved || '0', icon: CheckCircle2, color: 'text-green-500', bg: 'bg-green-500/10' },
+              { label: 'In Review', val: String(submitted + under_review), icon: Clock, color: 'text-amber-500', bg: 'bg-amber-500/10' },
+            ].map((item, i) => (
+              <div key={i} className="bg-card border border-border rounded-xl p-4 flex items-center gap-3">
+                <div className={cn('p-2 rounded-lg shrink-0', item.bg)}>
+                  <item.icon className={cn('w-4 h-4', item.color)} />
+                </div>
+                <div>
+                  <p className="text-xl font-bold text-foreground leading-none">{item.val}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">{item.label}</p>
                 </div>
               </div>
-              <TrendingUp className="absolute bottom-[-10px] right-[-10px] w-20 h-20 text-primary/5" />
-            </div>
+            ))}
           </div>
-        </div>
-      </div>
+
+          <div className="grid lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 bg-card border border-border rounded-2xl p-6">
+              <h3 className="text-lg font-bold flex items-center gap-2 mb-6">
+                <FlaskConical className="text-primary" size={20} /> My Projects
+              </h3>
+              {recentApps.length === 0 ? (
+                <div className="text-center py-16 bg-secondary/20 rounded-xl border border-dashed border-border">
+                  <FolderOpen className="w-12 h-12 text-muted-foreground/30 mx-auto mb-4" />
+                  <p className="text-muted-foreground text-sm">Your projects will appear here once you apply.</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {recentApps.map(app => {
+                    const config = statusConfig[app.status] || statusConfig.submitted;
+                    const AppIcon = config.icon;
+                    const destination = (app.status === 'draft' || app.status === 'revision_requested') ? '/dashboard/innovator/apply' : '/dashboard/innovator?tab=startup';
+                    return (
+                      <Link key={app.id} to={destination}
+                        className="group flex items-center gap-4 p-4 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/5 transition-all cursor-pointer"
+                      >
+                        <div className={cn('w-12 h-12 rounded-xl flex items-center justify-center transition-transform group-hover:scale-110', config.color)}>
+                          <AppIcon size={24} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <h4 className="font-bold text-foreground truncate group-hover:text-primary transition-colors">{app.project_title || 'Untitled Innovation'}</h4>
+                          <div className="flex items-center gap-3 mt-1">
+                            <span className="text-xs text-muted-foreground flex items-center gap-1">
+                              <Calendar size={12} /> {new Date(app.submission_date || app.created_at).toLocaleDateString()}
+                            </span>
+                            <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-tight', config.color)}>
+                              {config.label}
+                            </span>
+                          </div>
+                        </div>
+                        <ChevronRight className="text-muted-foreground group-hover:text-primary transition-transform group-hover:translate-x-1" size={20} />
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            {sidebar}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -1182,7 +2259,7 @@ function OverviewView({ stats, user, windowStatus }: { stats: DashboardStats | n
 function getRoadmapIndex(stage: number): number {
   if (stage <= 1) return 0;        // Application phase
   if (stage <= 3) return 1;        // Prototyping / Competition
-  if (stage <= 5) return 2;        // Incubation
+  if (stage <= 4) return 2;        // Incubation
   return 3;                        // Graduation
 }
 
@@ -1225,19 +2302,20 @@ function buildMilestones(app: ApplicationSummary, stage: number) {
   ];
 }
 
-function StartupView({ applications, user }: { applications: ApplicationSummary[]; user: any }) {
+function StartupView({ applications }: { applications: ApplicationSummary[] }) {
   // All apps visible in the startup view (not draft, not rejected)
   const projectApps = applications.filter(a => !['draft', 'rejected'].includes(a.status));
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [showFullDetail, setShowFullDetail] = useState(false);
 
   // Evaluation period state
+  const [allPeriods, setAllPeriods] = useState<EvaluationPeriod[]>([]);
   const [activePeriod, setActivePeriod] = useState<EvaluationPeriod | null>(null);
   const [periodStatus, setPeriodStatus] = useState<PeriodStatus | null>(null);
   const [myAssessments, setMyAssessments] = useState<DetailedAssessment[]>([]);
+  const [evalRefreshKey, setEvalRefreshKey] = useState(0);
   const [showAllFeedback, setShowAllFeedback] = useState(false);
 
   const draftApp = applications.find(a => a.status === 'draft');
@@ -1247,37 +2325,37 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
     ? (projectApps.find(a => a.id === selectedId) ?? projectApps[0])
     : projectApps[0];
 
-  // Reset detail whenever the selected project changes
+  // Auto-load full detail whenever the selected project changes
   useEffect(() => {
+    if (!selectedApp) return;
     setDetail(null);
-    setShowFullDetail(false);
-    setLoadingDetail(false);
-  }, [selectedApp?.id]);
-
-  // Fetch full submission detail on demand
-  useEffect(() => {
-    if (!showFullDetail || !selectedApp || detail || loadingDetail) return;
     setLoadingDetail(true);
     applicationService.getApplication(selectedApp.id)
       .then(d => setDetail(d))
       .catch(() => null)
       .finally(() => setLoadingDetail(false));
-  }, [showFullDetail, selectedApp, detail, loadingDetail]);
+  }, [selectedApp?.id]);
 
   // Load active evaluation period and innovator's detailed assessments
   useEffect(() => {
     let mounted = true;
-    Promise.all([listPeriods('prototyping'), getMyAssessmentDetail()])
-      .then(([periodsRes, assessmentsRes]) => {
+    Promise.all([listPeriods('prototyping'), getMyAssessmentDetail(), getMyProgressReports()])
+      .then(([periodsRes, assessmentsRes, reportsRes]) => {
         if (!mounted) return;
-        const now = new Date();
-        const open = periodsRes.data.find(p => new Date(p.start_date) <= now && now <= new Date(p.end_date)) ?? null;
-        setActivePeriod(open);
+        const periods = periodsRes.data;
+        const submittedIds = new Set(reportsRes.data.map(r => r.evaluation_period_id));
+        const evaluatedIds = new Set(
+          assessmentsRes.data
+            .map(a => a.evaluation_period_id)
+            .filter((id): id is string => id !== null)
+        );
+        setAllPeriods(periods);
+        setActivePeriod(findActivePeriod(periods, submittedIds, evaluatedIds));
         setMyAssessments(assessmentsRes.data);
       })
       .catch(() => null);
     return () => { mounted = false; };
-  }, []);
+  }, [evalRefreshKey]);
 
   // Load milestone + progress report status for the active period
   useEffect(() => {
@@ -1371,15 +2449,15 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <div className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border shadow-sm bg-orange-100 text-orange-700 border-orange-200">Revision Needed</div>
+            <div className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border shadow-sm bg-orange-500/10 text-orange-500 border-orange-500/20">Revision Needed</div>
             {(revisionApp.resubmission_count ?? 0) >= 0 && (
-              <div className={`px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border shadow-sm ${(revisionApp.resubmission_count ?? 0) >= 1 ? 'bg-red-100 text-red-700 border-red-200' : 'bg-amber-100 text-amber-700 border-amber-200'}`}>
+              <div className={`px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border shadow-sm ${(revisionApp.resubmission_count ?? 0) >= 1 ? 'bg-destructive/10 text-destructive border-destructive/20' : 'bg-amber-500/10 text-amber-500 border-amber-500/20'}`}>
                 {revisionApp.resubmission_count ?? 0}/2 Resubmissions Used
               </div>
             )}
           </div>
         </div>
-        <div className="bg-card border border-orange-200 rounded-2xl p-8 shadow-sm">
+        <div className="bg-card border border-border rounded-2xl p-8 shadow-sm">
           <div className="flex items-start gap-4 mb-6">
             <div className="w-14 h-14 rounded-2xl bg-orange-500/10 flex items-center justify-center flex-shrink-0">
               <AlertCircle className="text-orange-500" size={28} />
@@ -1389,19 +2467,19 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
               <p className="text-muted-foreground text-sm mt-1">A reviewer has requested changes to your application. Review the feedback below and resubmit.</p>
             </div>
           </div>
-          {detail === null && !loadingDetail && (
-            <button onClick={() => setShowFullDetail(true)} className="mb-6 text-sm font-bold text-orange-600 hover:underline flex items-center gap-1">
-              Load reviewer feedback <ChevronRight size={14} />
-            </button>
-          )}
           {loadingDetail && <div className="py-4 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="w-4 h-4 animate-spin" /> Loading feedback...</div>}
           {detail?.reviewer_notes && (
-            <div className="mb-8 p-5 bg-orange-50 border border-orange-200 rounded-xl">
-              <p className="text-[10px] font-black uppercase tracking-widest text-orange-600 mb-2">Reviewer Feedback</p>
-              <p className="text-sm text-orange-900 leading-relaxed whitespace-pre-wrap">{detail.reviewer_notes}</p>
+            <div className="mb-8 rounded-xl border border-orange-500/20 overflow-hidden">
+              <div className="flex items-center gap-2 px-4 py-2.5 bg-orange-500/10 border-b border-orange-500/20">
+                <AlertCircle className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                <p className="text-[10px] font-black uppercase tracking-widest text-orange-500">Reviewer Feedback</p>
+              </div>
+              <div className="p-5 bg-secondary/20">
+                <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap">{detail.reviewer_notes}</p>
+              </div>
             </div>
           )}
-          <Link to="/dashboard/innovator/apply" className="inline-flex items-center gap-2 px-8 py-4 bg-orange-500 text-white rounded-xl font-bold shadow-lg shadow-orange-500/20 hover:bg-orange-600 transition-all">
+          <Link to="/dashboard/innovator/apply" className="inline-flex items-center gap-2 px-8 py-4 bg-primary text-primary-foreground rounded-xl font-bold hover:bg-primary/90 transition-all">
             <FileEdit size={20} /> Revise & Resubmit
           </Link>
         </div>
@@ -1415,8 +2493,7 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
   const app = selectedApp;
   const stage = getEffectiveStage(app);
   const roadmapActiveIdx = getRoadmapIndex(stage);
-  const progressPct = Math.min(100, Math.round((stage / 6) * 100));
-  const milestones = buildMilestones(app, stage);
+const milestones = buildMilestones(app, stage);
   const doneMilestones = milestones.filter(m => m.done).length;
   const milestonePct = Math.round((doneMilestones / milestones.length) * 100);
   const startupId = app.startup_id ?? null;
@@ -1471,77 +2548,100 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
 
           {/* Roadmap — derived from pipeline_stage */}
           <div className="bg-card border border-border rounded-2xl p-8 shadow-sm overflow-hidden relative group">
-            <div className="absolute top-0 right-0 p-8 opacity-5 group-hover:opacity-10 transition-opacity">
-              <TrendingUp size={120} />
-            </div>
+
             <h3 className="text-xl font-bold text-foreground mb-10 flex items-center gap-3">
               <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center">
                 <FlaskConical className="text-primary" size={20} />
               </div>
               Innovation Roadmap
             </h3>
-            <div className="px-4">
-              <div className="relative">
-                <div className="absolute top-6 left-0 right-0 h-1.5 bg-secondary rounded-full" />
-                <div
-                  className="absolute top-6 left-0 h-1.5 bg-primary rounded-full transition-all duration-1000 shadow-[0_0_15px_rgba(176,139,50,0.4)]"
-                  style={{ width: `${progressPct}%` }}
-                />
-                <div className="relative flex justify-between">
-                  {roadmapNodes.map((node, i) => {
-                    const done = i < roadmapActiveIdx;
-                    const active = i === roadmapActiveIdx;
-                    return (
-                      <div key={node.label} className="flex flex-col items-center text-center">
-                        <div className={cn(
-                          'w-12 h-12 rounded-2xl border-4 border-card flex items-center justify-center z-10 transition-all duration-300',
-                          done ? 'bg-primary text-white shadow-lg' :
-                            active ? 'bg-card border-primary text-primary animate-pulse' :
-                              'bg-secondary text-muted-foreground'
-                        )}>
-                          {done ? <CheckCircle2 size={24} /> : <span className="font-black text-lg">{i + 1}</span>}
-                        </div>
-                        <div className="mt-4">
-                          <p className={cn('text-xs font-black uppercase tracking-widest', active || done ? 'text-foreground' : 'text-muted-foreground')}>
-                            {node.label}
-                          </p>
-                          <p className="text-[10px] text-muted-foreground/60 font-bold mt-0.5">{node.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+            <div className="grid grid-cols-4 gap-3">
+              {roadmapNodes.map((node, i) => {
+                const done = i < roadmapActiveIdx;
+                const active = i === roadmapActiveIdx;
+                return (
+                  <div
+                    key={node.label}
+                    className={cn(
+                      'rounded-xl border p-4 flex flex-col gap-2 transition-all',
+                      done ? 'bg-primary/10 border-primary/30' :
+                        active ? 'bg-card border-primary shadow-md ring-2 ring-primary/30' :
+                          'bg-secondary/20 border-border'
+                    )}
+                  >
+                    <div className={cn(
+                      'w-8 h-8 rounded-lg flex items-center justify-center shrink-0',
+                      done ? 'bg-primary text-white' :
+                        active ? 'bg-primary/15 text-primary' :
+                          'bg-secondary text-muted-foreground'
+                    )}>
+                      {done ? <CheckCircle2 size={16} /> : <span className="font-black text-sm">{i + 1}</span>}
+                    </div>
+                    <div>
+                      <p className={cn('text-xs font-black uppercase tracking-widest', active || done ? 'text-foreground' : 'text-muted-foreground')}>
+                        {node.label}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground/60 font-bold mt-0.5">{node.desc}</p>
+                    </div>
+                    {active && (
+                      <span className="mt-auto self-start text-[9px] font-black uppercase tracking-widest text-primary bg-primary/10 px-2 py-0.5 rounded-full">Current</span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          {/* Team and Mentor */}
+          {/* Startup Profile + Mentor */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+            {/* Startup Profile */}
             <div className="bg-card border border-border rounded-2xl p-6 hover:shadow-md transition-shadow">
-              <div className="flex items-center justify-between mb-6">
-                <h4 className="font-bold text-foreground flex items-center gap-2">
-                  <User size={18} className="text-primary" /> Core Team
-                </h4>
-              </div>
-              <div className="space-y-4">
-                <div className="flex items-center justify-between p-3 rounded-xl bg-secondary/30 border border-border/50">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center font-black text-primary">
-                      {app.full_name?.charAt(0) || user?.name?.charAt(0) || 'I'}
+              <h4 className="font-bold text-foreground mb-5 flex items-center gap-2">
+                <Building2 size={18} className="text-primary" /> Startup Profile
+              </h4>
+              {loadingDetail ? (
+                <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Loading profile…
+                </div>
+              ) : detail ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="p-3 rounded-xl bg-secondary/30 border border-border/50">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">Department</p>
+                      <p className="text-xs font-bold text-foreground leading-tight">{detail.department || '—'}</p>
                     </div>
-                    <div>
-                      <p className="text-sm font-bold text-foreground">{app.full_name || user?.name || 'Innovator'}</p>
-                      <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-tight">Founder & Lead</p>
+                    <div className="p-3 rounded-xl bg-secondary/30 border border-border/50">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">Application Area</p>
+                      <p className="text-xs font-bold text-foreground leading-tight">{detail.application_area || '—'}</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-secondary/30 border border-border/50">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">School / College</p>
+                      <p className="text-xs font-bold text-foreground leading-tight">{detail.school_college || '—'}</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-secondary/30 border border-border/50">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">Year of Study</p>
+                      <p className="text-xs font-bold text-foreground leading-tight">{detail.year_of_study || '—'}</p>
                     </div>
                   </div>
-                  <div className="px-2 py-1 bg-primary/10 rounded text-[9px] font-bold text-primary uppercase">Owner</div>
+                  {detail.background_justification && (
+                    <div className="p-3 rounded-xl bg-secondary/20 border border-border/50">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1.5">Problem / Background</p>
+                      <p className="text-xs text-muted-foreground leading-relaxed line-clamp-4">{detail.background_justification}</p>
+                    </div>
+                  )}
+                  {detail.specific_objectives && (
+                    <div className="p-3 rounded-xl bg-secondary/20 border border-border/50">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1.5">Specific Objectives</p>
+                      <p className="text-xs text-muted-foreground leading-relaxed line-clamp-3">{detail.specific_objectives}</p>
+                    </div>
+                  )}
                 </div>
-                <button className="w-full py-3 rounded-xl border border-dashed border-border text-[11px] font-bold text-muted-foreground hover:bg-secondary/50 hover:text-primary transition-all flex items-center justify-center gap-2">
-                  <Plus size={14} /> Add Team Member
-                </button>
-              </div>
+              ) : (
+                <p className="py-6 text-center text-sm text-muted-foreground">Profile unavailable.</p>
+              )}
             </div>
 
+            {/* Assigned Mentor */}
             <div className="bg-card border border-border rounded-2xl p-6 hover:shadow-md transition-shadow">
               <h4 className="font-bold text-foreground mb-6 flex items-center gap-2">
                 <GraduationCap size={18} className="text-primary" /> Assigned Mentor
@@ -1568,72 +2668,16 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
             </div>
           </div>
 
-          {/* Submission Details */}
-          <div className="bg-card border border-border rounded-2xl p-8 shadow-sm">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-xl font-bold text-foreground flex items-center gap-3">
-                <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center">
-                  <FileText className="text-primary" size={20} />
-                </div>
-                Submission Details
-              </h3>
-              <button
-                onClick={() => setShowFullDetail(v => !v)}
-                className="text-sm font-black uppercase tracking-widest text-primary hover:underline flex items-center gap-2"
-              >
-                {showFullDetail ? 'Hide Details' : 'View Full Details'}
-                <ChevronRight className={cn('transition-transform duration-300', showFullDetail && 'rotate-90')} size={16} />
-              </button>
-            </div>
-            {showFullDetail && (
-              <div className="animate-in slide-in-from-top-4 duration-500 overflow-hidden">
-                {loadingDetail ? (
-                  <div className="py-16 flex flex-col items-center justify-center">
-                    <Loader2 className="w-10 h-10 animate-spin text-primary mb-4" />
-                    <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Loading Submission Data...</p>
-                  </div>
-                ) : detail ? (
-                  <div className="space-y-10 border-t border-border pt-8">
-                    <div className="space-y-4">
-                      <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">Executive Summary</h4>
-                      <div className="p-6 bg-secondary/10 rounded-2xl border border-border/50 italic text-sm text-foreground leading-relaxed">{detail.short_summary}</div>
-                    </div>
-                    <div className="grid md:grid-cols-2 gap-10">
-                      <div className="space-y-4">
-                        <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">General Objective</h4>
-                        <div className="p-5 bg-card border border-border rounded-xl shadow-sm font-bold text-sm">{detail.general_objective}</div>
-                      </div>
-                      <div className="space-y-4">
-                        <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">Application Area</h4>
-                        <div className="p-5 bg-card border border-border rounded-xl shadow-sm font-bold text-sm">{detail.application_area}</div>
-                      </div>
-                    </div>
-                    <div className="space-y-4">
-                      <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">Methodology</h4>
-                      <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">{detail.methodology}</p>
-                    </div>
-                    <div className="space-y-4">
-                      <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">Expected Output</h4>
-                      <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">{detail.expected_output}</p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="py-12 text-center text-red-400">
-                    <AlertCircle className="w-8 h-8 mx-auto mb-2" />
-                    <p className="text-sm font-bold">Failed to load details.</p>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
           {/* Active Evaluation Period Banner */}
           {startupId && activePeriod && (
             <div className="bg-card border border-border rounded-2xl p-6 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[10px] font-bold text-green-700 bg-green-100 border border-green-200 px-2 py-0.5 rounded-full">Period Open</span>
+                    {new Date() < new Date(activePeriod.start_date)
+                      ? <span className="text-[10px] font-bold text-blue-700 bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-full">Early Access</span>
+                      : <span className="text-[10px] font-bold text-green-700 bg-green-100 border border-green-200 px-2 py-0.5 rounded-full">Period Open</span>
+                    }
                     <span className="text-xs text-muted-foreground">Deadline: {new Date(activePeriod.end_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
                   </div>
                   <h3 className="text-base font-black text-foreground">{activePeriod.label}</h3>
@@ -1675,7 +2719,10 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
                   <ProgressReportForm
                     periodId={activePeriod.id}
                     periodLabel={activePeriod.label}
-                    onSubmitted={report => setPeriodStatus(prev => prev ? { ...prev, progress_report: report } : { milestone: null, progress_report: report })}
+                    onSubmitted={report => {
+                      setPeriodStatus(prev => prev ? { ...prev, progress_report: report } : { milestone: null, progress_report: report });
+                      setEvalRefreshKey(k => k + 1);
+                    }}
                   />
                 </div>
               )}
@@ -1742,183 +2789,6 @@ function StartupView({ applications, user }: { applications: ApplicationSummary[
                   </div>
                 </div>
               ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-
-function DocumentsView({ documents: initialDocs, applications }: { documents: DocumentItem[]; applications: ApplicationSummary[] }) {
-  const [docs, setDocs] = useState<DocumentItem[]>(initialDocs);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [deleting, setDeleting] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [docError, setDocError] = useState('');
-  const fileInputRef = useCallback((node: HTMLInputElement | null) => { if (node) node.value = ''; }, []);
-
-  const filteredDocs = docs.filter(d =>
-    d.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    d.original_name.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-  const drafts = applications.filter(a => a.status === 'draft');
-
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    setDocError('');
-    try {
-      const newDoc = await documentService.uploadDocument(file, file.name);
-      setDocs(prev => [newDoc, ...prev]);
-    } catch {
-      setDocError('Upload failed. Allowed types: PDF, DOCX, XLSX, PPTX, JPG, PNG (max 10 MB).');
-    } finally {
-      setUploading(false);
-      e.target.value = '';
-    }
-  };
-
-  const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`Delete "${name}"? This cannot be undone.`)) return;
-    setDeleting(id);
-    setDocError('');
-    try {
-      await documentService.deleteDocument(id);
-      setDocs(prev => prev.filter(d => d.id !== id));
-    } catch {
-      setDocError('Failed to delete document.');
-    } finally {
-      setDeleting(null);
-    }
-  };
-
-  return (
-    <div className="space-y-8 animate-in slide-in-from-bottom-4 duration-500">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <h2 className="text-3xl font-bold text-foreground">File Repository</h2>
-        <label className={cn(
-          "px-6 py-3 bg-primary text-white rounded-xl font-bold flex items-center gap-2 hover:opacity-90 transition cursor-pointer",
-          uploading && "opacity-60 pointer-events-none"
-        )}>
-          {uploading ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}
-          {uploading ? 'Uploading…' : 'Upload File'}
-          <input ref={fileInputRef} type="file" className="hidden" accept=".pdf,.docx,.xlsx,.pptx,.doc,.xls,.ppt,.jpg,.jpeg,.png" onChange={handleUpload} />
-        </label>
-      </div>
-
-      {docError && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{docError}</p>}
-
-      <div className="grid lg:grid-cols-4 gap-8">
-        {/* Left: Drafts */}
-        <div className="lg:col-span-1 space-y-6">
-          <div className="flex items-center gap-2 mb-4">
-            <div className="w-2 h-2 bg-amber-500 rounded-full animate-pulse" />
-            <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground">In-Progress Drafts</h3>
-          </div>
-          {drafts.length === 0 ? (
-            <div className="p-6 bg-secondary/10 border border-dashed border-border rounded-2xl text-center">
-              <p className="text-[11px] text-muted-foreground">No drafts currently saved.</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {drafts.map(draft => (
-                <Link key={draft.id} to="/dashboard/innovator/apply" className="block p-4 bg-card border border-border rounded-xl hover:border-amber-500/50 hover:bg-amber-500/5 transition-all group shadow-sm">
-                  <p className="text-sm font-bold text-foreground truncate group-hover:text-amber-600">{draft.project_title || 'Untitled'}</p>
-                  <p className="text-[10px] text-muted-foreground mt-2 font-bold uppercase tracking-tight flex items-center justify-between">
-                    Step {draft.last_completed_step}/6
-                    <ChevronRight size={14} className="group-hover:translate-x-1 transition-transform" />
-                  </p>
-                </Link>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Right: Documents List */}
-        <div className="lg:col-span-3 space-y-6">
-          <div className="bg-card border border-border rounded-2xl p-4 flex items-center gap-4 shadow-sm">
-            <Search className="text-muted-foreground" size={20} />
-            <input
-              type="text"
-              placeholder="Filter by name or type…"
-              className="bg-transparent border-none focus:ring-0 text-sm flex-1 font-medium"
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-            />
-            <Filter size={18} className="text-muted-foreground" />
-          </div>
-
-          <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-md">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead className="bg-secondary/30 text-[11px] font-black uppercase tracking-widest text-muted-foreground border-b border-border">
-                  <tr>
-                    <th className="px-6 py-4">Filename</th>
-                    <th className="px-6 py-4">Status</th>
-                    <th className="px-6 py-4">Uploaded</th>
-                    <th className="px-6 py-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {filteredDocs.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="px-6 py-16 text-center text-muted-foreground italic">
-                        {docs.length === 0 ? 'No documents yet. Upload your first file above.' : 'No documents match your search.'}
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredDocs.map(doc => (
-                      <tr key={doc.id} className="hover:bg-secondary/10 transition group">
-                        <td className="px-6 py-5">
-                          <div className="flex items-center gap-4">
-                            <div className="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center text-primary font-black text-[10px]">
-                              {doc.file_type || 'DOC'}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-sm font-bold text-foreground truncate">{doc.name}</p>
-                              <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-tight">{formatFileSize(doc.file_size)}</p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-6 py-5">
-                          <span className={cn(
-                            "text-[10px] px-3 py-1 rounded-full font-black uppercase tracking-widest",
-                            doc.status === 'approved' ? 'bg-green-500/10 text-green-600' :
-                              doc.status === 'rejected' ? 'bg-red-500/10 text-red-600' : 'bg-amber-500/10 text-amber-600'
-                          )}>
-                            {doc.status}
-                          </span>
-                        </td>
-                        <td className="px-6 py-5 text-xs text-muted-foreground font-medium">
-                          {new Date(doc.uploaded_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                        </td>
-                        <td className="px-6 py-5 text-right">
-                          <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <button
-                              className="p-2 hover:bg-primary/10 rounded-lg text-muted-foreground hover:text-primary transition"
-                              title="Download"
-                              onClick={() => documentService.downloadDocument(doc.id, doc.original_name)}
-                            >
-                              <Download size={18} />
-                            </button>
-                            <button
-                              className="p-2 hover:bg-red-50 rounded-lg text-muted-foreground hover:text-red-500 transition disabled:opacity-40"
-                              title="Delete"
-                              disabled={deleting === doc.id}
-                              onClick={() => handleDelete(doc.id, doc.name)}
-                            >
-                              {deleting === doc.id ? <Loader2 size={18} className="animate-spin" /> : <Trash2 size={18} />}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
             </div>
           </div>
         </div>

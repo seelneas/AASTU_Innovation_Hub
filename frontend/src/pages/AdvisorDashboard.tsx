@@ -3,20 +3,34 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   Building2, Users, CheckCircle2, Clock, XCircle,
-  FileText, Loader2, MessageSquare, ChevronRight
+  FileText, Loader2, ChevronRight,
+  Briefcase, Search, Send, X, BookOpen, Download, AlertCircle
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { InlineNotifications } from '@/components/InlineNotifications';
 import { IncubationDocumentForm } from '@/components/IncubationDocumentForm';
-import { getAdvisorStartups, getIncomingConnections, respondConnection } from '@/services/advisorService';
+import { getAdvisorStartups, getIncomingConnections, respondConnection, browseIncubationProjects, requestToAdvise } from '@/services/advisorService';
 import { getDocuments, getAwardLetter, getAwardLetterPdfUrl, fetchPdfBlobUrl } from '@/services/incubationDocService';
-import type { AdvisorConnection, IncubationDocument, AwardLetter } from '@/types';
+import { applicationService } from '@/services/applicationService';
+import type { ApplicationDetail } from '@/services/applicationService';
+import type { AdvisorConnection, IncubationDocument, AwardLetter, IncubationProject } from '@/types';
 import { cn } from '@/lib/utils';
 
 const connStatusConfig = {
   pending: { label: 'Pending', color: 'bg-amber-100 text-amber-700', icon: Clock },
   accepted: { label: 'Accepted', color: 'bg-green-100 text-green-700', icon: CheckCircle2 },
   declined: { label: 'Declined', color: 'bg-red-100 text-red-700', icon: XCircle },
+};
+
+const stageLabel: Record<string, string> = {
+  submitted: 'Submitted',
+  under_review: 'Under Review',
+  approved: 'Approved',
+  prototyping: 'Prototyping',
+  competition_ready: 'Competition Ready',
+  competition_winner: 'Competition Winner',
+  incubating: 'Incubating',
+  graduated: 'Graduated',
 };
 
 // ── Overview ──────────────────────────────────────────────────────────────────
@@ -74,10 +88,10 @@ function OverviewView({ userName, startupCount, pendingConnections }: {
           </div>
           <div className="grid grid-cols-2 gap-3">
             {[
+              { label: 'Browse Projects', href: '?tab=projects', icon: BookOpen },
               { label: 'View Connections', href: '?tab=connections', icon: Users },
               { label: 'My Startups', href: '?tab=startups', icon: Building2 },
               { label: 'Documents', href: '?tab=documents', icon: FileText },
-              { label: 'Edit Profile', href: '/dashboard/advisor/profile', icon: MessageSquare },
             ].map(link => (
               <Link key={link.label} to={link.href}
                 className="flex items-center gap-3 p-4 bg-secondary/20 border border-border rounded-xl hover:border-primary/30 hover:bg-primary/5 transition-all group">
@@ -91,6 +105,279 @@ function OverviewView({ userName, startupCount, pendingConnections }: {
         <InlineNotifications />
       </div>
     </div>
+  );
+}
+
+// ── Browse Incubation Projects ────────────────────────────────────────────────
+
+const APP_SECTIONS = [
+  { title: 'Innovation Summary',        key: 'short_summary' },
+  { title: 'Background & Justification', key: 'background_justification' },
+  { title: 'General Objective',          key: 'general_objective' },
+  { title: 'Specific Objectives',        key: 'specific_objectives' },
+  { title: 'Application Area',           key: 'application_area' },
+  { title: 'Methodology',               key: 'methodology' },
+  { title: 'Expected Output',            key: 'expected_output' },
+  { title: 'Timeline / Work Plan',       key: 'timeline_workplan' },
+  { title: 'Budget & Materials',         key: 'budget_materials' },
+] as const;
+
+function BrowseProjectsView() {
+  const [projects, setProjects] = useState<IncubationProject[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [detailProject, setDetailProject] = useState<IncubationProject | null>(null);
+  const [appDetail, setAppDetail] = useState<ApplicationDetail | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
+
+  useEffect(() => {
+    browseIncubationProjects().then(setProjects).finally(() => setLoading(false));
+  }, []);
+
+  const openDetail = (project: IncubationProject) => {
+    setDetailProject(project);
+    setAppDetail(null);
+    setDetailError('');
+    setMessage('');
+    setSendError('');
+    if (project.application_id) {
+      setLoadingDetail(true);
+      applicationService.getApplication(project.application_id)
+        .then(setAppDetail)
+        .catch(() => setDetailError('Could not load application details.'))
+        .finally(() => setLoadingDetail(false));
+    }
+  };
+
+  const closeDetail = () => {
+    setDetailProject(null);
+    setAppDetail(null);
+  };
+
+  const handleRequest = async () => {
+    if (!detailProject) return;
+    setSending(true);
+    setSendError('');
+    try {
+      await requestToAdvise(detailProject.id, message);
+      setProjects(prev => prev.map(p =>
+        p.id === detailProject.id ? { ...p, request_status: 'pending' } : p
+      ));
+      setDetailProject(prev => prev ? { ...prev, request_status: 'pending' } : null);
+      setMessage('');
+    } catch (e: unknown) {
+      setSendError((e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || 'Failed to send request.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const filtered = projects.filter(p =>
+    !search ||
+    p.name.toLowerCase().includes(search.toLowerCase()) ||
+    p.founder_name.toLowerCase().includes(search.toLowerCase()) ||
+    p.department?.toLowerCase().includes(search.toLowerCase())
+  );
+
+  if (loading) return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+      <div className="relative max-w-sm">
+        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <input
+          type="text" placeholder="Search by name, founder, department..."
+          value={search} onChange={e => setSearch(e.target.value)}
+          className="w-full pl-9 pr-4 py-2.5 bg-card border border-border rounded-xl text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+        />
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="text-center py-20 bg-card border border-border rounded-2xl">
+          <BookOpen className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+          <p className="text-muted-foreground font-medium text-sm">No incubation projects available.</p>
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-2 gap-4">
+          {filtered.map((project, i) => {
+            const hasPending = project.request_status === 'pending';
+            const hasDeclined = project.request_status === 'declined';
+            return (
+              <motion.div key={project.id} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
+                className="bg-card border border-border rounded-2xl p-5 hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200 flex flex-col">
+                <div className="flex items-start justify-between mb-3">
+                  <div className="w-11 h-11 bg-green-500/10 rounded-xl flex items-center justify-center text-green-700 font-bold text-sm flex-shrink-0">
+                    {project.name.slice(0, 2).toUpperCase()}
+                  </div>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase bg-green-100 text-green-700">Incubating</span>
+                </div>
+                <h4 className="font-bold text-foreground mb-0.5">{project.name}</h4>
+                <div className="flex items-center gap-1 text-xs text-muted-foreground mb-1">
+                  <Briefcase className="w-3 h-3" /> {project.founder_name}
+                </div>
+                {project.department && (
+                  <div className="flex items-center gap-1 text-xs text-muted-foreground mb-2">
+                    <Building2 className="w-3 h-3" /> {project.department}
+                  </div>
+                )}
+                {project.description && (
+                  <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2 mb-3">{project.description}</p>
+                )}
+                <div className="mt-auto flex gap-2 pt-3">
+                  <button onClick={() => openDetail(project)}
+                    className="flex-1 py-2 border border-border rounded-xl text-xs font-semibold text-foreground hover:bg-secondary transition flex items-center justify-center gap-1">
+                    <ChevronRight className="w-3.5 h-3.5" /> View Details
+                  </button>
+                  {hasPending ? (
+                    <div className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-amber-100 text-amber-700 rounded-xl text-xs font-bold">
+                      <Clock className="w-3.5 h-3.5" /> Sent
+                    </div>
+                  ) : hasDeclined ? (
+                    <div className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-secondary text-muted-foreground rounded-xl text-xs font-bold">
+                      <XCircle className="w-3.5 h-3.5" /> Declined
+                    </div>
+                  ) : (
+                    <button onClick={() => openDetail(project)}
+                      className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-bold hover:opacity-90 transition">
+                      <Send className="w-3.5 h-3.5" /> Request
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Full-screen detail panel */}
+      {detailProject && (
+        <>
+          {/* Backdrop — fixed independently so it never scrolls */}
+          <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm" onClick={closeDetail} />
+          {/* Scroll container — separate fixed layer on top of backdrop */}
+          <div className="fixed inset-0 z-50 overflow-y-auto">
+            <div className="flex min-h-full items-start justify-center p-4">
+          <motion.div initial={{ opacity: 0, scale: 0.96, y: 16 }} animate={{ opacity: 1, scale: 1, y: 0 }}
+            className="relative w-full max-w-3xl bg-card border border-border rounded-2xl shadow-2xl my-8 overflow-hidden">
+
+            {/* Header */}
+            <div className="bg-primary p-6 text-primary-foreground relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-40 h-40 bg-white/10 rounded-full -mr-20 -mt-20" />
+              <div className="relative flex items-start justify-between gap-4">
+                <div className="flex items-start gap-4">
+                  <div className="w-14 h-14 rounded-2xl bg-white/20 flex items-center justify-center font-black text-white text-xl flex-shrink-0">
+                    {(appDetail?.full_name ?? detailProject.founder_name).charAt(0).toUpperCase()}
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase bg-white/20 px-2 py-0.5 rounded-full tracking-wider">Incubating</span>
+                    <h3 className="text-xl font-bold mt-1.5">{appDetail?.project_title ?? detailProject.name}</h3>
+                    <p className="text-white/80 text-sm mt-0.5">
+                      {appDetail?.full_name ?? detailProject.founder_name}
+                      {appDetail?.department ? ` · ${appDetail.department}` : detailProject.department ? ` · ${detailProject.department}` : ''}
+                    </p>
+                    {appDetail && (
+                      <p className="text-white/60 text-xs mt-0.5">{appDetail.university_name} · Year {appDetail.year_of_study}</p>
+                    )}
+                  </div>
+                </div>
+                <button onClick={closeDetail} className="p-1.5 hover:bg-white/20 rounded-lg transition flex-shrink-0">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-5">
+              {loadingDetail && (
+                <div className="flex items-center justify-center py-16">
+                  <Loader2 className="w-8 h-8 animate-spin text-primary" />
+                </div>
+              )}
+
+              {detailError && (
+                <div className="flex items-center gap-2 p-4 bg-red-50 border border-red-200 rounded-xl text-red-600 text-sm">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" /> {detailError}
+                </div>
+              )}
+
+              {appDetail && !loadingDetail && (
+                <>
+                  {/* Application content sections — identical to mentor review */}
+                  {APP_SECTIONS.map(({ title, key }) => {
+                    const content = appDetail[key as keyof ApplicationDetail] as string | undefined;
+                    if (!content) return null;
+                    return (
+                      <div key={key} className="bg-card border border-border rounded-2xl p-5 space-y-2">
+                        <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-primary">{title}</h4>
+                        <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap">{content}</p>
+                      </div>
+                    );
+                  })}
+
+                  {/* Attachments */}
+                  {(appDetail.gantt_chart_original_name || appDetail.budget_table_original_name) && (
+                    <div className="bg-card border border-border rounded-2xl p-5 space-y-3">
+                      <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-primary">Attachments</h4>
+                      <div className="flex flex-wrap gap-2">
+                        {appDetail.gantt_chart_original_name && (
+                          <button
+                            onClick={() => applicationService.downloadApplicationFile(appDetail.id, 'gantt_chart', appDetail.gantt_chart_original_name!)}
+                            className="flex items-center gap-2 px-3 py-2 bg-primary/10 border border-primary/20 rounded-xl text-xs font-medium text-primary hover:bg-primary/20 transition">
+                            <FileText className="w-3.5 h-3.5" /> {appDetail.gantt_chart_original_name} <Download className="w-3 h-3 ml-1" />
+                          </button>
+                        )}
+                        {appDetail.budget_table_original_name && (
+                          <button
+                            onClick={() => applicationService.downloadApplicationFile(appDetail.id, 'budget_table', appDetail.budget_table_original_name!)}
+                            className="flex items-center gap-2 px-3 py-2 bg-primary/10 border border-primary/20 rounded-xl text-xs font-medium text-primary hover:bg-primary/20 transition">
+                            <FileText className="w-3.5 h-3.5" /> {appDetail.budget_table_original_name} <Download className="w-3 h-3 ml-1" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* Advising request section — always at the bottom */}
+              <div className="border-t border-border pt-5">
+                {detailProject.request_status === 'pending' ? (
+                  <div className="flex items-center gap-2 p-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-700 text-sm font-semibold">
+                    <Clock className="w-4 h-4 flex-shrink-0" /> Your advising request is pending the innovator's response.
+                  </div>
+                ) : detailProject.request_status === 'declined' ? (
+                  <div className="flex items-center gap-2 p-4 bg-secondary border border-border rounded-xl text-muted-foreground text-sm font-semibold">
+                    <XCircle className="w-4 h-4 flex-shrink-0" /> Your previous request was declined.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-foreground mb-1.5">
+                        Message to Innovator <span className="text-muted-foreground font-normal">(optional)</span>
+                      </label>
+                      <textarea value={message} onChange={e => setMessage(e.target.value)} rows={3}
+                        placeholder="Introduce yourself and explain why you'd be a great fit for this project..."
+                        className="w-full px-4 py-2.5 border border-border rounded-xl text-sm text-foreground bg-background placeholder:text-muted-foreground/50 focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none"
+                      />
+                    </div>
+                    {sendError && <p className="text-xs text-red-500">{sendError}</p>}
+                    <button onClick={handleRequest} disabled={sending}
+                      className="w-full py-3 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:opacity-90 transition disabled:opacity-40 flex items-center justify-center gap-2">
+                      {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Send Advising Request
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </motion.div>
+            </div>
+          </div>
+        </>
+      )}
+    </motion.div>
   );
 }
 
@@ -134,7 +421,35 @@ function ConnectionsView() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-bold text-foreground">{conn.innovator_name}</p>
-                  <p className="text-xs text-muted-foreground">{conn.startup_name} · {conn.startup_department}</p>
+                  <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                    <p className="text-xs text-muted-foreground">{conn.startup_name} · {conn.startup_department}</p>
+                    {conn.pipeline_status && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full font-black uppercase bg-blue-100 text-blue-700">
+                        {stageLabel[conn.pipeline_status] ?? conn.pipeline_status}
+                      </span>
+                    )}
+                  </div>
+                  {conn.project_title && (
+                    <p className="mt-2 text-sm font-semibold text-foreground">{conn.project_title}</p>
+                  )}
+                  {conn.startup_description && (
+                    <p className="mt-1 text-xs text-muted-foreground leading-relaxed line-clamp-3">{conn.startup_description}</p>
+                  )}
+                  {conn.application_area && (
+                    <p className="mt-1.5 text-[10px] font-semibold text-primary/70 uppercase tracking-wide">Area: {conn.application_area}</p>
+                  )}
+                  {conn.general_objective && (
+                    <div className="mt-2.5 space-y-0.5">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">General Objective</p>
+                      <p className="text-xs text-foreground leading-relaxed">{conn.general_objective}</p>
+                    </div>
+                  )}
+                  {conn.specific_objectives && (
+                    <div className="mt-2 space-y-0.5">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Specific Objectives</p>
+                      <p className="text-xs text-foreground leading-relaxed">{conn.specific_objectives}</p>
+                    </div>
+                  )}
                   {conn.message && (
                     <div className="mt-2 p-3 bg-secondary/30 rounded-xl text-xs text-muted-foreground italic">
                       "{conn.message}"
@@ -377,6 +692,7 @@ export function AdvisorDashboard() {
       {activeTab === 'overview' && (
         <OverviewView userName={firstName} startupCount={startupCount} pendingConnections={pendingConnections} />
       )}
+      {activeTab === 'projects' && <BrowseProjectsView />}
       {activeTab === 'connections' && <ConnectionsView />}
       {activeTab === 'startups' && (
         <StartupsView onSelectStartup={(id) => {
@@ -385,7 +701,7 @@ export function AdvisorDashboard() {
         }} />
       )}
       {activeTab === 'documents' && <DocumentsView />}
-      {!['overview', 'connections', 'startups', 'documents'].includes(activeTab) && (
+      {!['overview', 'projects', 'connections', 'startups', 'documents'].includes(activeTab) && (
         <OverviewView userName={firstName} startupCount={startupCount} pendingConnections={pendingConnections} />
       )}
     </div>

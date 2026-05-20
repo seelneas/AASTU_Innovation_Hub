@@ -5,18 +5,14 @@ const STAGE_LABELS = {
   2: 'Prototype / MVP',
   3: 'Competition',
   4: 'Incubation',
-  5: 'Proposal & Budget',
-  6: 'Business Stage',
-  7: 'Exit / Graduated',
+  5: 'Graduation',
 };
 
 const STAGE_STATUS = {
   2: 'prototyping',
   3: 'competition_ready',
   4: 'incubating',
-  5: 'proposal_review',
-  6: 'business',
-  7: 'graduated',
+  5: 'graduated',
 };
 
 /**
@@ -29,28 +25,15 @@ exports.getDashboardStats = async (req, res) => {
         COUNT(*)                                         AS total_startups,
         COUNT(*) FILTER (WHERE pipeline_stage = 2)      AS stage_prototyping,
         COUNT(*) FILTER (WHERE pipeline_stage = 3)      AS stage_competition,
-        COUNT(*) FILTER (WHERE pipeline_stage = 5)      AS stage_proposal,
         COUNT(*) FILTER (WHERE pipeline_stage = 4)      AS stage_incubating,
-        COUNT(*) FILTER (WHERE pipeline_stage = 6)      AS stage_business,
-        COUNT(*) FILTER (WHERE pipeline_stage = 7)      AS stage_graduated
+        COUNT(*) FILTER (WHERE pipeline_stage = 5)      AS stage_graduated
       FROM startups
-    `);
-
-    const pendingBudgets = await db.query(`
-      SELECT COUNT(*) AS pending_budgets
-      FROM budget_requests
-      WHERE status = 'pending'
     `);
 
     const activeComps = await db.query(`
       SELECT COUNT(*) AS active_competitions
       FROM competitions
       WHERE status IN ('upcoming', 'active')
-    `);
-
-    const profitTotal = await db.query(`
-      SELECT COALESCE(SUM(university_share), 0) AS total_profit_share
-      FROM profit_reports
     `);
 
     const recentActivity = await db.query(`
@@ -65,9 +48,7 @@ exports.getDashboardStats = async (req, res) => {
       data: {
         stats: {
           ...statsQuery.rows[0],
-          pending_budgets: parseInt(pendingBudgets.rows[0].pending_budgets),
           active_competitions: parseInt(activeComps.rows[0].active_competitions),
-          total_profit_share: parseFloat(profitTotal.rows[0].total_profit_share),
         },
         recent_activity: recentActivity.rows,
       },
@@ -220,7 +201,7 @@ exports.advanceStage = async (req, res) => {
     }
 
     const current = startup.rows[0];
-    if (current.pipeline_stage >= 7) {
+    if (current.pipeline_stage >= 5) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Startup is already at the final stage.' } });
     }
 
@@ -257,7 +238,7 @@ exports.graduateStartup = async (req, res) => {
     const { notes } = req.body;
 
     const result = await db.query(
-      `UPDATE startups SET pipeline_stage = 7, pipeline_status = 'graduated', notes = COALESCE($1, notes), updated_at = NOW()
+      `UPDATE startups SET pipeline_stage = 5, pipeline_status = 'graduated', notes = COALESCE($1, notes), updated_at = NOW()
        WHERE id = $2 RETURNING *`,
       [notes || null, id]
     );
@@ -329,17 +310,22 @@ exports.getCompetitions = async (req, res) => {
  */
 exports.createCompetition = async (req, res) => {
   try {
-    const { name, description, date, max_winners } = req.body;
+    const { name, description, date, max_winners, grant_limit } = req.body;
     const coordinatorId = req.user.id;
 
     if (!name || !date) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'name and date are required.' } });
     }
 
+    const limitVal = grant_limit ? parseFloat(grant_limit) : 500000;
+    if (isNaN(limitVal) || limitVal <= 0) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'grant_limit must be a positive number.' } });
+    }
+
     const result = await db.query(
-      `INSERT INTO competitions (name, description, date, max_winners, status, created_by)
-       VALUES ($1, $2, $3, $4, 'upcoming', $5) RETURNING *`,
-      [name, description || null, date, max_winners || 3, coordinatorId]
+      `INSERT INTO competitions (name, description, date, max_winners, grant_limit, status, created_by)
+       VALUES ($1, $2, $3, $4, $5, 'upcoming', $6) RETURNING *`,
+      [name, description || null, date, max_winners || 3, limitVal, coordinatorId]
     );
 
     res.status(201).json({ success: true, data: result.rows[0] });
@@ -350,16 +336,118 @@ exports.createCompetition = async (req, res) => {
 };
 
 /**
+ * PATCH /api/v1/coordinator/competitions/:id/grant-limit
+ * Set or update the grant limit for a competition.
+ * Body: { grant_limit }
+ */
+exports.setCompetitionGrantLimit = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { grant_limit } = req.body;
+
+    if (grant_limit == null) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'grant_limit is required.' } });
+    }
+
+    const limit = parseFloat(grant_limit);
+    if (isNaN(limit) || limit <= 0) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'grant_limit must be a positive number.' } });
+    }
+
+    const result = await db.query(
+      `UPDATE competitions SET grant_limit = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
+      [limit, id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Competition not found.' } });
+    }
+
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Set competition grant limit error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to update grant limit.' } });
+  }
+};
+
+/**
  * PATCH /api/v1/coordinator/competitions/:id/add-participant
  * Register a startup as a competition participant
  */
 exports.addParticipant = async (req, res) => {
   try {
     const { id } = req.params;
-    const { startup_id } = req.body;
+    const { startup_id, force } = req.body;
 
     if (!startup_id) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id is required.' } });
+    }
+
+    // Check if any evaluation cycles exist for the prototyping phase.
+    // If none exist the eligibility gate is skipped so that coordinators can
+    // still register participants before the first cycle is set up.
+    const cycleCountRes = await db.query(
+      `SELECT COUNT(*)::INT AS cnt FROM evaluation_cycles WHERE phase = 'prototyping'`
+    );
+    const cyclesExist = cycleCountRes.rows[0].cnt > 0;
+
+    let eligible = true;
+    let eligibilityInfo = null;
+
+    if (cyclesExist) {
+      // Find the best average score this startup achieved across any cycle
+      const eligRes = await db.query(
+        `SELECT
+           ec.id            AS cycle_id,
+           ec.label         AS cycle_label,
+           ec.passing_mark,
+           COUNT(DISTINCT ra.evaluation_period_id)::INT AS periods_evaluated,
+           ROUND(AVG(ra.weighted_score)::NUMERIC, 2)    AS avg_score
+         FROM evaluation_cycles ec
+         JOIN evaluation_periods ep ON ep.cycle_id = ec.id
+         LEFT JOIN rubric_assessments ra
+           ON ra.evaluation_period_id = ep.id AND ra.startup_id = $1
+         WHERE ec.phase = 'prototyping'
+         GROUP BY ec.id, ec.label, ec.passing_mark
+         ORDER BY AVG(ra.weighted_score) DESC NULLS LAST
+         LIMIT 1`,
+        [startup_id]
+      );
+
+      if (eligRes.rows.length > 0) {
+        const row = eligRes.rows[0];
+        const avgScore     = row.avg_score !== null ? parseFloat(row.avg_score) : null;
+        const passingMark  = parseFloat(row.passing_mark);
+        eligible = avgScore !== null && avgScore >= passingMark;
+        eligibilityInfo = {
+          avg_score:        avgScore,
+          passing_mark:     passingMark,
+          periods_evaluated: row.periods_evaluated,
+          cycle_label:      row.cycle_label,
+        };
+      } else {
+        eligible = false;
+        const fallback = await db.query(
+          `SELECT label, passing_mark FROM evaluation_cycles WHERE phase = 'prototyping' ORDER BY start_date ASC LIMIT 1`
+        );
+        eligibilityInfo = {
+          avg_score:        null,
+          passing_mark:     fallback.rows.length > 0 ? parseFloat(fallback.rows[0].passing_mark) : null,
+          periods_evaluated: 0,
+          cycle_label:      fallback.rows[0]?.label ?? null,
+        };
+      }
+
+      // Block ineligible startups unless the coordinator explicitly forces it
+      if (!eligible && !force) {
+        return res.status(422).json({
+          success: false,
+          error: {
+            code:    'ELIGIBILITY_FAILED',
+            message: 'This startup has not met the evaluation passing mark required for competition participation.',
+            ...eligibilityInfo,
+          },
+        });
+      }
     }
 
     const result = await db.query(
@@ -367,7 +455,7 @@ exports.addParticipant = async (req, res) => {
       [id, startup_id]
     );
 
-    res.json({ success: true, data: result.rows[0] || null });
+    res.json({ success: true, data: result.rows[0] || null, eligible });
   } catch (err) {
     console.error('Add participant error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to add participant.' } });
@@ -404,11 +492,13 @@ exports.selectWinners = async (req, res) => {
       [id, winner_ids]
     );
 
-    // Advance winning startups to Stage 4: Incubation
+    // Advance winning startups to Stage 4: Incubation, applying competition's grant limit
+    const grantLimit = parseFloat(comp.rows[0].grant_limit || 500000);
     await db.query(
-      `UPDATE startups SET is_competition_winner = true, pipeline_stage = 4, pipeline_status = 'incubating', updated_at = NOW()
+      `UPDATE startups SET is_competition_winner = true, pipeline_stage = 4, pipeline_status = 'incubating',
+        grant_total = $2, updated_at = NOW()
        WHERE id = ANY($1)`,
-      [winner_ids]
+      [winner_ids, grantLimit]
     );
 
     // Mark competition as completed with winners selected
@@ -417,11 +507,11 @@ exports.selectWinners = async (req, res) => {
       [id]
     );
 
-    // Auto-create incubation document stubs and notify each winner
+    // Auto-create proposal + budget stubs for winners (agreement letter is mentor-generated later)
     const winners = await db.query(
       'SELECT id, user_id, name FROM startups WHERE id = ANY($1)', [winner_ids]
     );
-    const DOC_TYPES = ['detailed_proposal', 'agreement_letter', 'budget_list'];
+    const DOC_TYPES = ['detailed_proposal', 'budget_list'];
     for (const w of winners.rows) {
       for (const docType of DOC_TYPES) {
         await db.query(
@@ -434,134 +524,44 @@ exports.selectWinners = async (req, res) => {
 
       await createNotificationInternal(
         w.user_id, 'success',
-        "You've Advanced to Incubation (Stage 4)!",
-        `Congratulations! Your startup "${w.name}" has been selected as a winner of "${comp.rows[0].name}" and advanced to Stage 4: Incubation. Your document stubs are ready — start filling them in.`,
+        "You've Won — Advancing to Incubation!",
+        `Congratulations! Your startup "${w.name}" has been selected as a winner of "${comp.rows[0].name}" and advanced to Incubation. Your document stubs and grant funding are ready.`,
         '/dashboard/innovator?tab=incubation'
       );
     }
 
-    res.json({ success: true, message: 'Winners selected successfully.' });
+    // Advance non-winning participants to Stage 4 (Incubation) as well — all competition
+    // participants enter incubation; winners get grant docs, losers get business development access
+    const allParticipants = await db.query(
+      `SELECT cp.startup_id, s.user_id, s.name, s.pipeline_stage
+       FROM competition_participants cp
+       JOIN startups s ON s.id = cp.startup_id
+       WHERE cp.competition_id = $1 AND cp.startup_id != ALL($2) AND s.pipeline_stage < 4`,
+      [id, winner_ids]
+    );
+
+    for (const loser of allParticipants.rows) {
+      await db.query(
+        `UPDATE startups SET pipeline_stage = 4, pipeline_status = 'incubating', updated_at = NOW()
+         WHERE id = $1`,
+        [loser.startup_id]
+      );
+
+      await createNotificationInternal(
+        loser.user_id, 'info',
+        "Advancing to Incubation",
+        `Your startup "${loser.name}" participated in "${comp.rows[0].name}". Though not selected as a winner this time, you are advancing to the Incubation stage to continue building your business.`,
+        '/dashboard/innovator?tab=incubation'
+      );
+    }
+
+    res.json({ success: true, message: 'Winners selected and all participants advanced to incubation.' });
   } catch (err) {
     console.error('Select winners error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to select winners.' } });
   }
 };
 
-/**
- * GET /api/v1/coordinator/proposals
- * Startups in proposal_review stage with their budget requests
- */
-exports.getProposals = async (req, res) => {
-  try {
-    const result = await db.query(`
-      SELECT
-        s.id, s.name, s.founder_name, s.department, s.email,
-        s.pipeline_stage, s.pipeline_status, s.budget_requested, s.budget_approved,
-        s.notes, s.updated_at,
-        COALESCE(
-          json_agg(
-            json_build_object(
-              'id',          br.id,
-              'amount',      br.amount,
-              'category',    br.category,
-              'description', br.description,
-              'status',      br.status,
-              'requested_at',br.requested_at,
-              'coordinator_forwarded_at', br.coordinator_forwarded_at
-            ) ORDER BY br.requested_at DESC
-          ) FILTER (WHERE br.id IS NOT NULL),
-          '[]'
-        ) AS budget_requests
-      FROM startups s
-      LEFT JOIN budget_requests br ON br.startup_id = s.id
-      WHERE s.pipeline_stage = 5
-      GROUP BY s.id
-      ORDER BY s.updated_at DESC
-    `);
-
-    res.json({ success: true, data: result.rows });
-  } catch (err) {
-    console.error('Get proposals error:', err);
-    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch proposals.' } });
-  }
-};
-
-/**
- * POST /api/v1/coordinator/budget-requests
- * Create a budget request for a startup
- */
-exports.createBudgetRequest = async (req, res) => {
-  try {
-    const { startup_id, amount, category, description } = req.body;
-
-    if (!startup_id || !amount || !category) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id, amount, and category are required.' } });
-    }
-
-    const result = await db.query(
-      `INSERT INTO budget_requests (startup_id, amount, category, description)
-       VALUES ($1, $2, $3, $4) RETURNING *`,
-      [startup_id, amount, category, description || null]
-    );
-
-    // Update startup's budget_requested
-    await db.query(
-      'UPDATE startups SET budget_requested = $1, updated_at = NOW() WHERE id = $2',
-      [amount, startup_id]
-    );
-
-    res.status(201).json({ success: true, data: result.rows[0] });
-  } catch (err) {
-    console.error('Create budget request error:', err);
-    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to create budget request.' } });
-  }
-};
-
-/**
- * PATCH /api/v1/coordinator/budget-requests/:id/forward
- * Forward budget request to UIL (≤100k) or VP (>100k)
- */
-exports.forwardBudgetRequest = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { coordinator_notes } = req.body;
-
-    const br = await db.query('SELECT * FROM budget_requests WHERE id = $1', [id]);
-    if (br.rows.length === 0) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Budget request not found.' } });
-    }
-
-    const { amount, startup_id } = br.rows[0];
-    const newStatus = amount <= 100000 ? 'forwarded_uil' : 'forwarded_vp';
-    const approverRole = amount <= 100000 ? 'UIL' : 'VP';
-
-    const result = await db.query(
-      `UPDATE budget_requests
-       SET status = $1, coordinator_notes = $2, coordinator_forwarded_at = NOW(), updated_at = NOW()
-       WHERE id = $3 RETURNING *`,
-      [newStatus, coordinator_notes || null, id]
-    );
-
-    // Find the approver(s) and notify them
-    const approvers = await db.query('SELECT id FROM users WHERE role = $1', [approverRole]);
-    const startup = await db.query('SELECT name FROM startups WHERE id = $1', [startup_id]);
-    const startupName = startup.rows[0]?.name || 'a startup';
-
-    for (const approver of approvers.rows) {
-      await createNotificationInternal(
-        approver.id, 'warning',
-        'Budget Approval Required',
-        `A budget request of ${parseFloat(amount).toLocaleString()} ETB for "${startupName}" requires your approval.`,
-        `/dashboard/${approverRole.toLowerCase()}?tab=budgets`
-      );
-    }
-
-    res.json({ success: true, data: result.rows[0], forwarded_to: approverRole });
-  } catch (err) {
-    console.error('Forward budget request error:', err);
-    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to forward budget request.' } });
-  }
-};
 
 /**
  * GET /api/v1/coordinator/advisors
@@ -671,36 +671,6 @@ exports.unassignAdvisor = async (req, res) => {
 /**
  * GET /api/v1/coordinator/profit-reports
  */
-exports.getProfitReports = async (req, res) => {
-  try {
-    const result = await db.query(`
-      SELECT
-        pr.*,
-        s.name  AS startup_name,
-        s.founder_name,
-        s.pipeline_stage,
-        u.full_name AS submitted_by_name
-      FROM profit_reports pr
-      JOIN startups s ON pr.startup_id = s.id
-      LEFT JOIN users u ON pr.submitted_by = u.id
-      ORDER BY pr.year DESC, pr.quarter DESC, pr.submitted_at DESC
-    `);
-
-    const totals = await db.query(`
-      SELECT
-        COALESCE(SUM(revenue), 0)          AS total_revenue,
-        COALESCE(SUM(profit), 0)           AS total_profit,
-        COALESCE(SUM(university_share), 0) AS total_university_share
-      FROM profit_reports
-    `);
-
-    res.json({ success: true, data: result.rows, totals: totals.rows[0] });
-  } catch (err) {
-    console.error('Get profit reports error:', err);
-    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch profit reports.' } });
-  }
-};
-
 // ─── Application Window Management ───────────────────────────────────────────
 
 /**
@@ -721,6 +691,44 @@ exports.getApplicationWindow = async (req, res) => {
   } catch (err) {
     console.error('Get application window error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch application window.' } });
+  }
+};
+
+/**
+ * PATCH /api/v1/coordinator/application-window/form-config
+ * Body: { student_form_config, staff_form_config }
+ * Updates form field configuration on the most recent (active or last) window.
+ */
+exports.updateFormConfig = async (req, res) => {
+  try {
+    const { student_form_config, staff_form_config } = req.body;
+
+    const latest = await db.query(
+      `SELECT id FROM application_windows ORDER BY created_at DESC LIMIT 1`
+    );
+    if (latest.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No application window exists yet.' } });
+    }
+
+    const windowId = latest.rows[0].id;
+    const result = await db.query(
+      `UPDATE application_windows
+       SET student_form_config = COALESCE($1, student_form_config),
+           staff_form_config   = COALESCE($2, staff_form_config),
+           updated_at = NOW()
+       WHERE id = $3
+       RETURNING *`,
+      [
+        student_form_config ? JSON.stringify(student_form_config) : null,
+        staff_form_config   ? JSON.stringify(staff_form_config)   : null,
+        windowId,
+      ]
+    );
+
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Update form config error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to update form configuration.' } });
   }
 };
 
@@ -751,6 +759,41 @@ exports.createApplicationWindow = async (req, res) => {
   } catch (err) {
     console.error('Create application window error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to create application window.' } });
+  }
+};
+
+/**
+ * PATCH /api/v1/coordinator/application-window/extend
+ * Extends the close_date of the active application window
+ * Body: { close_date }
+ */
+exports.extendApplicationWindow = async (req, res) => {
+  try {
+    const { close_date } = req.body;
+
+    if (!close_date) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'close_date is required.' } });
+    }
+
+    const active = await db.query(`SELECT * FROM application_windows WHERE is_active = TRUE LIMIT 1`);
+    if (active.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No active application window found.' } });
+    }
+
+    const win = active.rows[0];
+    if (win.close_date && new Date(close_date) <= new Date(win.close_date)) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'New deadline must be later than the current deadline.' } });
+    }
+
+    const result = await db.query(
+      `UPDATE application_windows SET close_date = $1, updated_at = NOW() WHERE is_active = TRUE RETURNING *`,
+      [close_date]
+    );
+
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Extend application window error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to extend application window.' } });
   }
 };
 

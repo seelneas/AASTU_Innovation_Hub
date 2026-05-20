@@ -20,12 +20,20 @@ export default function Footer() {
           <h2 className="font-display text-3xl lg:text-4xl text-foreground mb-6">
             Ready to build something extraordinary?
           </h2>
-          <Link
-            to="/register"
-            className="inline-block bg-primary text-primary-foreground font-semibold px-8 py-3.5 rounded-lg hover:scale-[1.02] transition-transform text-lg"
-          >
-            Start Your Application
-          </Link>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
+            <Link
+              to="/register"
+              className="inline-block bg-primary text-primary-foreground font-semibold px-8 py-3.5 rounded-lg hover:scale-[1.02] transition-transform text-lg"
+            >
+              Start Your Application
+            </Link>
+            <Link
+              to="/apply-as-investor"
+              className="inline-block border border-primary text-primary font-semibold px-8 py-3.5 rounded-lg hover:bg-primary/10 transition-all text-lg"
+            >
+              Apply as Investor
+            </Link>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-8 mb-12">

@@ -74,7 +74,7 @@ function OverviewSection() {
   const highlights = [
     { label: 'Pending Budget Approvals', value: pendingGrants, icon: Briefcase, color: 'text-amber-600 bg-amber-50' },
     { label: 'Active Incubation Cohorts', value: metrics.active_incubation_cohorts, icon: Building2, color: 'text-blue-600 bg-blue-50' },
-    { label: 'Startups Generating Revenue', value: metrics.startups_generating_revenue, icon: TrendingUp, color: 'text-primary bg-primary/10' },
+    { label: 'Startups Graduated', value: metrics.startups_graduated, icon: TrendingUp, color: 'text-primary bg-primary/10' },
   ];
 
   const funnelData = pipeline_distribution.map(d => ({

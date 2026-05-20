@@ -1,8 +1,13 @@
 import api from '@/lib/api';
 
+export interface TeamMember {
+  name: string;
+  role: string;
+}
+
 export interface ApplicationFormData {
+  applicant_type: string;
   full_name: string;
-  university_name: string;
   school_college: string;
   department: string;
   phone_number: string;
@@ -22,6 +27,7 @@ export interface ApplicationFormData {
   confirmation_checked: boolean;
   gantt_chart?: File | null;
   budget_table?: File | null;
+  team_members?: TeamMember[];
 }
 
 export interface ApplicationSummary {
@@ -39,6 +45,7 @@ export interface ApplicationSummary {
   startup_id?: string | null;
   pipeline_stage?: number | null;
   pipeline_status?: string | null;
+  is_competition_winner?: boolean | null;
 }
 
 export interface ApplicationDetail extends ApplicationFormData {
@@ -85,29 +92,14 @@ export interface DashboardStats {
       created_at: string;
     }>;
   };
-  documents: {
-    stats: {
-      total: string;
-      pending: string;
-      approved: string;
-      rejected: string;
-    };
-    recent: Array<{
-      id: string;
-      name: string;
-      file_type: string;
-      file_size: number;
-      status: string;
-      uploaded_at: string;
-    }>;
-  };
 }
 
 function buildFormData(data: Partial<ApplicationFormData>, extra?: Record<string, string>): FormData {
   const formData = new FormData();
 
   const textFields = [
-    'full_name', 'university_name', 'school_college', 'department',
+    'applicant_type',
+    'full_name', 'school_college', 'department',
     'phone_number', 'email_address', 'submission_date', 'year_of_study',
     'project_title', 'short_summary', 'background_justification',
     'general_objective', 'specific_objectives', 'application_area',
@@ -129,6 +121,9 @@ function buildFormData(data: Partial<ApplicationFormData>, extra?: Record<string
   }
   if (data.budget_table) {
     formData.append('budget_table', data.budget_table);
+  }
+  if (data.team_members && data.team_members.length > 0) {
+    formData.append('team_members', JSON.stringify(data.team_members));
   }
 
   if (extra) {
@@ -181,36 +176,46 @@ export interface ApplicationListItem {
   created_at: string;
   applicant_email: string;
   year_of_study?: string;
+  resubmission_count?: number;
 }
 
 export const applicationService = {
-  async submitApplication(data: ApplicationFormData, draftId?: string): Promise<any> {
+  async submitApplication(data: ApplicationFormData, draftId?: string, onUploadProgress?: (pct: number) => void): Promise<any> {
     const extra: Record<string, string> = {};
     if (draftId) extra.draft_id = draftId;
     const formData = buildFormData(data, extra);
 
     const response = await api.post('/applications', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: onUploadProgress
+        ? (e) => { if (e.total) onUploadProgress(Math.round((e.loaded / e.total) * 100)); }
+        : undefined,
     });
     return response.data;
   },
 
-  async saveDraft(data: Partial<ApplicationFormData>, lastCompletedStep: number): Promise<any> {
+  async saveDraft(data: Partial<ApplicationFormData>, lastCompletedStep: number, onUploadProgress?: (pct: number) => void): Promise<any> {
     const formData = buildFormData(data);
     formData.append('last_completed_step', String(lastCompletedStep));
 
     const response = await api.post('/applications/draft', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: onUploadProgress
+        ? (e) => { if (e.total) onUploadProgress(Math.round((e.loaded / e.total) * 100)); }
+        : undefined,
     });
     return response.data;
   },
 
-  async updateDraft(id: string, data: Partial<ApplicationFormData>, lastCompletedStep: number): Promise<any> {
+  async updateDraft(id: string, data: Partial<ApplicationFormData>, lastCompletedStep: number, onUploadProgress?: (pct: number) => void): Promise<any> {
     const formData = buildFormData(data);
     formData.append('last_completed_step', String(lastCompletedStep));
 
     const response = await api.put(`/applications/${id}/draft`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: onUploadProgress
+        ? (e) => { if (e.total) onUploadProgress(Math.round((e.loaded / e.total) * 100)); }
+        : undefined,
     });
     return response.data;
   },

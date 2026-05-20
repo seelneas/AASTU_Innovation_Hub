@@ -31,6 +31,8 @@ export interface SuccessStory {
   id: string;
   name: string;
   founder: string;
+  department: string;
+  jobs_created: number;
   revenue: string;
   revenueRaw: number;
   desc: string;

@@ -111,7 +111,10 @@ exports.updateRubric = async (req, res) => {
 
 /**
  * POST /api/v1/evaluation/rubrics/:id/assess
- * Mentor submits a scored assessment for a startup
+ * Mentor submits a scored assessment for a startup.
+ * When an evaluation_period_id is provided and that period has a criteria_snapshot,
+ * the snapshot is used for scoring (not the live rubric). This ensures historical
+ * assessments stay consistent even if the base rubric is later edited.
  */
 exports.submitAssessment = async (req, res) => {
   try {
@@ -128,7 +131,18 @@ exports.submitAssessment = async (req, res) => {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Rubric not found.' } });
     }
 
-    const criteria = rubricResult.rows[0].criteria;
+    // Use the period's frozen criteria snapshot if available; fall back to live rubric
+    let criteria = rubricResult.rows[0].criteria;
+    if (evaluation_period_id) {
+      const periodRes = await db.query(
+        `SELECT criteria_snapshot FROM evaluation_periods WHERE id = $1`,
+        [evaluation_period_id]
+      );
+      if (periodRes.rows.length > 0 && periodRes.rows[0].criteria_snapshot) {
+        criteria = periodRes.rows[0].criteria_snapshot;
+      }
+    }
+
     let weightedScore = 0;
     for (const criterion of criteria) {
       const scoreEntry = scores.find(s => s.criterion_name === criterion.name);
@@ -241,32 +255,110 @@ exports.getProgress = async (req, res) => {
 
 /**
  * POST /api/v1/evaluation/periods
- * Coordinator creates an evaluation period linked to a rubric
+ * Coordinator creates an evaluation period.
+ * If a rubric is linked, its criteria are snapshotted into criteria_snapshot.
+ * The coordinator may pass a custom criteria_snapshot in the body to override the rubric copy.
  */
 exports.createPeriod = async (req, res) => {
   try {
-    const { label, rubric_id, start_date, end_date, phase } = req.body;
+    const { label, rubric_id, start_date, end_date, phase, quarter, criteria_snapshot } = req.body;
     if (!label || !start_date || !end_date) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'label, start_date, and end_date are required.' } });
     }
     if (new Date(end_date) <= new Date(start_date)) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'end_date must be after start_date.' } });
     }
+
+    let snapshotToStore = null;
+
     if (rubric_id) {
-      const rCheck = await db.query(`SELECT id FROM evaluation_rubrics WHERE id = $1 AND is_active = TRUE`, [rubric_id]);
+      const rCheck = await db.query(`SELECT id, criteria FROM evaluation_rubrics WHERE id = $1 AND is_active = TRUE`, [rubric_id]);
       if (rCheck.rows.length === 0) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Rubric not found or inactive.' } });
       }
+      // Coordinator-provided snapshot overrides the rubric copy; else use rubric criteria as-is
+      snapshotToStore = criteria_snapshot ?? rCheck.rows[0].criteria;
+    } else if (criteria_snapshot) {
+      snapshotToStore = criteria_snapshot;
     }
+
+    // Validate snapshot weights sum to 100 if provided
+    if (snapshotToStore) {
+      const total = snapshotToStore.reduce((s, c) => s + (parseFloat(c.weight) || 0), 0);
+      if (Math.abs(total - 100) > 0.01) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: `Criteria weights must sum to 100. Current: ${total}` } });
+      }
+    }
+
     const result = await db.query(
-      `INSERT INTO evaluation_periods (label, rubric_id, start_date, end_date, phase, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [label, rubric_id || null, start_date, end_date, phase || 'prototyping', req.user.id]
+      `INSERT INTO evaluation_periods (label, rubric_id, start_date, end_date, phase, quarter, criteria_snapshot, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [label, rubric_id || null, start_date, end_date, phase || 'prototyping',
+       quarter || null, snapshotToStore ? JSON.stringify(snapshotToStore) : null, req.user.id]
     );
     res.status(201).json({ success: true, data: result.rows[0] });
   } catch (err) {
     console.error('Create period error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to create evaluation period.' } });
+  }
+};
+
+/**
+ * PATCH /api/v1/evaluation/periods/:periodId
+ * Coordinator adjusts a period's criteria_snapshot before it starts.
+ * Once start_date is reached the period is locked and edits are rejected.
+ */
+exports.updatePeriod = async (req, res) => {
+  try {
+    const { periodId } = req.params;
+    const { label, criteria_snapshot, rubric_id } = req.body;
+
+    const periodRes = await db.query(`SELECT * FROM evaluation_periods WHERE id = $1`, [periodId]);
+    if (periodRes.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Evaluation period not found.' } });
+    }
+
+    const period = periodRes.rows[0];
+
+    // Auto-lock if start_date already passed
+    if (!period.is_locked && new Date(period.start_date) <= new Date()) {
+      await db.query(`UPDATE evaluation_periods SET is_locked = TRUE, updated_at = NOW() WHERE id = $1`, [periodId]);
+      return res.status(409).json({ success: false, error: { code: 'PERIOD_LOCKED', message: 'This period has already started and its criteria are locked.' } });
+    }
+    if (period.is_locked) {
+      return res.status(409).json({ success: false, error: { code: 'PERIOD_LOCKED', message: 'This period has already started and its criteria are locked.' } });
+    }
+
+    let snapshotToStore = period.criteria_snapshot;
+
+    if (criteria_snapshot !== undefined) {
+      const total = criteria_snapshot.reduce((s, c) => s + (parseFloat(c.weight) || 0), 0);
+      if (Math.abs(total - 100) > 0.01) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: `Criteria weights must sum to 100. Current: ${total}` } });
+      }
+      snapshotToStore = criteria_snapshot;
+    } else if (rubric_id && rubric_id !== period.rubric_id) {
+      // Switching rubric — re-snapshot from the new rubric
+      const rCheck = await db.query(`SELECT criteria FROM evaluation_rubrics WHERE id = $1 AND is_active = TRUE`, [rubric_id]);
+      if (rCheck.rows.length === 0) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Rubric not found or inactive.' } });
+      }
+      snapshotToStore = rCheck.rows[0].criteria;
+    }
+
+    const result = await db.query(
+      `UPDATE evaluation_periods SET
+         label             = COALESCE($1, label),
+         rubric_id         = COALESCE($2, rubric_id),
+         criteria_snapshot = COALESCE($3, criteria_snapshot),
+         updated_at        = NOW()
+       WHERE id = $4 RETURNING *`,
+      [label || null, rubric_id || null, snapshotToStore ? JSON.stringify(snapshotToStore) : null, periodId]
+    );
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Update period error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to update evaluation period.' } });
   }
 };
 
@@ -441,8 +533,32 @@ exports.submitProgressReport = async (req, res) => {
     }
     const period = periodRow.rows[0];
     const now = new Date();
-    if (now < new Date(period.start_date) || now > new Date(period.end_date)) {
-      return res.status(400).json({ success: false, error: { code: 'PERIOD_CLOSED', message: 'This evaluation period is not currently open.' } });
+
+    if (now > new Date(period.end_date)) {
+      return res.status(400).json({ success: false, error: { code: 'PERIOD_CLOSED', message: 'This evaluation period has already closed.' } });
+    }
+
+    if (now < new Date(period.start_date)) {
+      // Allow early access if previous quarter in the same cycle was already submitted
+      let canAccessEarly = false;
+      if (period.quarter && period.quarter > 1 && period.cycle_id) {
+        const prevPeriodRes = await db.query(
+          `SELECT id FROM evaluation_periods WHERE cycle_id = $1 AND quarter = $2`,
+          [period.cycle_id, period.quarter - 1]
+        );
+        if (prevPeriodRes.rows.length > 0) {
+          const prevAssessmentRes = await db.query(
+            `SELECT ra.id FROM rubric_assessments ra
+             JOIN startups s ON s.id = ra.startup_id
+             WHERE ra.evaluation_period_id = $1 AND s.user_id = $2`,
+            [prevPeriodRes.rows[0].id, req.user.id]
+          );
+          canAccessEarly = prevAssessmentRes.rows.length > 0;
+        }
+      }
+      if (!canAccessEarly) {
+        return res.status(400).json({ success: false, error: { code: 'PERIOD_NOT_OPEN', message: 'This evaluation period has not started yet. Complete the previous quarter first.' } });
+      }
     }
 
     const startupRow = await db.query(
@@ -509,13 +625,14 @@ exports.getMyAssessmentDetail = async (req, res) => {
          ra.evaluation_period_id,
          er.name AS rubric_name, er.criteria AS rubric_criteria,
          u.full_name AS mentor_name,
-         ep.label AS ep_label, ep.start_date, ep.end_date
+         ep.label AS ep_label, ep.start_date, ep.end_date, ep.quarter,
+         COALESCE(ep.criteria_snapshot, er.criteria) AS effective_criteria
        FROM rubric_assessments ra
        JOIN evaluation_rubrics er ON er.id = ra.rubric_id
        JOIN users u ON u.id = ra.mentor_id
        LEFT JOIN evaluation_periods ep ON ep.id = ra.evaluation_period_id
        WHERE ra.startup_id = $1
-       ORDER BY ra.submitted_at DESC`,
+       ORDER BY ep.quarter ASC NULLS LAST, ra.submitted_at ASC`,
       [startupId]
     );
     res.json({
@@ -554,5 +671,239 @@ exports.getMyPeriodStatus = async (req, res) => {
   } catch (err) {
     console.error('Get my period status error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch period status.' } });
+  }
+};
+
+/**
+ * GET /api/v1/evaluation/my-progress-reports
+ * Innovator: all progress reports submitted by this startup, with period metadata
+ */
+exports.getMyProgressReports = async (req, res) => {
+  try {
+    const startupRow = await db.query(`SELECT id FROM startups WHERE user_id = $1 LIMIT 1`, [req.user.id]);
+    if (startupRow.rows.length === 0) {
+      return res.json({ success: true, data: [] });
+    }
+    const startupId = startupRow.rows[0].id;
+    const result = await db.query(
+      `SELECT pr.*, ep.label AS period_label, ep.quarter, ep.cycle_id, ep.start_date, ep.end_date
+       FROM progress_reports pr
+       JOIN evaluation_periods ep ON ep.id = pr.evaluation_period_id
+       WHERE pr.startup_id = $1
+       ORDER BY ep.quarter ASC NULLS LAST, pr.submitted_at ASC`,
+      [startupId]
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get my progress reports error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch progress reports.' } });
+  }
+};
+
+// ─── Evaluation Cycles ────────────────────────────────────────────────────────
+
+function addMonths(date, months) {
+  const d = new Date(date);
+  d.setMonth(d.getMonth() + months);
+  return d;
+}
+
+/**
+ * POST /api/v1/evaluation/cycles
+ * Coordinator creates a named evaluation cycle with a passing mark.
+ * Automatically generates 4 quarterly evaluation periods spanning one year.
+ */
+exports.createCycle = async (req, res) => {
+  try {
+    const { label, phase, passing_mark, start_date, rubric_id } = req.body;
+
+    if (!label || !start_date) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'label and start_date are required.' } });
+    }
+
+    const mark = parseFloat(passing_mark);
+    if (isNaN(mark) || mark < 0 || mark > 5) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'passing_mark must be between 0 and 5.' } });
+    }
+
+    let criteria = null;
+    if (rubric_id) {
+      const rRes = await db.query(
+        'SELECT criteria FROM evaluation_rubrics WHERE id = $1 AND is_active = TRUE',
+        [rubric_id]
+      );
+      if (rRes.rows.length === 0) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Rubric not found or inactive.' } });
+      }
+      criteria = rRes.rows[0].criteria;
+    }
+
+    const cycleRes = await db.query(
+      `INSERT INTO evaluation_cycles (label, phase, passing_mark, start_date, created_by)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [label, phase || 'prototyping', mark, start_date, req.user.id]
+    );
+    const cycle = cycleRes.rows[0];
+
+    // Auto-create 4 quarterly periods spread across 12 months
+    const quarters = [
+      { label: `${label} — Q1`, quarter: 1, offset: 0 },
+      { label: `${label} — Q2`, quarter: 2, offset: 3 },
+      { label: `${label} — Q3`, quarter: 3, offset: 6 },
+      { label: `${label} — Q4`, quarter: 4, offset: 9 },
+    ];
+
+    for (const q of quarters) {
+      const qStart = addMonths(new Date(start_date), q.offset);
+      const qEnd   = addMonths(new Date(start_date), q.offset + 3);
+      qEnd.setDate(qEnd.getDate() - 1);
+
+      await db.query(
+        `INSERT INTO evaluation_periods
+           (label, rubric_id, start_date, end_date, phase, quarter, criteria_snapshot, created_by, cycle_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          q.label,
+          rubric_id || null,
+          qStart.toISOString(),
+          qEnd.toISOString(),
+          phase || 'prototyping',
+          q.quarter,
+          criteria ? JSON.stringify(criteria) : null,
+          req.user.id,
+          cycle.id,
+        ]
+      );
+    }
+
+    res.status(201).json({ success: true, data: cycle });
+  } catch (err) {
+    console.error('Create cycle error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to create evaluation cycle.' } });
+  }
+};
+
+/**
+ * GET /api/v1/evaluation/cycles
+ * List all evaluation cycles with period completion counts
+ */
+exports.listCycles = async (req, res) => {
+  try {
+    const { phase } = req.query;
+    const params = [];
+    let where = '';
+    if (phase) { params.push(phase); where = 'WHERE ec.phase = $1'; }
+
+    const result = await db.query(
+      `SELECT
+         ec.*,
+         COUNT(DISTINCT ep.id)::INT                                              AS period_count,
+         COUNT(DISTINCT ep.id) FILTER (WHERE NOW() > ep.end_date)::INT           AS completed_periods,
+         COUNT(DISTINCT ra.startup_id)::INT                                       AS startups_evaluated
+       FROM evaluation_cycles ec
+       LEFT JOIN evaluation_periods ep ON ep.cycle_id = ec.id
+       LEFT JOIN rubric_assessments ra ON ra.evaluation_period_id = ep.id
+       ${where}
+       GROUP BY ec.id
+       ORDER BY ec.start_date DESC`,
+      params
+    );
+
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('List cycles error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch evaluation cycles.' } });
+  }
+};
+
+/**
+ * GET /api/v1/evaluation/cycles/:cycleId/eligibility
+ * Per-startup: average weighted score across all periods in this cycle vs passing mark.
+ * Returns both startups that have scores AND all stage-2/3 startups that have none yet.
+ */
+exports.getCycleEligibility = async (req, res) => {
+  try {
+    const { cycleId } = req.params;
+
+    const cycleRes = await db.query('SELECT * FROM evaluation_cycles WHERE id = $1', [cycleId]);
+    if (cycleRes.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Evaluation cycle not found.' } });
+    }
+    const cycle = cycleRes.rows[0];
+
+    // Also include periods belonging to cycle to count how many exist
+    const periodCountRes = await db.query(
+      'SELECT COUNT(*)::INT AS cnt FROM evaluation_periods WHERE cycle_id = $1',
+      [cycleId]
+    );
+    const totalPeriods = periodCountRes.rows[0].cnt;
+
+    // Startups that have at least one assessment in this cycle's periods
+    const scoredRes = await db.query(
+      `SELECT
+         s.id                                                              AS startup_id,
+         s.name                                                            AS startup_name,
+         s.founder_name,
+         s.department,
+         s.pipeline_stage,
+         COUNT(DISTINCT ra.evaluation_period_id)::INT                     AS periods_evaluated,
+         ROUND(AVG(ra.weighted_score)::NUMERIC, 2)                        AS avg_score,
+         $2::NUMERIC                                                       AS passing_mark,
+         (AVG(ra.weighted_score) IS NOT NULL
+          AND AVG(ra.weighted_score) >= $2)                               AS is_eligible
+       FROM evaluation_periods ep
+       JOIN rubric_assessments ra ON ra.evaluation_period_id = ep.id
+       JOIN startups s ON s.id = ra.startup_id
+       WHERE ep.cycle_id = $1
+       GROUP BY s.id, s.name, s.founder_name, s.department, s.pipeline_stage
+       ORDER BY avg_score DESC NULLS LAST`,
+      [cycleId, cycle.passing_mark]
+    );
+
+    // Startups in prototyping/competition stage with NO score yet in this cycle
+    const unscoredRes = await db.query(
+      `SELECT
+         s.id          AS startup_id,
+         s.name        AS startup_name,
+         s.founder_name,
+         s.department,
+         s.pipeline_stage,
+         0::INT        AS periods_evaluated,
+         NULL          AS avg_score,
+         $1::NUMERIC   AS passing_mark,
+         false         AS is_eligible
+       FROM startups s
+       WHERE s.pipeline_stage IN (2, 3)
+         AND s.id NOT IN (
+           SELECT DISTINCT ra.startup_id
+           FROM rubric_assessments ra
+           JOIN evaluation_periods ep ON ep.id = ra.evaluation_period_id
+           WHERE ep.cycle_id = $2
+         )
+       ORDER BY s.name`,
+      [cycle.passing_mark, cycleId]
+    );
+
+    res.json({
+      success: true,
+      data: {
+        cycle,
+        total_periods: totalPeriods,
+        eligibility: [
+          ...scoredRes.rows.map(r => ({
+            ...r,
+            avg_score: r.avg_score !== null ? parseFloat(r.avg_score) : null,
+            passing_mark: parseFloat(r.passing_mark),
+          })),
+          ...unscoredRes.rows.map(r => ({
+            ...r,
+            passing_mark: parseFloat(r.passing_mark),
+          })),
+        ],
+      },
+    });
+  } catch (err) {
+    console.error('Get cycle eligibility error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch eligibility data.' } });
   }
 };

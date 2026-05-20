@@ -3,6 +3,7 @@ const router = express.Router();
 const authMiddleware = require('../middleware/authMiddleware');
 const roleGuard = require('../middleware/roleGuard');
 const ctrl = require('../controllers/grantController');
+const { handleEvidenceUpload } = require('../middleware/fileUpload');
 
 router.use(authMiddleware);
 
@@ -24,7 +25,8 @@ router.get('/:startupId', ctrl.getGrants);
 router.post('/:startupId/request', roleGuard(['STU']), ctrl.createGrantRequest);
 
 // Evidence
-router.post('/:requestId/evidence', roleGuard(['STU']), ctrl.submitEvidence);
+router.get('/evidence/:evidenceId/file/:fileIndex', ctrl.downloadEvidenceFile);
+router.post('/:requestId/evidence', roleGuard(['STU']), handleEvidenceUpload, ctrl.submitEvidence);
 router.get('/:requestId/evidence', ctrl.getEvidence);
 
 module.exports = router;
