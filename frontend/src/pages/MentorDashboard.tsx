@@ -134,7 +134,7 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
                 <div className="min-w-0 flex-1">
                   <h2 className="text-lg font-bold text-foreground">{detail.project_title}</h2>
                   <p className="text-sm text-muted-foreground mt-0.5">{detail.full_name} · {detail.department}</p>
-                  <p className="text-xs text-muted-foreground">{detail.university_name} · Year {detail.year_of_study}</p>
+                  <p className="text-xs text-muted-foreground">{detail.school_college} · Year {detail.year_of_study}</p>
                 </div>
                 <span className={cn('px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wide flex-shrink-0', statusConfig[detail.status]?.color)}>
                   {statusConfig[detail.status]?.label}
