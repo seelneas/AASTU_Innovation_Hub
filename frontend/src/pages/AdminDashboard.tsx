@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 const ROLE_LABELS: Record<UserRole, string> = {
   innovator: 'Innovator', mentor: 'Mentor', coordinator: 'Coordinator',
   advisor: 'Advisor', uil: 'UIL Manager', vp: 'Vice President',
-  president: 'President', superadmin: 'Super Admin',
+  president: 'President', investor: 'Investor',
 };
 
 const ROLE_COLORS: Record<UserRole, string> = {
@@ -26,11 +26,11 @@ const ROLE_COLORS: Record<UserRole, string> = {
   uil:         'bg-orange-100 text-orange-700',
   vp:          'bg-red-100 text-red-700',
   president:   'bg-indigo-100 text-indigo-700',
-  superadmin:  'bg-rose-100 text-rose-700',
+  investor:    'bg-green-100 text-green-700',
 };
 
 const ALL_ROLES: UserRole[] = [
-  'innovator', 'mentor', 'coordinator', 'advisor', 'uil', 'vp', 'president', 'superadmin'
+  'innovator', 'mentor', 'coordinator', 'advisor', 'uil', 'vp', 'president', 'investor'
 ];
 
 // ── Role Assignment Modal ─────────────────────────────────────────────────────

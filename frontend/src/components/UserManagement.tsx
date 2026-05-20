@@ -42,6 +42,7 @@ const STATUS_CONFIG: Record<UserStatus, { label: string; icon: React.ElementType
 const ROLE_LABELS: Record<UserRole, string> = {
   innovator: 'Innovator', mentor: 'Mentor', coordinator: 'Coordinator',
   advisor: 'Advisor', uil: 'UIL Manager', vp: 'Vice President', president: 'President',
+  investor: 'Investor',
 };
 
 const ROLE_COLORS: Record<UserRole, string> = {
@@ -52,6 +53,7 @@ const ROLE_COLORS: Record<UserRole, string> = {
   uil:         'bg-orange-100 text-orange-700',
   vp:          'bg-red-100 text-red-700',
   president:   'bg-indigo-100 text-indigo-700',
+  investor:    'bg-green-100 text-green-700',
 };
 
 const ALL_ROLES: { value: UserRole; label: string }[] = [

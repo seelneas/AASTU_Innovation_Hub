@@ -280,7 +280,7 @@ function BrowseProjectsView() {
                       {appDetail?.department ? ` · ${appDetail.department}` : detailProject.department ? ` · ${detailProject.department}` : ''}
                     </p>
                     {appDetail && (
-                      <p className="text-white/60 text-xs mt-0.5">{appDetail.university_name} · Year {appDetail.year_of_study}</p>
+                      <p className="text-white/60 text-xs mt-0.5">{appDetail.school_college} · Year {appDetail.year_of_study}</p>
                     )}
                   </div>
                 </div>
