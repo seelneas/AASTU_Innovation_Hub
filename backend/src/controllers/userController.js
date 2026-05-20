@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { createNotificationInternal } = require('./notificationController');
 
 exports.getMe = async (req, res, next) => {
   try {
@@ -43,34 +44,51 @@ exports.updateMe = async (req, res, next) => {
 };
 
 exports.createUser = async (req, res, next) => {
-  const { full_name, email, role, college, department, phone, password } = req.body;
+  const { full_name, email, role, college, department, phone } = req.body;
   const bcrypt = require('bcrypt');
+  const crypto = require('crypto');
+
+  const COORDINATOR_CREATABLE_ROLES = ['MTR', 'ADV', 'UIL', 'VP', 'PRES'];
 
   try {
-    // Check if user already exists
+    if (!full_name || !email || !role) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_001', message: 'full_name, email, and role are required.' }
+      });
+    }
+
+    if (!COORDINATOR_CREATABLE_ROLES.includes(role)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_002', message: `Role must be one of: ${COORDINATOR_CREATABLE_ROLES.join(', ')}. Innovators (STU) self-register.` }
+      });
+    }
+
     const existing = await db.query('SELECT id FROM users WHERE email = $1', [email]);
     if (existing.rows.length > 0) {
       return res.status(400).json({
         success: false,
-        error: { code: 'AUTH_001', message: 'Email already registered' }
+        error: { code: 'AUTH_001', message: 'Email already registered.' }
       });
     }
 
+    // Generate a random 12-char temporary password
+    const tempPassword = crypto.randomBytes(8).toString('base64').slice(0, 12) + '!1';
     const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 10;
-    const password_hash = await bcrypt.hash(password || 'AASTU_Temporary_123!', saltRounds);
+    const password_hash = await bcrypt.hash(tempPassword, saltRounds);
 
     const result = await db.query(
-      `INSERT INTO users (full_name, email, role, college, department, phone, password_hash, is_verified, must_change_password) 
-       VALUES ($1, $2, $3, $4, $5, $6, $7, true, true) 
+      `INSERT INTO users (full_name, email, role, college, department, phone, password_hash, is_verified, must_change_password)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, true, true)
        RETURNING id, full_name, email, role, must_change_password`,
-      [full_name, email, role, college || 'ADMIN', department, phone, password_hash]
+      [full_name, email, role, college || 'AASTU', department, phone, password_hash]
     );
-
 
     res.status(201).json({
       success: true,
-      message: 'User created successfully',
-      data: result.rows[0]
+      message: 'User created successfully. Share the temporary password with the user — they must change it on first login.',
+      data: { ...result.rows[0], temporary_password: tempPassword }
     });
   } catch (err) {
     next(err);
@@ -87,6 +105,126 @@ exports.getAllUsers = async (req, res, next) => {
     res.status(200).json({
       success: true,
       data: result.rows
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.changeUserRole = async (req, res, next) => {
+  const { id } = req.params;
+  const { role } = req.body;
+
+  const VALID_ROLES = ['STU', 'MTR', 'CRD', 'ADV', 'UIL', 'VP', 'PRES'];
+  if (!role || !VALID_ROLES.includes(role)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_001', message: `Invalid role. Must be one of: ${VALID_ROLES.join(', ')}` }
+    });
+  }
+
+  // Coordinator cannot change their own role (prevents accidental self-lockout)
+  if (id === req.user.id) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'AUTH_012', message: 'You cannot change your own role.' }
+    });
+  }
+
+  try {
+    const existing = await db.query('SELECT id, role, full_name FROM users WHERE id = $1', [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found' } });
+    }
+
+    const oldRole = existing.rows[0].role;
+    if (oldRole === role) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_002', message: 'User already has this role.' }
+      });
+    }
+
+    const result = await db.query(
+      'UPDATE users SET role = $1, updated_at = NOW() WHERE id = $2 RETURNING id, full_name, email, role',
+      [role, id]
+    );
+
+    // Write audit log
+    await db.query(
+      `INSERT INTO audit_logs (actor_id, action, target_user_id, old_value, new_value, ip_address)
+       VALUES ($1, 'role_change', $2, $3, $4, $5)`,
+      [
+        req.user.id,
+        id,
+        JSON.stringify({ role: oldRole }),
+        JSON.stringify({ role }),
+        req.ip
+      ]
+    );
+
+    // Revoke all active tokens for the affected user so their new role takes effect on next login
+    const { revokeAllUserTokens } = require('../services/tokenBlacklist');
+    await revokeAllUserTokens(id);
+
+    res.status(200).json({
+      success: true,
+      message: `Role updated from ${oldRole} to ${role}. User will see their new role on next login.`,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getAuditLogs = async (req, res, next) => {
+  const { page = 1, limit = 50, action, target_user_id } = req.query;
+  const offset = (parseInt(page) - 1) * parseInt(limit);
+
+  try {
+    const conditions = [];
+    const values = [];
+
+    if (action) {
+      conditions.push(`al.action = $${values.length + 1}`);
+      values.push(action);
+    }
+    if (target_user_id) {
+      conditions.push(`al.target_user_id = $${values.length + 1}`);
+      values.push(target_user_id);
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    values.push(parseInt(limit), offset);
+
+    const result = await db.query(
+      `SELECT
+         al.id, al.action, al.old_value, al.new_value, al.ip_address, al.created_at,
+         actor.full_name  AS actor_name,  actor.email  AS actor_email,
+         target.full_name AS target_name, target.email AS target_email
+       FROM audit_logs al
+       JOIN users actor ON actor.id = al.actor_id
+       LEFT JOIN users target ON target.id = al.target_user_id
+       ${where}
+       ORDER BY al.created_at DESC
+       LIMIT $${values.length - 1} OFFSET $${values.length}`,
+      values
+    );
+
+    const countResult = await db.query(
+      `SELECT COUNT(*) FROM audit_logs al ${where}`,
+      values.slice(0, -2)
+    );
+
+    res.status(200).json({
+      success: true,
+      data: result.rows,
+      meta: {
+        total: parseInt(countResult.rows[0].count),
+        page: parseInt(page),
+        limit: parseInt(limit)
+      }
     });
   } catch (err) {
     next(err);
@@ -132,6 +270,148 @@ exports.updateUser = async (req, res, next) => {
     res.status(200).json({ success: true, message: 'User updated successfully', data: result.rows[0] });
   } catch (err) {
     next(err);
+  }
+};
+
+/**
+ * GET /api/v1/competitions
+ * Returns upcoming/active competitions for innovators, with registration status for their startup.
+ */
+exports.getOpenCompetitions = async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    // Resolve the innovator's startup (must be approved, stage >= 2)
+    const startupRes = await db.query(
+      `SELECT id, pipeline_stage FROM startups WHERE user_id = $1 AND pipeline_stage >= 2 LIMIT 1`,
+      [userId]
+    );
+    const startup = startupRes.rows[0] || null;
+
+    const result = await db.query(`
+      SELECT
+        c.id, c.name, c.description, c.date, c.max_winners, c.grant_limit,
+        c.status, c.winners_selected,
+        COUNT(cp.id)::int AS participant_count
+      FROM competitions c
+      LEFT JOIN competition_participants cp ON cp.competition_id = c.id
+      WHERE c.status IN ('upcoming', 'active')
+      GROUP BY c.id
+      ORDER BY c.date ASC
+    `);
+
+    // Check which competitions this startup is already registered for
+    let registeredIds = new Set();
+    let winnerIds = new Set();
+    if (startup) {
+      const regRes = await db.query(
+        `SELECT competition_id, is_winner FROM competition_participants WHERE startup_id = $1`,
+        [startup.id]
+      );
+      regRes.rows.forEach(r => {
+        registeredIds.add(r.competition_id);
+        if (r.is_winner) winnerIds.add(r.competition_id);
+      });
+    }
+
+    const data = result.rows.map(c => ({
+      ...c,
+      is_registered: registeredIds.has(c.id),
+      is_winner: winnerIds.has(c.id),
+      can_register: !!startup,
+    }));
+
+    res.json({ success: true, data, startup_id: startup?.id || null });
+  } catch (err) {
+    console.error('Get open competitions error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch competitions.' } });
+  }
+};
+
+/**
+ * POST /api/v1/competitions/:id/register
+ * Innovator self-registers their startup for a competition.
+ */
+exports.registerForCompetition = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { id: competitionId } = req.params;
+
+    const startupRes = await db.query(
+      `SELECT id, name FROM startups WHERE user_id = $1 AND pipeline_stage >= 2 LIMIT 1`,
+      [userId]
+    );
+    if (startupRes.rows.length === 0) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You must have an approved startup to register for competitions.' } });
+    }
+    const startup = startupRes.rows[0];
+
+    const compRes = await db.query(`SELECT * FROM competitions WHERE id = $1`, [competitionId]);
+    if (compRes.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Competition not found.' } });
+    }
+    if (compRes.rows[0].status === 'completed') {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'This competition is already completed.' } });
+    }
+
+    await db.query(
+      `INSERT INTO competition_participants (competition_id, startup_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [competitionId, startup.id]
+    );
+
+    // Auto-advance to Stage 3 (Competition) on self-registration
+    const advanced = await db.query(
+      `UPDATE startups SET pipeline_stage = 3, pipeline_status = 'competition_ready', updated_at = NOW()
+       WHERE id = $1 AND pipeline_stage < 3 RETURNING id`,
+      [startup.id]
+    );
+    if (advanced.rows.length > 0) {
+      await createNotificationInternal(
+        userId, 'success',
+        'Registered for Competition — Stage 3!',
+        `Your startup "${startup.name}" has been registered for "${compRes.rows[0].name}" and advanced to Stage 3: Competition.`,
+        '/dashboard/innovator'
+      );
+    }
+
+    res.json({ success: true, message: 'Successfully registered for the competition.' });
+  } catch (err) {
+    console.error('Register for competition error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to register.' } });
+  }
+};
+
+/**
+ * DELETE /api/v1/competitions/:id/register
+ * Innovator withdraws their startup from a competition (only before winners selected).
+ */
+exports.unregisterFromCompetition = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { id: competitionId } = req.params;
+
+    const startupRes = await db.query(
+      `SELECT id FROM startups WHERE user_id = $1 LIMIT 1`,
+      [userId]
+    );
+    if (startupRes.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Startup not found.' } });
+    }
+
+    const compRes = await db.query(`SELECT winners_selected FROM competitions WHERE id = $1`, [competitionId]);
+    if (compRes.rows[0]?.winners_selected) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Cannot withdraw after winners have been selected.' } });
+    }
+
+    await db.query(
+      `DELETE FROM competition_participants WHERE competition_id = $1 AND startup_id = $2`,
+      [competitionId, startupRes.rows[0].id]
+    );
+
+    res.json({ success: true, message: 'Successfully withdrew from the competition.' });
+  } catch (err) {
+    console.error('Unregister from competition error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to withdraw.' } });
   }
 };
 

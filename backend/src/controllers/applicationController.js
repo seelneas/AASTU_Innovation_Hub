@@ -1,5 +1,4 @@
 const db = require('../config/db');
-const path = require('path');
 const fs = require('fs');
 const { createNotificationInternal } = require('./notificationController');
 
@@ -52,7 +51,12 @@ const checkApplicationWindow = async () => {
     }
   }
 
-  return { open: true, window: win };
+  return {
+    open: true,
+    window: win,
+    student_form_config: win.student_form_config || null,
+    staff_form_config:   win.staff_form_config   || null,
+  };
 };
 
 /**
@@ -121,48 +125,6 @@ const autoAssignMentor = async (applicationId, department, applicantUserId, proj
 };
 
 
-/**
- * Internal helper to register uploaded application files as documents
- */
-const registerApplicationDocuments = async (userId, applicationId, files) => {
-  if (!files) return;
-  
-  const docsToInsert = [];
-  if (files.gantt_chart && files.gantt_chart[0]) {
-    docsToInsert.push({ file: files.gantt_chart[0], type: 'Gantt Chart' });
-  }
-  if (files.budget_table && files.budget_table[0]) {
-    docsToInsert.push({ file: files.budget_table[0], type: 'Budget Table' });
-  }
-
-  for (const item of docsToInsert) {
-    const { file, type } = item;
-    const ext = path.extname(file.originalname).replace('.', '').toUpperCase();
-    
-    // Check if this specific file is already registered for this app
-    const existing = await db.query(
-      'SELECT id FROM documents WHERE application_id = $1 AND original_name = $2',
-      [applicationId, file.originalname]
-    );
-
-    if (existing.rows.length === 0) {
-      await db.query(
-        `INSERT INTO documents (user_id, application_id, name, original_name, file_path, file_type, file_size, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [
-          userId, 
-          applicationId, 
-          `${type} - ${file.originalname}`, 
-          file.originalname, 
-          file.path, 
-          ext, 
-          file.size,
-          'pending'
-        ]
-      );
-    }
-  }
-};
 
 /**
  * Submit a new innovation project application
@@ -349,9 +311,24 @@ exports.submitApplication = async (req, res) => {
         });
       }
 
-      // Register documents
-      await registerApplicationDocuments(userId, draftId, req.files);
     } else {
+      // One active application per innovator per window.
+      const existingActive = await db.query(
+        `SELECT id FROM innovation_applications
+         WHERE user_id = $1 AND status NOT IN ('draft', 'rejected')
+         LIMIT 1`,
+        [userId]
+      );
+      if (existingActive.rows.length > 0) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'DUPLICATE_APPLICATION',
+            message: 'You already have an active application. Only one application per window is allowed.'
+          }
+        });
+      }
+
       result = await db.query(
         `INSERT INTO innovation_applications (
           user_id, full_name, university_name, school_college, department,
@@ -375,8 +352,6 @@ exports.submitApplication = async (req, res) => {
         ]
       );
       
-      // Register documents for new application
-      await registerApplicationDocuments(userId, result.rows[0].id, req.files);
     }
 
     // Notify the innovator of submission
@@ -452,6 +427,7 @@ exports.saveDraft = async (req, res) => {
   try {
     const userId = req.user.id;
     const {
+      applicant_type,
       full_name, university_name, school_college, department,
       phone_number, email_address, submission_date, year_of_study,
       project_title, short_summary, background_justification,
@@ -481,17 +457,18 @@ exports.saveDraft = async (req, res) => {
 
     const result = await db.query(
       `INSERT INTO innovation_applications (
-        user_id, full_name, university_name, school_college, department,
+        user_id, applicant_type, full_name, university_name, school_college, department,
         phone_number, email_address, submission_date, year_of_study, project_title,
         short_summary, background_justification, general_objective, specific_objectives,
         application_area, methodology, expected_output, timeline_workplan,
         gantt_chart_path, gantt_chart_original_name,
         budget_materials, budget_table_path, budget_table_original_name,
         confirmation_checked, status, last_completed_step
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
       RETURNING *`,
       [
         userId,
+        applicant_type || null,
         full_name || null, university_name || null, school_college || null, department || null,
         phone_number || null, email_address || null,
         submission_date || new Date().toISOString().split('T')[0],
@@ -505,9 +482,6 @@ exports.saveDraft = async (req, res) => {
         false, 'draft', last_completed_step || 1
       ]
     );
-
-    // Register documents for the draft
-    await registerApplicationDocuments(userId, result.rows[0].id, req.files);
 
     res.status(201).json({
       success: true,
@@ -532,6 +506,7 @@ exports.updateDraft = async (req, res) => {
     const { id } = req.params;
     const userId = req.user.id;
     const {
+      applicant_type,
       full_name, university_name, school_college, department,
       phone_number, email_address, submission_date, year_of_study,
       project_title, short_summary, background_justification,
@@ -561,33 +536,35 @@ exports.updateDraft = async (req, res) => {
 
     const result = await db.query(
       `UPDATE innovation_applications SET
-        full_name = COALESCE($1, full_name),
-        university_name = COALESCE($2, university_name),
-        school_college = COALESCE($3, school_college),
-        department = COALESCE($4, department),
-        phone_number = COALESCE($5, phone_number),
-        email_address = COALESCE($6, email_address),
-        submission_date = COALESCE($7, submission_date),
-        year_of_study = COALESCE($8, year_of_study),
-        project_title = COALESCE($9, project_title),
-        short_summary = COALESCE($10, short_summary),
-        background_justification = COALESCE($11, background_justification),
-        general_objective = COALESCE($12, general_objective),
-        specific_objectives = COALESCE($13, specific_objectives),
-        application_area = COALESCE($14, application_area),
-        methodology = COALESCE($15, methodology),
-        expected_output = COALESCE($16, expected_output),
-        timeline_workplan = COALESCE($17, timeline_workplan),
-        budget_materials = COALESCE($18, budget_materials),
-        last_completed_step = COALESCE($19, last_completed_step),
-        gantt_chart_path = COALESCE($20, gantt_chart_path),
-        gantt_chart_original_name = COALESCE($21, gantt_chart_original_name),
-        budget_table_path = COALESCE($22, budget_table_path),
-        budget_table_original_name = COALESCE($23, budget_table_original_name),
+        applicant_type = COALESCE($1, applicant_type),
+        full_name = COALESCE($2, full_name),
+        university_name = COALESCE($3, university_name),
+        school_college = COALESCE($4, school_college),
+        department = COALESCE($5, department),
+        phone_number = COALESCE($6, phone_number),
+        email_address = COALESCE($7, email_address),
+        submission_date = COALESCE($8, submission_date),
+        year_of_study = COALESCE($9, year_of_study),
+        project_title = COALESCE($10, project_title),
+        short_summary = COALESCE($11, short_summary),
+        background_justification = COALESCE($12, background_justification),
+        general_objective = COALESCE($13, general_objective),
+        specific_objectives = COALESCE($14, specific_objectives),
+        application_area = COALESCE($15, application_area),
+        methodology = COALESCE($16, methodology),
+        expected_output = COALESCE($17, expected_output),
+        timeline_workplan = COALESCE($18, timeline_workplan),
+        budget_materials = COALESCE($19, budget_materials),
+        last_completed_step = COALESCE($20, last_completed_step),
+        gantt_chart_path = COALESCE($21, gantt_chart_path),
+        gantt_chart_original_name = COALESCE($22, gantt_chart_original_name),
+        budget_table_path = COALESCE($23, budget_table_path),
+        budget_table_original_name = COALESCE($24, budget_table_original_name),
         updated_at = NOW()
-      WHERE id = $24 AND user_id = $25 AND status = 'draft'
+      WHERE id = $25 AND user_id = $26 AND status = 'draft'
       RETURNING *`,
       [
+        applicant_type || null,
         full_name || null, university_name || null, school_college || null, department || null,
         phone_number || null, email_address || null,
         submission_date || null,
@@ -610,9 +587,6 @@ exports.updateDraft = async (req, res) => {
         error: { code: 'NOT_FOUND', message: 'Draft not found or already submitted.' }
       });
     }
-
-    // Register documents
-    await registerApplicationDocuments(userId, id, req.files);
 
     res.json({
       success: true,
@@ -702,7 +676,8 @@ exports.getMyApplications = async (req, res) => {
               a.created_at, a.updated_at, a.last_completed_step,
               a.resubmission_count, a.assigned_mentor_id,
               u.full_name AS assigned_mentor_name,
-              s.id AS startup_id, s.pipeline_stage, s.pipeline_status
+              s.id AS startup_id, s.pipeline_stage, s.pipeline_status,
+              s.is_competition_winner
        FROM innovation_applications a
        LEFT JOIN users u ON a.assigned_mentor_id = u.id
        LEFT JOIN startups s ON s.application_id = a.id
@@ -800,27 +775,6 @@ exports.getDashboardStats = async (req, res) => {
       [userId]
     );
 
-    // Get document count and recent docs
-    const docStats = await db.query(
-      `SELECT 
-        COUNT(*) as total,
-        COUNT(*) FILTER (WHERE status = 'pending') as pending,
-        COUNT(*) FILTER (WHERE status = 'approved') as approved,
-        COUNT(*) FILTER (WHERE status = 'rejected') as rejected
-       FROM documents
-       WHERE user_id = $1`,
-      [userId]
-    );
-
-    const recentDocs = await db.query(
-      `SELECT id, name, file_type, file_size, status, uploaded_at
-       FROM documents
-       WHERE user_id = $1
-       ORDER BY uploaded_at DESC
-       LIMIT 4`,
-      [userId]
-    );
-
     res.json({
       success: true,
       data: {
@@ -831,10 +785,6 @@ exports.getDashboardStats = async (req, res) => {
         notifications: {
           unread_count: parseInt(notifCount.rows[0].count),
           recent: recentNotifs.rows
-        },
-        documents: {
-          stats: docStats.rows[0],
-          recent: recentDocs.rows
         }
       }
     });
@@ -1036,6 +986,26 @@ exports.updateApplicationStatus = async (req, res) => {
       );
     }
 
+    // Auto-advance to prototype stage (Stage 2) when approved
+    if (status === 'approved') {
+      const existing = await db.query('SELECT id FROM startups WHERE application_id = $1', [id]);
+      if (existing.rows.length === 0) {
+        const inserted = await db.query(
+          `INSERT INTO startups (user_id, application_id, name, founder_name, department, email, pipeline_stage, pipeline_status)
+           VALUES ($1, $2, $3, $4, $5, $6, 2, 'prototyping') RETURNING *`,
+          [app.user_id, id, app.project_title, app.full_name, app.department, app.email]
+        );
+        if (inserted.rows.length > 0) {
+          await createNotificationInternal(
+            app.user_id, 'success',
+            'Advanced to Prototype Stage',
+            `Your project "${app.project_title}" has been approved and automatically moved to the Prototype stage. Lab access and mentorship support are now available.`,
+            '/dashboard/innovator'
+          );
+        }
+      }
+    }
+
     res.json({
       success: true,
       message: `Application status updated to ${status}.`,
@@ -1224,7 +1194,8 @@ exports.getMentorDashboardStats = async (req, res) => {
 
     const recentPending = await db.query(`
       SELECT a.id, a.project_title, a.full_name, a.department, a.university_name,
-             a.status, a.submission_date, a.created_at, u.email AS applicant_email
+             a.status, a.submission_date, a.created_at, u.email AS applicant_email,
+             COALESCE(a.resubmission_count, 0) AS resubmission_count
       FROM innovation_applications a
       JOIN users u ON a.user_id = u.id
       JOIN mentor_assignments ma ON a.id = ma.application_id AND ma.is_active = TRUE

@@ -5,7 +5,8 @@ import {
   ClipboardCheck, Users, Clock, CheckCircle2, XCircle,
   AlertCircle, ChevronRight, Loader2, Eye, Search, Filter,
   FileText, Calendar, RotateCcw, X, Building2, BookOpen,
-  Send, RefreshCw, Download, BarChart2, Package, Star
+  Send, RefreshCw, Download, BarChart2, Package, Star,
+  Plus, Trash2, PenLine, Boxes, MapPin, Lock
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { InlineNotifications } from '@/components/InlineNotifications';
@@ -18,15 +19,23 @@ import {
 } from '@/services/evaluationService';
 import { RubricAssessmentForm } from '@/components/RubricAssessmentForm';
 import { listEvents, registerForEvent, cancelRegistration, type EventItem } from '@/services/eventService';
-import { getIncomingRequests, reviewRequest, type ResourceRequest } from '@/services/resourceService';
+import {
+  getIncomingRequests, reviewRequest, type ResourceRequest,
+  getMyListings, createListing, updateListing, deleteListing,
+  type ResourceListing, type CreateListingPayload,
+} from '@/services/resourceService';
 import {
   getMentorReviewQueue, getMentorReviewedDocs, reviewDocument, getMentorCompletedAgreements,
   getAwardLetterPrefill, issueAwardLetter, fetchPdfBlobUrl,
+  getMentorAgreementStartups, mentorGenerateAgreementLetter, saveDocument,
+  type MentorAgreementStartup,
 } from '@/services/incubationDocService';
+import { AgreementForm } from '@/components/IncubationDocumentForm';
+import { AgreementLetterTemplate } from '@/components/DocumentTemplates';
 import { getMentorEvidenceQueue, getMentorCompletedEvidence, verifyEvidence } from '@/services/grantService';
 import { DocStatusBadge } from '@/components/ScrollToSign';
 import { AwardLetterTemplate } from '@/components/DocumentTemplates';
-import type { IncubationDocument, GrantEvidence, AwardLetterPrefill } from '@/types';
+import type { IncubationDocument, GrantEvidence } from '@/types';
 
 const statusConfig: Record<string, { label: string; color: string; icon: React.ElementType }> = {
   submitted: { label: 'Pending Review', color: 'bg-blue-100 text-blue-700', icon: Clock },
@@ -47,21 +56,21 @@ function timeAgo(dateStr: string): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-// ─── Review Modal ────────────────────────────────��───────────────────────────
+// ─── Review Page (full-page, replaces side-panel modal) ─────────────────────
 
-interface ReviewModalProps {
+interface ReviewPageProps {
   appId: string;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-function ReviewModal({ appId, onClose, onSuccess }: ReviewModalProps) {
+function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [decision, setDecision] = useState<string>('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+  const [confirmAction, setConfirmAction] = useState<'approved' | null>(null);
 
   useEffect(() => {
     applicationService.getApplication(appId)
@@ -70,11 +79,9 @@ function ReviewModal({ appId, onClose, onSuccess }: ReviewModalProps) {
       .finally(() => setLoading(false));
   }, [appId]);
 
-  const notesRequired = decision === 'rejected' || decision === 'revision_requested';
+  const hasNotes = notes.trim().length > 0;
 
-  const handleSubmit = async () => {
-    if (!decision) { setError('Select a decision before submitting.'); return; }
-    if (notesRequired && !notes.trim()) { setError('Written feedback is required for this decision.'); return; }
+  const handleDecision = async (decision: string) => {
     setSubmitting(true);
     setError('');
     try {
@@ -85,180 +92,251 @@ function ReviewModal({ appId, onClose, onSuccess }: ReviewModalProps) {
       setError(err?.response?.data?.error?.message || 'Failed to submit review.');
     } finally {
       setSubmitting(false);
+      setConfirmAction(null);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-end">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <motion.div
-        initial={{ x: '100%' }}
-        animate={{ x: 0 }}
-        exit={{ x: '100%' }}
-        transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-        className="relative z-10 w-full max-w-2xl h-screen bg-card border-l border-border shadow-2xl flex flex-col overflow-hidden"
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 16 }}
+      className="space-y-6"
+    >
+      {/* Back button */}
+      <button
+        onClick={onClose}
+        className="flex items-center gap-1.5 text-sm font-bold text-muted-foreground hover:text-foreground transition"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-border flex-shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 bg-primary/10 rounded-xl flex items-center justify-center">
-              <ClipboardCheck className="w-5 h-5 text-primary" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-foreground">Review Application</h2>
-              <p className="text-xs text-muted-foreground">Assess and submit your decision</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="p-2 hover:bg-secondary rounded-lg transition">
-            <X className="w-5 h-5 text-muted-foreground" />
-          </button>
-        </div>
+        ← Back to Applications
+      </button>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {loading ? (
-            <div className="flex flex-col items-center justify-center h-64">
-              <Loader2 className="w-8 h-8 animate-spin text-primary mb-3" />
-              <p className="text-sm text-muted-foreground">Loading application...</p>
-            </div>
-          ) : !detail ? (
-            <div className="text-center py-16 text-red-500">
-              <AlertCircle className="w-8 h-8 mx-auto mb-2" />
-              <p className="text-sm font-bold">{error || 'Application not found.'}</p>
-            </div>
-          ) : (
-            <>
-              {/* Applicant info */}
-              <div className="bg-secondary/30 border border-border rounded-2xl p-5">
-                <div className="flex items-start gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center font-black text-primary text-lg flex-shrink-0">
-                    {detail.full_name?.charAt(0) || '?'}
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-base font-bold text-foreground truncate">{detail.project_title}</h3>
-                    <p className="text-sm text-muted-foreground mt-0.5">{detail.full_name} · {detail.department}</p>
-                    <p className="text-xs text-muted-foreground">{detail.university_name} · {detail.year_of_study} Year</p>
-                  </div>
-                  <div className={cn('px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wide flex-shrink-0', statusConfig[detail.status]?.color)}>
-                    {statusConfig[detail.status]?.label}
-                  </div>
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-32">
+          <Loader2 className="w-10 h-10 animate-spin text-primary mb-4" />
+          <p className="text-sm text-muted-foreground">Loading application...</p>
+        </div>
+      ) : !detail ? (
+        <div className="text-center py-24 text-red-500">
+          <AlertCircle className="w-10 h-10 mx-auto mb-3" />
+          <p className="font-bold">{error || 'Application not found.'}</p>
+        </div>
+      ) : (
+        <div className="grid lg:grid-cols-3 gap-6 items-start">
+          {/* Left: full application content */}
+          <div className="lg:col-span-2 space-y-5">
+            {/* Applicant info */}
+            <div className="bg-card border border-border rounded-2xl p-6">
+              <div className="flex items-start gap-4">
+                <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center font-black text-primary text-xl flex-shrink-0">
+                  {detail.full_name?.charAt(0) || '?'}
                 </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-lg font-bold text-foreground">{detail.project_title}</h2>
+                  <p className="text-sm text-muted-foreground mt-0.5">{detail.full_name} · {detail.department}</p>
+                  <p className="text-xs text-muted-foreground">{detail.university_name} · Year {detail.year_of_study}</p>
+                </div>
+                <span className={cn('px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wide flex-shrink-0', statusConfig[detail.status]?.color)}>
+                  {statusConfig[detail.status]?.label}
+                </span>
               </div>
+            </div>
 
-              {/* Sections */}
-              {[
-                { title: 'Innovation Summary', content: detail.short_summary },
-                { title: 'Background & Justification', content: detail.background_justification },
-                { title: 'General Objective', content: detail.general_objective },
-                { title: 'Specific Objectives', content: detail.specific_objectives },
-                { title: 'Application Area', content: detail.application_area },
-                { title: 'Methodology', content: detail.methodology },
-                { title: 'Expected Output', content: detail.expected_output },
-                { title: 'Timeline / Work Plan', content: detail.timeline_workplan },
-                { title: 'Budget & Materials', content: detail.budget_materials },
-              ].map(({ title, content }) => content && (
-                <div key={title} className="space-y-2">
-                  <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-primary">{title}</h4>
-                  <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap bg-secondary/20 border border-border/50 rounded-xl p-4">{content}</p>
-                </div>
-              ))}
+            {/* Content sections */}
+            {[
+              { title: 'Innovation Summary', content: detail.short_summary },
+              { title: 'Background & Justification', content: detail.background_justification },
+              { title: 'General Objective', content: detail.general_objective },
+              { title: 'Specific Objectives', content: detail.specific_objectives },
+              { title: 'Application Area', content: detail.application_area },
+              { title: 'Methodology', content: detail.methodology },
+              { title: 'Expected Output', content: detail.expected_output },
+              { title: 'Timeline / Work Plan', content: detail.timeline_workplan },
+              { title: 'Budget & Materials', content: detail.budget_materials },
+            ].map(({ title, content }) => content && (
+              <div key={title} className="bg-card border border-border rounded-2xl p-5 space-y-2">
+                <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-primary">{title}</h4>
+                <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap">{content}</p>
+              </div>
+            ))}
 
-              {/* Attachments */}
-              {(detail.gantt_chart_original_name || detail.budget_table_original_name) && (
-                <div className="space-y-2">
-                  <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-primary">Attachments</h4>
-                  <div className="flex flex-wrap gap-2">
-                    {detail.gantt_chart_original_name && (
-                      <button
-                        onClick={() => { const name = detail.gantt_chart_original_name; if (name) applicationService.downloadApplicationFile(detail.id, 'gantt_chart', name); }}
-                        className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 border border-primary/20 rounded-lg text-xs font-medium text-primary hover:bg-primary/20 transition"
-                      >
-                        <FileText className="w-3.5 h-3.5" /> {detail.gantt_chart_original_name} <Download className="w-3 h-3 ml-1" />
-                      </button>
-                    )}
-                    {detail.budget_table_original_name && (
-                      <button
-                        onClick={() => { const name = detail.budget_table_original_name; if (name) applicationService.downloadApplicationFile(detail.id, 'budget_table', name); }}
-                        className="flex items-center gap-2 px-3 py-1.5 bg-primary/10 border border-primary/20 rounded-lg text-xs font-medium text-primary hover:bg-primary/20 transition"
-                      >
-                        <FileText className="w-3.5 h-3.5" /> {detail.budget_table_original_name} <Download className="w-3 h-3 ml-1" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Decision Panel — always visible */}
-        {!loading && detail && (
-          <div className="flex-shrink-0 border-t border-border bg-card p-6 space-y-4">
-            <h4 className="text-xs font-black uppercase tracking-widest text-muted-foreground">Your Decision</h4>
-
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { value: 'under_review', label: 'Start Review', icon: Eye, cls: 'border-amber-300 text-amber-700 bg-amber-50 hover:bg-amber-100' },
-                { value: 'approved', label: 'Approve', icon: CheckCircle2, cls: 'border-green-300 text-green-700 bg-green-50 hover:bg-green-100' },
-                { value: 'revision_requested', label: 'Request Revision', icon: RotateCcw, cls: 'border-orange-300 text-orange-700 bg-orange-50 hover:bg-orange-100' },
-                { value: 'rejected', label: 'Reject', icon: XCircle, cls: 'border-red-300 text-red-700 bg-red-50 hover:bg-red-100' },
-              ].map(({ value, label, icon: Icon, cls }) => (
-                <button
-                  key={value}
-                  onClick={() => { setDecision(value); setError(''); }}
-                  className={cn(
-                    'flex items-center gap-2 px-4 py-3 rounded-xl border text-sm font-bold transition-all',
-                    cls,
-                    decision === value && 'ring-2 ring-offset-1 ring-current scale-[1.02]'
+            {/* Attachments */}
+            {(detail.gantt_chart_original_name || detail.budget_table_original_name) && (
+              <div className="bg-card border border-border rounded-2xl p-5 space-y-3">
+                <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-primary">Attachments</h4>
+                <div className="flex flex-wrap gap-2">
+                  {detail.gantt_chart_original_name && (
+                    <button
+                      onClick={() => { const name = detail.gantt_chart_original_name; if (name) applicationService.downloadApplicationFile(detail.id, 'gantt_chart', name); }}
+                      className="flex items-center gap-2 px-3 py-2 bg-primary/10 border border-primary/20 rounded-xl text-xs font-medium text-primary hover:bg-primary/20 transition"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> {detail.gantt_chart_original_name} <Download className="w-3 h-3 ml-1" />
+                    </button>
                   )}
-                >
-                  <Icon className="w-4 h-4 flex-shrink-0" /> {label}
-                </button>
-              ))}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1.5">
-                Feedback / Notes {notesRequired && <span className="text-red-500">*</span>}
-                {!notesRequired && <span className="text-muted-foreground font-normal"> (optional)</span>}
-              </label>
-              <textarea
-                rows={3}
-                value={notes}
-                onChange={e => { setNotes(e.target.value); setError(''); }}
-                placeholder={notesRequired ? 'Provide detailed feedback for the innovator...' : 'Add optional notes for your records...'}
-                className="w-full px-4 py-2.5 bg-background border border-border rounded-xl text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none"
-              />
-            </div>
-
-            {error && (
-              <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" /> {error}
+                  {detail.budget_table_original_name && (
+                    <button
+                      onClick={() => { const name = detail.budget_table_original_name; if (name) applicationService.downloadApplicationFile(detail.id, 'budget_table', name); }}
+                      className="flex items-center gap-2 px-3 py-2 bg-primary/10 border border-primary/20 rounded-xl text-xs font-medium text-primary hover:bg-primary/20 transition"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> {detail.budget_table_original_name} <Download className="w-3 h-3 ml-1" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
+          </div>
 
-            <button
-              onClick={handleSubmit}
-              disabled={submitting || !decision}
-              className="w-full flex items-center justify-center gap-2 py-3 bg-primary text-primary-foreground rounded-xl font-bold text-sm hover:opacity-90 transition disabled:opacity-40"
+          {/* Right: sticky decision panel */}
+          <div className="lg:sticky lg:top-6 space-y-4">
+            <div className="bg-card border border-border rounded-2xl p-5 space-y-4">
+              <h3 className="text-sm font-black uppercase tracking-widest text-muted-foreground">Your Decision</h3>
+
+              {/* Feedback textarea */}
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  Feedback / Notes
+                  <span className="font-normal text-muted-foreground ml-1">(required for revision or rejection)</span>
+                </label>
+                <textarea
+                  rows={4}
+                  value={notes}
+                  onChange={e => { setNotes(e.target.value); setError(''); }}
+                  placeholder="Write your feedback for the innovator..."
+                  className="w-full px-4 py-2.5 bg-background border border-border rounded-xl text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none"
+                />
+              </div>
+
+              {error && (
+                <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" /> {error}
+                </div>
+              )}
+
+              {/* Approve — always enabled, confirmation dialog */}
+              <button
+                onClick={() => setConfirmAction('approved')}
+                disabled={submitting}
+                className="w-full flex items-center justify-center gap-2 py-3 bg-green-600 text-white rounded-xl font-bold text-sm hover:bg-green-700 transition disabled:opacity-40"
+              >
+                <CheckCircle2 className="w-4 h-4" /> Approve Application
+              </button>
+
+              {/* Reject — enabled only when feedback is typed */}
+              <button
+                onClick={() => hasNotes && handleDecision('rejected')}
+                disabled={submitting || !hasNotes}
+                title={!hasNotes ? 'Add feedback before rejecting' : ''}
+                className="w-full flex items-center justify-center gap-2 py-3 bg-red-50 text-red-600 border border-red-200 rounded-xl font-bold text-sm hover:bg-red-100 transition disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <XCircle className="w-4 h-4" />} Reject
+              </button>
+
+              {/* Request Revision — enabled only when feedback is typed */}
+              <button
+                onClick={() => hasNotes && handleDecision('revision_requested')}
+                disabled={submitting || !hasNotes}
+                title={!hasNotes ? 'Add feedback before requesting revision' : ''}
+                className="w-full flex items-center justify-center gap-2 py-3 bg-orange-50 text-orange-600 border border-orange-200 rounded-xl font-bold text-sm hover:bg-orange-100 transition disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Request Revision
+              </button>
+
+              {!hasNotes && (
+                <p className="text-xs text-center text-muted-foreground">
+                  Type feedback above to enable Reject and Request Revision.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Approve confirmation dialog */}
+      <AnimatePresence>
+        {confirmAction === 'approved' && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+              onClick={() => setConfirmAction(null)}
+            />
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="relative z-10 bg-card border border-border rounded-2xl p-6 max-w-sm w-full shadow-2xl space-y-4"
             >
-              {submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Submitting...</> : <><Send className="w-4 h-4" /> Submit Decision</>}
-            </button>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center">
+                  <CheckCircle2 className="w-5 h-5 text-primary" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-foreground">Confirm Approval</h3>
+                  <p className="text-xs text-muted-foreground">This will approve the application and notify the innovator.</p>
+                </div>
+              </div>
+              {notes.trim() && (
+                <div className="bg-secondary/20 border border-border rounded-xl p-3 text-xs text-foreground italic">
+                  "{notes.trim()}"
+                </div>
+              )}
+              <div className="flex gap-3">
+                <button
+                  onClick={() => setConfirmAction(null)}
+                  className="flex-1 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => handleDecision('approved')}
+                  disabled={submitting}
+                  className="flex-1 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:bg-primary/90 transition disabled:opacity-40 flex items-center justify-center gap-2"
+                >
+                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  Confirm Approve
+                </button>
+              </div>
+            </motion.div>
           </div>
         )}
-      </motion.div>
-    </div>
+      </AnimatePresence>
+    </motion.div>
   );
 }
 
-// ─── Overview ───────────────────────────��────────────────────────────────────
+// ─── Overview ────────────────────────────────────────────────────────────────
+
+function PendingCard({ app, onReview }: { app: ApplicationListItem; onReview: (id: string) => void }) {
+  return (
+    <div className="group flex items-center gap-4 p-4 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/5 transition-all">
+      <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center font-black text-blue-600 text-sm flex-shrink-0">
+        {app.full_name?.charAt(0) || '?'}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="font-bold text-foreground truncate group-hover:text-primary transition-colors">{app.project_title}</p>
+        <p className="text-xs text-muted-foreground mt-0.5">{app.full_name} · {app.department}</p>
+      </div>
+      <div className="flex items-center gap-3 flex-shrink-0">
+        <span className="text-[10px] text-muted-foreground hidden sm:block">{timeAgo(app.created_at)}</span>
+        <button
+          onClick={() => onReview(app.id)}
+          className="px-4 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg hover:opacity-90 transition"
+        >
+          Assess
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function OverviewView({ data, user, onReview }: { data: MentorStats; user: any; onReview: (id: string) => void }) {
   const { stats, recent_pending } = data;
 
   const metrics = [
     { label: 'Pending Review', val: stats.pending, icon: Clock, bg: 'bg-blue-500/10', color: 'text-blue-500', alert: parseInt(stats.pending) > 0 },
-    { label: 'Under Review', val: stats.under_review, icon: Eye, bg: 'bg-amber-500/10', color: 'text-amber-500', alert: false },
+    { label: 'Revision Requested', val: stats.revision_requested, icon: AlertCircle, bg: 'bg-orange-500/10', color: 'text-orange-500', alert: false },
     { label: 'Approved', val: stats.approved, icon: CheckCircle2, bg: 'bg-green-500/10', color: 'text-green-500', alert: false },
     { label: 'Rejected', val: stats.rejected, icon: XCircle, bg: 'bg-red-500/10', color: 'text-red-500', alert: false },
   ];
@@ -314,31 +392,30 @@ function OverviewView({ data, user, onReview }: { data: MentorStats; user: any; 
               <CheckCircle2 className="w-12 h-12 text-green-400/40 mx-auto mb-3" />
               <p className="text-muted-foreground font-medium">All caught up — no pending reviews.</p>
             </div>
-          ) : (
-            <div className="space-y-3">
-              {recent_pending.map(app => (
-                <div key={app.id}
-                  className="group flex items-center gap-4 p-4 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/5 transition-all">
-                  <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center font-black text-blue-600 text-sm flex-shrink-0">
-                    {app.full_name?.charAt(0) || '?'}
+          ) : (() => {
+            const newSubs = recent_pending.filter(a => !a.resubmission_count || a.resubmission_count === 0);
+            const reSubs = recent_pending.filter(a => a.resubmission_count && a.resubmission_count > 0);
+            return (
+              <div className="space-y-5">
+                {newSubs.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-blue-600 flex items-center gap-1.5">
+                      <Send size={10} /> New Submissions ({newSubs.length})
+                    </p>
+                    {newSubs.map(app => <PendingCard key={app.id} app={app} onReview={onReview} />)}
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="font-bold text-foreground truncate group-hover:text-primary transition-colors">{app.project_title}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">{app.full_name} · {app.department}</p>
+                )}
+                {reSubs.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-orange-600 flex items-center gap-1.5">
+                      <RotateCcw size={10} /> Resubmissions ({reSubs.length})
+                    </p>
+                    {reSubs.map(app => <PendingCard key={app.id} app={app} onReview={onReview} />)}
                   </div>
-                  <div className="flex items-center gap-3 flex-shrink-0">
-                    <span className="text-[10px] text-muted-foreground hidden sm:block">{timeAgo(app.created_at)}</span>
-                    <button
-                      onClick={() => onReview(app.id)}
-                      className="px-4 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg hover:opacity-90 transition"
-                    >
-                      Assess
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Notifications */}
@@ -650,6 +727,7 @@ function EvaluationsTab() {
               </div>
               <RubricAssessmentForm
                 rubric={rubricForPeriod}
+                periodCriteria={selectedPeriod.criteria_snapshot ?? undefined}
                 startupId={assessingEval.startup_id}
                 startupName={assessingEval.startup_name}
                 evaluationPeriodId={selectedPeriod.id}
@@ -891,9 +969,9 @@ function ResourceRequestsTab() {
 
   useEffect(() => { load(); }, [load]);
 
-  const handleReview = async (id: string, status: 'approved' | 'rejected' | 'needs_revision') => {
-    if (status === 'needs_revision' && !notes[id]?.trim()) {
-      setError('Please add feedback notes when requesting a revision so the innovator knows what to change.');
+  const handleReview = async (id: string, status: 'approved' | 'rejected') => {
+    if (status === 'rejected' && !notes[id]?.trim()) {
+      setError('Please add a reason when rejecting a request so the innovator knows why.');
       return;
     }
     setReviewing(id);
@@ -909,7 +987,6 @@ function ResourceRequestsTab() {
 
   const pending = requests.filter(r => r.status === 'pending');
   const resolved = requests.filter(r => r.status === 'approved' || r.status === 'rejected');
-  const awaiting = requests.filter(r => r.status === 'needs_revision');
 
   const statusBadge = (status: ResourceRequest['status']) => {
     if (status === 'approved') return 'bg-green-100 text-green-700';
@@ -955,24 +1032,18 @@ function ResourceRequestsTab() {
               <div className="space-y-2">
                 <input
                   className="w-full px-3 py-2 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
-                  placeholder="Notes (required when requesting revision)…"
+                  placeholder="Rejection reason (required when rejecting)…"
                   value={notes[req.id] || ''}
                   onChange={e => setNotes(prev => ({ ...prev, [req.id]: e.target.value }))}
                 />
                 <div className="flex gap-2 justify-end flex-wrap">
                   <button
-                    onClick={() => handleReview(req.id, 'needs_revision')}
-                    disabled={reviewing === req.id}
-                    className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold border border-orange-300 text-orange-600 rounded-xl hover:bg-orange-50 transition disabled:opacity-50"
-                  >
-                    {reviewing === req.id ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
-                    Request Revision
-                  </button>
-                  <button
                     onClick={() => handleReview(req.id, 'rejected')}
-                    disabled={reviewing === req.id}
-                    className="px-4 py-2 text-sm font-bold border border-red-200 text-red-600 rounded-xl hover:bg-red-50 transition disabled:opacity-50"
+                    disabled={reviewing === req.id || !notes[req.id]?.trim()}
+                    title={!notes[req.id]?.trim() ? 'Add a rejection reason first' : ''}
+                    className="px-4 py-2 text-sm font-bold border border-red-200 text-red-600 rounded-xl hover:bg-red-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
                   >
+                    {reviewing === req.id ? <Loader2 size={13} className="animate-spin" /> : null}
                     Reject
                   </button>
                   <button
@@ -985,25 +1056,6 @@ function ResourceRequestsTab() {
                   </button>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Awaiting innovator revision */}
-      {awaiting.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-xs font-bold text-orange-600 uppercase tracking-widest">Awaiting Innovator Revision ({awaiting.length})</p>
-          {awaiting.map(req => (
-            <div key={req.id} className="bg-orange-50 border border-orange-200 rounded-xl px-5 py-3 flex items-center gap-4">
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-foreground truncate">{req.title}</p>
-                <p className="text-xs text-muted-foreground">{req.startup_name}</p>
-                {req.mentor_notes && <p className="text-xs text-orange-700 mt-0.5">Your notes: {req.mentor_notes}</p>}
-              </div>
-              <span className="text-[10px] px-3 py-1 rounded-full font-black uppercase tracking-widest bg-orange-100 text-orange-700">
-                Needs Revision
-              </span>
             </div>
           ))}
         </div>
@@ -1413,7 +1465,7 @@ function AgreementPdfPanel({ startupId, hasPdf }: { startupId: string; hasPdf: b
     let url = '';
     fetchPdfBlobUrl(`/incubation/documents/${startupId}/agreement/pdf`)
       .then(u => { url = u; setBlobUrl(u); })
-      .catch(() => {});
+      .catch(() => { });
     return () => { if (url) URL.revokeObjectURL(url); };
   }, [startupId, hasPdf]);
 
@@ -1500,6 +1552,23 @@ function DocCard({
 }) {
   const isExpanded = expanded === doc.id;
   const isReviewing = reviewing === doc.id;
+  const [downloading, setDownloading] = useState(false);
+
+  const handleDownloadProposal = async () => {
+    setDownloading(true);
+    try {
+      const blobUrl = await fetchPdfBlobUrl(`/incubation/documents/${doc.startup_id}/proposal/pdf`);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = doc.pdf_original_name || 'proposal.pdf';
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      // silently fail
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   return (
     <motion.div key={doc.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
@@ -1553,8 +1622,18 @@ function DocCard({
               {doc.doc_type === 'detailed_proposal' && doc.pdf_original_name && (
                 <div className="flex items-center gap-2 px-3 py-2 bg-secondary/20 border border-border rounded-xl text-xs">
                   <FileText className="w-4 h-4 text-primary flex-shrink-0" />
-                  <span className="text-foreground font-medium">{doc.pdf_original_name}</span>
-                  <span className="text-muted-foreground">(v{doc.pdf_version})</span>
+                  <span className="text-foreground font-medium flex-1 min-w-0 truncate">{doc.pdf_original_name}</span>
+                  <span className="text-muted-foreground shrink-0">(v{doc.pdf_version})</span>
+                  <button
+                    onClick={handleDownloadProposal}
+                    disabled={downloading}
+                    className="flex items-center gap-1 px-2.5 py-1.5 bg-primary text-primary-foreground rounded-lg text-[11px] font-semibold hover:opacity-90 transition disabled:opacity-40 shrink-0"
+                  >
+                    {downloading
+                      ? <Loader2 className="w-3 h-3 animate-spin" />
+                      : <Download className="w-3 h-3" />}
+                    Download
+                  </button>
                 </div>
               )}
               {doc.doc_type === 'agreement_letter' && (
@@ -1653,9 +1732,421 @@ function DocCard({
   );
 }
 
+// ─── Resource Listings Tab (Mentor) ───────────────────────────────────────────
+
+const RESOURCE_TYPE_LABELS: Record<string, string> = {
+  lab_access: 'Lab Access',
+  materials: 'Materials',
+  equipment: 'Equipment',
+  other: 'Other',
+};
+
+function MentorResourceListingsTab() {
+  const [listings, setListings] = useState<ResourceListing[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [form, setForm] = useState<CreateListingPayload>({
+    title: '', resource_type: 'equipment', description: '', quantity: '', location: '',
+  });
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await getMyListings();
+      setListings(res.data);
+    } catch { setError('Failed to load listings.'); }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const resetForm = () => {
+    setForm({ title: '', resource_type: 'equipment', description: '', quantity: '', location: '' });
+    setEditingId(null);
+    setShowForm(false);
+  };
+
+  const handleSave = async () => {
+    if (!form.title.trim()) { setError('Title is required.'); return; }
+    setSaving(true);
+    setError('');
+    try {
+      if (editingId) {
+        await updateListing(editingId, form);
+      } else {
+        await createListing(form);
+      }
+      await load();
+      resetForm();
+    } catch { setError('Failed to save listing.'); }
+    finally { setSaving(false); }
+  };
+
+  const handleDelete = async (id: string) => {
+    setDeleting(id);
+    try {
+      await deleteListing(id);
+      setListings(prev => prev.filter(l => l.id !== id));
+    } catch { setError('Failed to delete listing.'); }
+    finally { setDeleting(null); }
+  };
+
+  const handleToggleAvailability = async (listing: ResourceListing) => {
+    try {
+      await updateListing(listing.id, { is_available: !listing.is_available });
+      setListings(prev => prev.map(l => l.id === listing.id ? { ...l, is_available: !l.is_available } : l));
+    } catch { setError('Failed to update availability.'); }
+  };
+
+  const startEdit = (listing: ResourceListing) => {
+    setForm({
+      title: listing.title,
+      resource_type: listing.resource_type,
+      description: listing.description || '',
+      quantity: listing.quantity || '',
+      location: listing.location || '',
+    });
+    setEditingId(listing.id);
+    setShowForm(true);
+  };
+
+  if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-primary" size={28} /></div>;
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-xl font-black text-foreground">Available Resources</h2>
+          <p className="text-sm text-muted-foreground mt-0.5">List resources innovators can browse and request from you.</p>
+        </div>
+        {!showForm && (
+          <button
+            onClick={() => { resetForm(); setShowForm(true); }}
+            className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:opacity-90 transition"
+          >
+            <Plus size={15} /> Add Resource
+          </button>
+        )}
+      </div>
+
+      {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
+
+      {/* Add / Edit form */}
+      {showForm && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="bg-card border border-primary/30 rounded-2xl p-5 space-y-4"
+        >
+          <h3 className="text-sm font-black uppercase tracking-widest text-primary">
+            {editingId ? 'Edit Listing' : 'New Resource Listing'}
+          </h3>
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">Title *</label>
+              <input
+                value={form.title}
+                onChange={e => setForm(p => ({ ...p, title: e.target.value }))}
+                placeholder="e.g. 3D Printer — FDM"
+                className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">Resource Type *</label>
+              <select
+                value={form.resource_type}
+                onChange={e => setForm(p => ({ ...p, resource_type: e.target.value as ResourceListing['resource_type'] }))}
+                className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+              >
+                {Object.entries(RESOURCE_TYPE_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">Quantity / Availability</label>
+              <input
+                value={form.quantity}
+                onChange={e => setForm(p => ({ ...p, quantity: e.target.value }))}
+                placeholder="e.g. 2 units, unlimited, by appointment"
+                className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">Location</label>
+              <input
+                value={form.location}
+                onChange={e => setForm(p => ({ ...p, location: e.target.value }))}
+                placeholder="e.g. Lab 3, Building B"
+                className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-foreground mb-1.5">Description</label>
+            <textarea
+              rows={2}
+              value={form.description}
+              onChange={e => setForm(p => ({ ...p, description: e.target.value }))}
+              placeholder="Any usage conditions, schedule, or notes..."
+              className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none"
+            />
+          </div>
+          <div className="flex gap-3 pt-1">
+            <button onClick={resetForm} className="px-4 py-2 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition">Cancel</button>
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="flex items-center gap-2 px-5 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:opacity-90 transition disabled:opacity-40"
+            >
+              {saving ? <Loader2 size={14} className="animate-spin" /> : null}
+              {editingId ? 'Save Changes' : 'Add Listing'}
+            </button>
+          </div>
+        </motion.div>
+      )}
+
+      {/* Listings grid */}
+      {listings.length === 0 && !showForm ? (
+        <div className="bg-card border border-dashed border-border rounded-2xl p-14 text-center">
+          <Boxes className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
+          <p className="font-bold text-foreground mb-1">No resource listings yet</p>
+          <p className="text-sm text-muted-foreground">Add resources so innovators can see what's available and request them.</p>
+        </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {listings.map((listing, i) => (
+            <motion.div
+              key={listing.id}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: i * 0.04 }}
+              className={cn(
+                'bg-card border rounded-2xl p-5 space-y-3 transition',
+                listing.is_available ? 'border-border' : 'border-border opacity-60'
+              )}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
+                  <Package className="text-primary" size={16} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-foreground text-sm truncate">{listing.title}</p>
+                  <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-wide">
+                    {RESOURCE_TYPE_LABELS[listing.resource_type]}
+                  </p>
+                </div>
+                <span className={cn(
+                  'text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest flex-shrink-0',
+                  listing.is_available ? 'bg-green-100 text-green-700' : 'bg-secondary text-muted-foreground'
+                )}>
+                  {listing.is_available ? 'Available' : 'Unavailable'}
+                </span>
+              </div>
+
+              {listing.description && (
+                <p className="text-xs text-muted-foreground leading-relaxed">{listing.description}</p>
+              )}
+
+              <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                {listing.quantity && (
+                  <span className="flex items-center gap-1">
+                    <Boxes size={11} /> {listing.quantity}
+                  </span>
+                )}
+                {listing.location && (
+                  <span className="flex items-center gap-1">
+                    <MapPin size={11} /> {listing.location}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 pt-1 border-t border-border">
+                <button
+                  onClick={() => handleToggleAvailability(listing)}
+                  className={cn(
+                    'flex-1 py-1.5 text-xs font-bold rounded-lg border transition',
+                    listing.is_available
+                      ? 'border-amber-200 text-amber-700 hover:bg-amber-50'
+                      : 'border-green-200 text-green-700 hover:bg-green-50'
+                  )}
+                >
+                  {listing.is_available ? 'Mark Unavailable' : 'Mark Available'}
+                </button>
+                <button
+                  onClick={() => startEdit(listing)}
+                  className="p-1.5 text-muted-foreground hover:text-primary rounded-lg hover:bg-secondary transition"
+                >
+                  <PenLine size={14} />
+                </button>
+                <button
+                  onClick={() => handleDelete(listing.id)}
+                  disabled={deleting === listing.id}
+                  className="p-1.5 text-muted-foreground hover:text-red-500 rounded-lg hover:bg-red-50 transition disabled:opacity-40"
+                >
+                  {deleting === listing.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                </button>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ── Mentor agreement-letter generation card ───────────────────────────────────
+
+function MentorAgreementCard({ startup, onDone }: { startup: MentorAgreementStartup; onDone: () => void }) {
+  const APPROVED = ['approved', 'mentor_approved'];
+  const canGenerate = APPROVED.includes(startup.proposal_status ?? '') && APPROVED.includes(startup.budget_status ?? '');
+  const alreadySent = !!startup.agreement_status;
+
+  const [open, setOpen] = useState(false);
+  const [formData, setFormData] = useState<Record<string, unknown>>(() => {
+    try { return startup.agreement_form_data ? JSON.parse(startup.agreement_form_data) : {}; } catch { return {}; }
+  });
+  const [status, setStatus] = useState<'idle' | 'saving' | 'sending'>('idle');
+  const [error, setError] = useState('');
+  const [showPreview, setShowPreview] = useState(false);
+
+  const handleChange = (k: string, v: unknown) => setFormData(p => ({ ...p, [k]: v }));
+
+  const handleSave = async () => {
+    setStatus('saving'); setError('');
+    try {
+      await saveDocument(startup.startup_id, 'agreement_letter', formData);
+    } catch (e: any) {
+      setError(e?.response?.data?.error?.message || 'Failed to save.');
+    } finally { setStatus('idle'); }
+  };
+
+  const handleSend = async () => {
+    setStatus('sending'); setError('');
+    try {
+      await mentorGenerateAgreementLetter(startup.startup_id, formData);
+      onDone();
+    } catch (e: any) {
+      setError(e?.response?.data?.error?.message || 'Failed to send.');
+    } finally { setStatus('idle'); }
+  };
+
+  return (
+    <div className={cn(
+      'bg-card border rounded-2xl overflow-hidden',
+      canGenerate ? 'border-border' : 'border-border/50 opacity-70'
+    )}>
+      {/* Header */}
+      <div
+        className="flex items-center justify-between px-5 py-4 cursor-pointer hover:bg-secondary/10 transition"
+        onClick={() => canGenerate && setOpen(o => !o)}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center font-black text-primary text-sm flex-shrink-0">
+            {startup.startup_name.slice(0, 2).toUpperCase()}
+          </div>
+          <div className="min-w-0">
+            <p className="font-bold text-foreground text-sm truncate">{startup.startup_name}</p>
+            <p className="text-xs text-muted-foreground">{startup.innovator_name}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {/* Status pills */}
+          <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest',
+            APPROVED.includes(startup.proposal_status ?? '') ? 'bg-green-100 text-green-700' : 'bg-secondary text-muted-foreground')}>
+            Proposal {APPROVED.includes(startup.proposal_status ?? '') ? '✓' : '—'}
+          </span>
+          <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest',
+            APPROVED.includes(startup.budget_status ?? '') ? 'bg-green-100 text-green-700' : 'bg-secondary text-muted-foreground')}>
+            Budget {APPROVED.includes(startup.budget_status ?? '') ? '✓' : '—'}
+          </span>
+          {alreadySent && (
+            <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest bg-blue-100 text-blue-700">
+              Sent
+            </span>
+          )}
+          {!canGenerate && <Lock size={14} className="text-muted-foreground ml-1" />}
+          {canGenerate && <ChevronRight size={14} className={cn('text-muted-foreground transition', open && 'rotate-90')} />}
+        </div>
+      </div>
+
+      {/* Locked message */}
+      {!canGenerate && (
+        <div className="px-5 pb-4">
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+            <Lock size={11} />
+            Agreement letter is locked until both the Detailed Proposal and Budget List are approved.
+          </p>
+        </div>
+      )}
+
+      {/* Form (expanded) */}
+      {open && canGenerate && (
+        <div className="border-t border-border p-5 space-y-5">
+          {error && (
+            <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 flex items-center gap-2">
+              <AlertCircle size={13} /> {error}
+            </p>
+          )}
+
+          <div className="grid xl:grid-cols-2 gap-6">
+            {/* Form fields */}
+            <div className="space-y-4">
+              <p className="text-xs font-black uppercase tracking-widest text-muted-foreground">Agreement Letter Details</p>
+              <AgreementForm data={formData} onChange={handleChange} />
+            </div>
+
+            {/* Live preview */}
+            <div className="flex flex-col">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs font-black uppercase tracking-widest text-muted-foreground">Preview</p>
+                <button
+                  onClick={() => setShowPreview(p => !p)}
+                  className="text-xs text-primary font-medium hover:underline"
+                >
+                  {showPreview ? 'Hide' : 'Show'} Preview
+                </button>
+              </div>
+              {showPreview && (
+                <div className="flex-1 border border-border rounded-xl overflow-hidden">
+                  <div className="overflow-y-auto p-4 bg-white text-black" style={{ maxHeight: '500px' }}>
+                    <AgreementLetterTemplate data={formData} />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex gap-3 pt-2 border-t border-border">
+            <button
+              onClick={handleSave}
+              disabled={status !== 'idle'}
+              className="flex items-center gap-2 px-4 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition disabled:opacity-40"
+            >
+              {status === 'saving' ? <Loader2 size={14} className="animate-spin" /> : null}
+              Save Draft
+            </button>
+            <button
+              onClick={handleSend}
+              disabled={status !== 'idle'}
+              className="flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:opacity-90 transition disabled:opacity-40"
+            >
+              {status === 'sending' ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+              {alreadySent ? 'Re-send for Signatures' : 'Send for Signatures'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function IncubationDocsTab() {
   const [queue, setQueue] = useState<DocWithMeta[]>([]);
   const [completed, setCompleted] = useState<DocWithMeta[]>([]);
+  const [agreementStartups, setAgreementStartups] = useState<MentorAgreementStartup[]>([]);
   const [loading, setLoading] = useState(true);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -1665,9 +2156,14 @@ function IncubationDocsTab() {
 
   const load = useCallback(async () => {
     try {
-      const [q, c] = await Promise.all([getMentorReviewQueue(), getMentorReviewedDocs()]);
+      const [q, c, startups] = await Promise.all([
+        getMentorReviewQueue(),
+        getMentorReviewedDocs(),
+        getMentorAgreementStartups(),
+      ]);
       setQueue(q);
       setCompleted(c);
+      setAgreementStartups(startups);
     } catch { /* silent */ }
     finally { setLoading(false); }
   }, []);
@@ -1696,8 +2192,33 @@ function IncubationDocsTab() {
   const sharedProps = { expanded, setExpanded, reviewing, setReviewing, comment, setComment, submitting, reviewError, setReviewError, onReview: handleReview };
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-      {/* Pending */}
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
+
+      {/* ── Agreement Letter Generation ── */}
+      <div className="space-y-3">
+        <div>
+          <h3 className="text-base font-black text-foreground flex items-center gap-2">
+            <FileText size={16} className="text-primary" /> Agreement Letters
+          </h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Generate and send agreement letters to innovators. Unlocks when both Proposal and Budget are approved.
+          </p>
+        </div>
+        {agreementStartups.length === 0 ? (
+          <div className="text-center py-10 bg-card border border-dashed border-border rounded-2xl">
+            <FileText className="w-8 h-8 text-muted-foreground/20 mx-auto mb-2" />
+            <p className="text-sm text-muted-foreground font-medium">No assigned startups found.</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {agreementStartups.map(s => (
+              <MentorAgreementCard key={s.startup_id} startup={s} onDone={load} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── Document Review Queue ── */}
       <div className="space-y-3">
         <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
           <Clock size={12} /> Pending Review ({queue.length})
@@ -2317,26 +2838,12 @@ export function MentorDashboard() {
     );
   }
 
-  return (
-    <div className="space-y-8 animate-in fade-in duration-500">
-      {activeTab === 'overview' && mentorData && <OverviewView data={mentorData} user={user} onReview={setReviewingId} />}
-      {activeTab === 'assessments' && <AssessmentsView onReview={setReviewingId} />}
-      {activeTab === 'evaluations' && <EvaluationsTab />}
-      {activeTab === 'events' && <MentorEventsTab />}
-      {activeTab === 'resources' && <ResourceRequestsTab />}
-      {activeTab === 'startups' && <StartupsTab />}
-      {activeTab === 'calendar' && <CalendarTab />}
-      {activeTab === 'documents' && <IncubationDocsTab />}
-      {activeTab === 'award-letters' && <AwardLettersTab />}
-      {activeTab === 'grants' && <GrantEvidenceTab />}
-      {!['overview', 'assessments', 'evaluations', 'events', 'resources', 'startups', 'calendar', 'documents', 'award-letters', 'grants'].includes(activeTab) && mentorData && (
-        <OverviewView data={mentorData} user={user} onReview={setReviewingId} />
-      )}
-
-      {/* Review slide-over */}
-      <AnimatePresence>
-        {reviewingId && (
-          <ReviewModal
+  // When a review is open, render the full-page review instead of the normal tab content
+  if (reviewingId) {
+    return (
+      <div className="space-y-6 animate-in fade-in duration-300">
+        <AnimatePresence mode="wait">
+          <ReviewPage
             key={reviewingId}
             appId={reviewingId}
             onClose={() => setReviewingId(null)}
@@ -2345,8 +2852,27 @@ export function MentorDashboard() {
               fetchStats();
             }}
           />
-        )}
-      </AnimatePresence>
+        </AnimatePresence>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8 animate-in fade-in duration-500">
+      {activeTab === 'overview' && mentorData && <OverviewView data={mentorData} user={user} onReview={setReviewingId} />}
+      {activeTab === 'assessments' && <AssessmentsView onReview={setReviewingId} />}
+      {activeTab === 'evaluations' && <EvaluationsTab />}
+      {activeTab === 'events' && <MentorEventsTab />}
+      {activeTab === 'resources' && <ResourceRequestsTab />}
+      {activeTab === 'resource-listings' && <MentorResourceListingsTab />}
+      {activeTab === 'startups' && <StartupsTab />}
+      {activeTab === 'calendar' && <CalendarTab />}
+      {activeTab === 'documents' && <IncubationDocsTab />}
+      {activeTab === 'award-letters' && <AwardLettersTab />}
+      {activeTab === 'grants' && <GrantEvidenceTab />}
+      {!['overview', 'assessments', 'evaluations', 'events', 'resources', 'resource-listings', 'startups', 'calendar', 'documents', 'award-letters', 'grants'].includes(activeTab) && mentorData && (
+        <OverviewView data={mentorData} user={user} onReview={setReviewingId} />
+      )}
     </div>
   );
 }

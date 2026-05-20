@@ -78,13 +78,17 @@ exports.createGrantRequest = async (req, res) => {
     }
 
     const startupRow = await db.query(
-      `SELECT id, name, grant_total, grant_used, user_id FROM startups WHERE id = $1`,
+      `SELECT id, name, grant_total, grant_used, user_id, is_competition_winner FROM startups WHERE id = $1`,
       [startupId]
     );
     if (startupRow.rows.length === 0 || startupRow.rows[0].user_id !== req.user.id) {
       return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Access denied.' } });
     }
     const startup = startupRow.rows[0];
+
+    if (!startup.is_competition_winner) {
+      return res.status(403).json({ success: false, error: { code: 'WINNERS_ONLY', message: 'Grant requests are available to competition winners only.' } });
+    }
 
     // Rule 1/2: enforce 500k cap and remaining balance
     const grantTotal = parseFloat(startup.grant_total || 500000);
@@ -266,16 +270,33 @@ exports.approveGrant = async (req, res) => {
       );
     }
 
-    // Rule 7: notify innovator and advisor
-    const notifyIds = [grant.innovator_id, grant.advisor_id].filter(Boolean);
-    const notifType = status === 'approved' ? 'success' : 'error';
-    const notifTitle = status === 'approved' ? 'Grant Request Approved' : 'Grant Request Rejected';
-    const notifMsg = status === 'approved'
-      ? `Your grant request of ${parseFloat(grant.amount).toLocaleString()} ETB has been approved. Please submit evidence of fund usage.`
-      : `Your grant request of ${parseFloat(grant.amount).toLocaleString()} ETB was rejected. ${approver_notes || ''}`.trim();
-
-    for (const uid of notifyIds) {
-      await createNotificationInternal(uid, notifType, notifTitle, notifMsg, '/dashboard/innovator?tab=incubation');
+    // Rule 7: notify innovator and advisor with role-specific messages
+    const amt = parseFloat(grant.amount).toLocaleString();
+    if (status === 'approved') {
+      // Innovator: told their funds are with the advisor
+      await createNotificationInternal(
+        grant.innovator_id, 'success',
+        'Grant Approved — Funds With Your Advisor',
+        `Your grant of ${amt} ETB for "${grant.startup_name}" has been approved. The funds are now with your advisor, who will disburse them to you.`,
+        '/dashboard/innovator?tab=incubation'
+      );
+      // Advisor: told to disburse funds to the innovator
+      if (grant.advisor_id) {
+        await createNotificationInternal(
+          grant.advisor_id, 'info',
+          'Grant Approved — Please Disburse Funds',
+          `The grant of ${amt} ETB for "${grant.startup_name}" has been approved by ${role}. Please disburse the funds to the innovator.`,
+          '/dashboard/advisor'
+        );
+      }
+    } else {
+      // Rejection: notify innovator only (advisor doesn't need to act)
+      await createNotificationInternal(
+        grant.innovator_id, 'error',
+        'Grant Request Rejected',
+        `Your grant request of ${amt} ETB was rejected. ${approver_notes || ''}`.trim(),
+        '/dashboard/innovator?tab=incubation'
+      );
     }
 
     res.json({ success: true, data: result.rows[0] });
@@ -344,14 +365,14 @@ exports.getAllGrants = async (_req, res) => {
 exports.submitEvidence = async (req, res) => {
   try {
     const { requestId } = req.params;
-    const { description, evidence_type, form_data } = req.body;
+    const { description, evidence_type, spent_at, expense_items } = req.body;
 
     if (!description) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'description is required.' } });
     }
 
     const grantRow = await db.query(
-      `SELECT gr.*, s.user_id FROM grant_requests gr
+      `SELECT gr.*, s.user_id, s.name AS startup_name FROM grant_requests gr
        JOIN startups s ON s.id = gr.startup_id
        WHERE gr.id = $1`,
       [requestId]
@@ -364,24 +385,34 @@ exports.submitEvidence = async (req, res) => {
     if (grant.user_id !== req.user.id) {
       return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Access denied.' } });
     }
-
     if (grant.status !== 'awaiting_evidence') {
       return res.status(400).json({ success: false, error: { code: 'INVALID_STATUS', message: 'Evidence can only be submitted for approved grants awaiting evidence.' } });
     }
 
+    // Handle uploaded files
+    const files = req.files || [];
+    const filePaths = files.map(f => f.path.replace(/\\/g, '/'));
+    const originalNames = files.map(f => f.originalname);
+
+    let parsedExpenseItems = [];
+    if (expense_items) {
+      try { parsedExpenseItems = JSON.parse(expense_items); } catch { /* ignore malformed */ }
+    }
+
     const evidenceResult = await db.query(
-      `INSERT INTO grant_evidence (grant_request_id, startup_id, description, evidence_type, form_data)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [requestId, grant.startup_id, description, evidence_type || 'other', JSON.stringify(form_data || {})]
+      `INSERT INTO grant_evidence
+         (grant_request_id, startup_id, description, evidence_type, form_data,
+          file_paths, original_names, spent_at, expense_items)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [
+        requestId, grant.startup_id, description, evidence_type || 'other', '{}',
+        JSON.stringify(filePaths), JSON.stringify(originalNames),
+        spent_at || null, JSON.stringify(parsedExpenseItems),
+      ]
     );
 
-    // Update grant status to evidence_pending
-    await db.query(
-      `UPDATE grant_requests SET status = 'evidence_pending' WHERE id = $1`,
-      [requestId]
-    );
+    await db.query(`UPDATE grant_requests SET status = 'evidence_pending' WHERE id = $1`, [requestId]);
 
-    // Notify mentor
     const mentorRow = await db.query(
       `SELECT ma.mentor_id FROM mentor_assignments ma
        JOIN innovation_applications ia ON ia.id = ma.application_id
@@ -393,7 +424,7 @@ exports.submitEvidence = async (req, res) => {
       await createNotificationInternal(
         mentorRow.rows[0].mentor_id, 'info',
         'Grant Evidence Submitted',
-        'An innovator has submitted evidence for their approved grant. Please review and verify it.',
+        `"${grant.startup_name}" has submitted evidence for their approved grant of ${parseFloat(grant.amount).toLocaleString()} ETB. Please review and verify.`,
         '/dashboard/mentor?tab=grants'
       );
     }
@@ -402,6 +433,49 @@ exports.submitEvidence = async (req, res) => {
   } catch (err) {
     console.error('Submit evidence error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to submit evidence.' } });
+  }
+};
+
+/**
+ * GET /api/v1/grants/evidence/:evidenceId/file/:fileIndex
+ * Download an uploaded evidence file.
+ */
+exports.downloadEvidenceFile = async (req, res) => {
+  try {
+    const { evidenceId, fileIndex } = req.params;
+    const idx = parseInt(fileIndex, 10);
+
+    const row = await db.query(
+      `SELECT ge.file_paths, ge.original_names, ge.startup_id,
+              s.user_id AS innovator_id
+       FROM grant_evidence ge JOIN startups s ON s.id = ge.startup_id
+       WHERE ge.id = $1`,
+      [evidenceId]
+    );
+    if (row.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Evidence not found.' } });
+    }
+    const evidence = row.rows[0];
+    const staffRoles = ['MTR', 'CRD', 'ADV', 'UIL', 'VP', 'PRES'];
+    if (!staffRoles.includes(req.user.role) && evidence.innovator_id !== req.user.id) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Access denied.' } });
+    }
+
+    const filePaths = evidence.file_paths || [];
+    const originalNames = evidence.original_names || [];
+    if (isNaN(idx) || idx < 0 || idx >= filePaths.length) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'File not found.' } });
+    }
+
+    const fs = require('fs');
+    const absPath = require('path').resolve(filePaths[idx]);
+    if (!fs.existsSync(absPath)) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'File not found on disk.' } });
+    }
+    res.download(absPath, originalNames[idx] || `evidence-${idx}`);
+  } catch (err) {
+    console.error('Download evidence file error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to download file.' } });
   }
 };
 

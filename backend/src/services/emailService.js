@@ -148,10 +148,36 @@ const sendPasswordResetEmail = async (email, token) => {
   });
 };
 
+const sendInvestorInvite = async (email, fullName, companyName, tempPassword) => {
+  const loginUrl = `${process.env.FRONTEND_URL}/login`;
+  await sendEmail({
+    to: email,
+    subject: 'Welcome to AASTU Innovation Hub — Investor Account Created',
+    text: `Dear ${fullName}, your investor application for ${companyName} has been approved. Login at ${loginUrl} with email: ${email} and temporary password: ${tempPassword}. You will be required to change it on first login.`,
+    html: `
+      <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+        <h2 style="color: #1a237e; text-align: center;">AASTU Innovation Hub</h2>
+        <p>Dear <strong>${fullName}</strong>,</p>
+        <p>Congratulations! Your investor application for <strong>${companyName}</strong> has been approved. An account has been created for you.</p>
+        <div style="background: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
+          <p style="margin: 0;"><strong>Login URL:</strong> <a href="${loginUrl}">${loginUrl}</a></p>
+          <p style="margin: 8px 0 0;"><strong>Email:</strong> ${email}</p>
+          <p style="margin: 8px 0 0;"><strong>Temporary Password:</strong> <code style="font-size: 16px; color: #d4af37;">${tempPassword}</code></p>
+        </div>
+        <p>You will be required to set a new password on your first login.</p>
+        <p>As a verified investor partner, you can now browse incubating startups and express investment interest directly through the platform.</p>
+        <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;" />
+        <p style="font-size: 12px; color: #888; text-align: center;">&copy; 2026 AASTU Innovation &amp; Incubation Center</p>
+      </div>
+    `,
+  });
+};
+
 module.exports = {
   sendEmail,
   sendVerificationOTP,
   sendVerificationLink,
   sendPasswordResetOTP,
   sendPasswordResetEmail,
+  sendInvestorInvite,
 };

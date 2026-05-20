@@ -2,7 +2,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import {
   LayoutDashboard, UserCheck, Users, Briefcase, BarChart3,
-  Crown, Bell, MoreHorizontal
+  Crown, MoreHorizontal, Building2, Handshake
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -10,7 +10,7 @@ const bottomNavItems: Record<string, { label: string; path: string; icon: React.
   innovator: [
     { label: 'Home', path: '/dashboard/innovator', icon: LayoutDashboard },
     { label: 'Startup', path: '/dashboard/innovator?tab=startup', icon: UserCheck },
-    { label: 'Docs', path: '/dashboard/innovator?tab=documents', icon: Briefcase },
+    { label: 'Incubation', path: '/dashboard/innovator?tab=incubation', icon: Briefcase },
     { label: 'More', path: '/profile', icon: MoreHorizontal },
   ],
   mentor: [
@@ -48,7 +48,13 @@ const bottomNavItems: Record<string, { label: string; path: string; icon: React.
     { label: 'Impact', path: '/dashboard/president?tab=impact', icon: BarChart3 },
     { label: 'Stories', path: '/dashboard/president?tab=stories', icon: Users },
     { label: 'More', path: '/profile', icon: MoreHorizontal },
-  ]
+  ],
+  investor: [
+    { label: 'Home',      path: '/dashboard/investor',               icon: LayoutDashboard },
+    { label: 'Browse',    path: '/dashboard/investor?tab=browse',    icon: Building2 },
+    { label: 'Interests', path: '/dashboard/investor?tab=interests', icon: Handshake },
+    { label: 'More',      path: '/profile',                          icon: MoreHorizontal },
+  ],
 };
 
 export function BottomNav() {

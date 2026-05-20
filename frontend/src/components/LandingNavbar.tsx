@@ -72,6 +72,12 @@ export default function LandingNavbar() {
             </Link>
           )}
           <Link
+            to="/apply-as-investor"
+            className="text-muted-foreground text-sm hover:text-foreground transition-colors"
+          >
+            Invest
+          </Link>
+          <Link
             to="/login"
             className="text-primary text-sm border border-primary px-4 py-2 rounded-lg hover:bg-primary/10 transition-all"
           >
@@ -120,6 +126,13 @@ export default function LandingNavbar() {
                 </button>
               </>
             )}
+            <Link
+              to="/apply-as-investor"
+              onClick={() => setMobileOpen(false)}
+              className="text-muted-foreground text-lg text-left py-3 border-b border-border-subtle hover:text-foreground"
+            >
+              Apply as Investor
+            </Link>
             <Link
               to="/login"
               onClick={() => setMobileOpen(false)}

@@ -85,4 +85,112 @@ const handleUploadErrors = (req, res, next) => {
   });
 };
 
-module.exports = { handleUploadErrors };
+// ── Evidence file uploads ─────────────────────────────────────────────────────
+
+const evidenceUploadsDir = path.join(__dirname, '../../uploads/evidence');
+if (!fs.existsSync(evidenceUploadsDir)) {
+  fs.mkdirSync(evidenceUploadsDir, { recursive: true });
+}
+
+const evidenceStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, evidenceUploadsDir),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    cb(null, `${req.user.id}-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`);
+  },
+});
+
+const evidenceFileFilter = (_req, file, cb) => {
+  const allowed = [
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/msword',
+    'application/vnd.ms-excel',
+    'image/jpeg',
+    'image/png',
+    'image/jpg',
+  ];
+  if (allowed.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Invalid file type. Allowed: PDF, DOCX, XLSX, PNG, JPG.'), false);
+  }
+};
+
+const evidenceMulter = multer({
+  storage: evidenceStorage,
+  fileFilter: evidenceFileFilter,
+  limits: { fileSize: 10 * 1024 * 1024 },
+}).array('files', 5);
+
+const handleEvidenceUpload = (req, res, next) => {
+  evidenceMulter(req, res, (err) => {
+    if (err instanceof multer.MulterError) {
+      const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Each file must be under 10 MB.' : err.message;
+      return res.status(400).json({ success: false, error: { code: 'UPLOAD_ERROR', message: msg } });
+    } else if (err) {
+      return res.status(400).json({ success: false, error: { code: 'UPLOAD_ERROR', message: err.message } });
+    }
+    next();
+  });
+};
+
+// ── Investor document uploads (public route — no req.user available) ──────────
+
+const investorDocsDir = path.join(__dirname, '../../uploads/investor-docs');
+if (!fs.existsSync(investorDocsDir)) {
+  fs.mkdirSync(investorDocsDir, { recursive: true });
+}
+
+const investorDocStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, investorDocsDir),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    const unique = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    cb(null, `${unique}${ext}`);
+  },
+});
+
+const investorDocFileFilter = (_req, file, cb) => {
+  const allowed = [
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'image/jpeg',
+    'image/png',
+    'image/jpg',
+  ];
+  if (allowed.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Invalid file type. Allowed: PDF, DOCX, PNG, JPG.'), false);
+  }
+};
+
+const investorDocMulter = multer({
+  storage: investorDocStorage,
+  fileFilter: investorDocFileFilter,
+  limits: { fileSize: 10 * 1024 * 1024 },
+}).fields([
+  { name: 'business_registration', maxCount: 1 },
+  { name: 'tin_certificate',       maxCount: 1 },
+  { name: 'letter_of_intent',      maxCount: 1 },
+  { name: 'company_profile',       maxCount: 1 },
+  { name: 'representative_id',     maxCount: 1 },
+]);
+
+const handleInvestorDocUpload = (req, res, next) => {
+  investorDocMulter(req, res, (err) => {
+    if (err instanceof multer.MulterError) {
+      const msg = err.code === 'LIMIT_FILE_SIZE'
+        ? 'Each file must be under 10 MB.'
+        : err.message;
+      return res.status(400).json({ success: false, error: { code: 'UPLOAD_ERROR', message: msg } });
+    } else if (err) {
+      return res.status(400).json({ success: false, error: { code: 'UPLOAD_ERROR', message: err.message } });
+    }
+    next();
+  });
+};
+
+module.exports = { handleUploadErrors, handleEvidenceUpload, handleInvestorDocUpload };

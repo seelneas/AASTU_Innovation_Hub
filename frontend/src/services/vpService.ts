@@ -6,7 +6,7 @@ export interface VPMetrics {
   total_profit_share_etb: number;
   total_approved_grants_etb: number;
   active_incubation_cohorts: number;
-  startups_generating_revenue: number;
+  startups_graduated: number;
 }
 
 export interface PipelineStageCount {

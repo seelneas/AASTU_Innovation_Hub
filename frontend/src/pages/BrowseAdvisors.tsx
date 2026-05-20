@@ -1,10 +1,14 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   Search, Briefcase, Building2, Linkedin, Users,
   CheckCircle2, Clock, XCircle, Send, X, Loader2
 } from 'lucide-react';
-import { listAvailableAdvisors, requestConnection, getMyConnections } from '@/services/advisorService';
+import {
+  listAvailableAdvisors, requestConnection, getMyConnections,
+  getAdvisorOffers, respondToAdvisorOffer
+} from '@/services/advisorService';
 import type { AdvisorProfile, AdvisorConnection } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -15,30 +19,45 @@ const statusConfig = {
 };
 
 export function BrowseAdvisors() {
+  const [searchParams] = useSearchParams();
   const [advisors, setAdvisors] = useState<AdvisorProfile[]>([]);
   const [connections, setConnections] = useState<AdvisorConnection[]>([]);
+  const [offers, setOffers] = useState<AdvisorConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [connectModal, setConnectModal] = useState<AdvisorProfile | null>(null);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [responding, setResponding] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'browse' | 'my-connections'>('browse');
+  const [tab, setTab] = useState<'browse' | 'my-connections' | 'offers'>(
+    searchParams.get('tab') === 'offers' ? 'offers' : 'browse'
+  );
 
   useEffect(() => {
-    Promise.all([listAvailableAdvisors(), getMyConnections()])
-      .then(([a, c]) => { setAdvisors(a); setConnections(c); })
+    Promise.all([listAvailableAdvisors(), getMyConnections(), getAdvisorOffers()])
+      .then(([a, c, o]) => { setAdvisors(a); setConnections(c); setOffers(o); })
       .finally(() => setLoading(false));
   }, []);
+
+  const handleRespondOffer = async (id: string, status: 'accepted' | 'declined') => {
+    setResponding(id);
+    try {
+      const updated = await respondToAdvisorOffer(id, status);
+      setOffers(prev => prev.map(o => o.id === id ? { ...o, ...updated } : o));
+    } finally {
+      setResponding(null);
+    }
+  };
 
   const getConnectionStatus = (advisorId: string) =>
     connections.find(c => c.advisor_id === advisorId);
 
   const filtered = advisors.filter(a =>
     !search ||
-    a.full_name.toLowerCase().includes(search.toLowerCase()) ||
+    a.full_name?.toLowerCase().includes(search.toLowerCase()) ||
     a.institution?.toLowerCase().includes(search.toLowerCase()) ||
-    a.expertise_areas?.some(e => e.toLowerCase().includes(search.toLowerCase()))
+    a.expertise_areas?.some(e => e?.toLowerCase().includes(search.toLowerCase()))
   );
 
   const handleConnect = async () => {
@@ -69,13 +88,22 @@ export function BrowseAdvisors() {
       </div>
 
       {/* Tab switcher */}
-      <div className="flex gap-1 bg-secondary/30 border border-border rounded-xl p-1 w-fit">
-        {([['browse', 'Browse Advisors'], ['my-connections', `My Connections (${connections.length})`]] as const).map(([key, label]) => (
+      <div className="flex gap-1 bg-secondary/30 border border-border rounded-xl p-1 w-fit flex-wrap">
+        {([
+          ['browse', 'Browse Advisors'],
+          ['my-connections', `My Connections (${connections.length})`],
+          ['offers', offers.filter(o => o.status === 'pending').length > 0
+            ? `Advisor Requests (${offers.filter(o => o.status === 'pending').length})`
+            : 'Advisor Requests'],
+        ] as const).map(([key, label]) => (
           <button key={key} onClick={() => setTab(key)}
-            className={cn('px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors',
+            className={cn('px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors relative',
               tab === key ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'
             )}>
             {label}
+            {key === 'offers' && offers.filter(o => o.status === 'pending').length > 0 && (
+              <span className="absolute -top-1 -right-1 w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+            )}
           </button>
         ))}
       </div>
@@ -203,6 +231,110 @@ export function BrowseAdvisors() {
               );
             })
           )}
+        </div>
+      )}
+
+      {tab === 'offers' && (
+        <div className="space-y-4">
+          {(() => {
+            const pending = offers.filter(o => o.status === 'pending');
+            const past = offers.filter(o => o.status !== 'pending');
+            return (
+              <>
+                {pending.length > 0 && (
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold text-foreground uppercase tracking-wide">Pending Requests ({pending.length})</h3>
+                    {pending.map((offer, i) => (
+                      <motion.div key={offer.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
+                        className="bg-card border border-border rounded-2xl p-5">
+                        <div className="flex items-start gap-4">
+                          <div className="w-11 h-11 bg-primary/10 rounded-xl flex items-center justify-center text-primary font-bold text-sm flex-shrink-0">
+                            {(offer.advisor_name || 'AD').slice(0, 2).toUpperCase()}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="font-bold text-foreground">{offer.advisor_name}</p>
+                            <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                              {offer.institution && (
+                                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                  <Building2 className="w-3 h-3" /> {offer.institution}
+                                </span>
+                              )}
+                              {(offer.years_experience ?? 0) > 0 && (
+                                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                  <Briefcase className="w-3 h-3" /> {offer.years_experience} yrs exp
+                                </span>
+                              )}
+                            </div>
+                            {offer.expertise_areas && offer.expertise_areas.length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-2">
+                                {offer.expertise_areas.slice(0, 3).map(tag => (
+                                  <span key={tag} className="text-[10px] px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">{tag}</span>
+                                ))}
+                              </div>
+                            )}
+                            {offer.bio && (
+                              <p className="mt-2 text-xs text-muted-foreground line-clamp-2">{offer.bio}</p>
+                            )}
+                            {offer.message && (
+                              <div className="mt-2 p-3 bg-secondary/30 rounded-xl text-xs text-muted-foreground italic">
+                                "{offer.message}"
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex flex-col gap-2 flex-shrink-0">
+                            <button
+                              onClick={() => handleRespondOffer(offer.id, 'accepted')}
+                              disabled={responding === offer.id}
+                              className="flex items-center gap-1 px-3 py-2 bg-green-100 text-green-700 rounded-xl text-xs font-bold hover:bg-green-600 hover:text-white transition disabled:opacity-40">
+                              {responding === offer.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />} Accept
+                            </button>
+                            <button
+                              onClick={() => handleRespondOffer(offer.id, 'declined')}
+                              disabled={responding === offer.id}
+                              className="flex items-center gap-1 px-3 py-2 bg-red-100 text-red-700 rounded-xl text-xs font-bold hover:bg-red-600 hover:text-white transition disabled:opacity-40">
+                              <XCircle className="w-3.5 h-3.5" /> Decline
+                            </button>
+                          </div>
+                        </div>
+                      </motion.div>
+                    ))}
+                  </div>
+                )}
+
+                {past.length > 0 && (
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold text-muted-foreground uppercase tracking-wide">Past Requests</h3>
+                    {past.map(offer => {
+                      const cfg = statusConfig[offer.status];
+                      const Icon = cfg.icon;
+                      return (
+                        <div key={offer.id} className="bg-card border border-border rounded-2xl p-4 flex items-center gap-4">
+                          <div className="w-9 h-9 bg-secondary rounded-xl flex items-center justify-center text-muted-foreground font-bold text-xs flex-shrink-0">
+                            {(offer.advisor_name || 'AD').slice(0, 2).toUpperCase()}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-foreground truncate">{offer.advisor_name}</p>
+                            <p className="text-xs text-muted-foreground">{offer.advisor_email}</p>
+                          </div>
+                          <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase flex-shrink-0', cfg.color)}>
+                            <Icon className="w-3 h-3" /> {cfg.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {offers.length === 0 && (
+                  <div className="text-center py-16 bg-card border border-border rounded-2xl">
+                    <Users className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+                    <p className="text-muted-foreground font-medium text-sm">No advisor requests yet.</p>
+                    <p className="text-xs text-muted-foreground mt-1">When an advisor requests to join your project, it will appear here.</p>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 

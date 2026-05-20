@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
-import type { User, UserRole } from '@/types';
+import type { User } from '@/types';
 import { ROLE_MAP } from '@/types';
 import { authService } from '@/services/authService';
 
@@ -10,7 +10,6 @@ export interface AuthContextType {
   login: (email: string, password: string, remember: boolean) => Promise<User>;
   logout: () => Promise<void>;
   register: (userData: Record<string, unknown>) => Promise<void>;
-  switchRole: (role: UserRole) => void;
   refreshUser: () => Promise<void>;
 }
 
@@ -34,6 +33,8 @@ export function getDashboardPath(role: string): string {
     vp: '/dashboard/vp',
     president: '/dashboard/president',
     pres: '/dashboard/president',
+    investor: '/dashboard/investor',
+    inv: '/dashboard/investor',
   };
 
   const path = roleMap[normalizedRole] || '/dashboard/innovator';
@@ -147,27 +148,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await authService.register(userData);
   }, []);
 
- const switchRole = useCallback((role: UserRole) => {
-  setUser(prev => prev ? { ...prev, role } : null);
-
-  const storage = localStorage.getItem('aastu_user')
-    ? localStorage
-    : sessionStorage;
-
-  const storedUser = storage.getItem('aastu_user');
-
-  if (storedUser) {
-    try {
-      const userData = JSON.parse(storedUser);
-      userData.role = role;
-      storage.setItem('aastu_user', JSON.stringify(userData));
-    } catch (e) {
-      console.error('Failed to update stored user role:', e);
-    }
-  }
-}, []);
-
-
   const refreshUser = useCallback(async () => {
     try {
       const userData = await authService.getMe();
@@ -187,7 +167,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       logout,
       register,
-      switchRole,
       refreshUser,
     }}>
       {children}

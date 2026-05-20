@@ -5,15 +5,24 @@ import {
   BarChart3, Search, CheckCircle2, XCircle,
   Building2, Mail, Phone, ArrowUpRight, ChevronRight,
   Filter, Plus, Clock, TrendingUp, Handshake,
-  AlertCircle, CircleDot, Send, X, FileText, ExternalLink, Loader2
+  AlertCircle, CircleDot, Send, X, FileText, ExternalLink, Loader2,
+  Trash2, ToggleLeft, ToggleRight,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { InlineNotifications } from '@/components/InlineNotifications';
 import { getPendingGrants, approveGrant } from '@/services/grantService';
 import { getPendingAgreementLetters, signDocument, getAgreementPdfUrl, getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
-import { getPartners, addPartner, getIntroductions, addIntroduction, getIncubatingStartups } from '@/services/uilService';
-import type { Partner, Introduction, IncubatingStartup } from '@/services/uilService';
-import type { GrantRequest, IncubationDocument, AwardLetter } from '@/types';
+import {
+  getDashboardStats, getPartners, addPartner, updatePartnerStatus, deletePartner,
+  getIntroductions, addIntroduction, updateIntroductionStatus, deleteIntroduction,
+  getIncubatingStartups,
+} from '@/services/uilService';
+import type { Partner, Introduction, IncubatingStartup, UILDashboardStats } from '@/services/uilService';
+import type { GrantRequest, IncubationDocument, AwardLetter, InvestorApplication, InvestorInterest, InvestorInterestStatus } from '@/types';
+import {
+  listInvestorApplications,
+  reviewInvestorApplication, listAllInvestorInterests, updateInvestorInterestStatus,
+} from '@/services/investorService';
 import { ScrollToSign } from '@/components/ScrollToSign';
 import { AgreementLetterTemplate } from '@/components/DocumentTemplates';
 import { cn } from '@/lib/utils';
@@ -28,21 +37,19 @@ const introStatusConfig: Record<string, { label: string; color: string; icon: Re
 // ─── Overview ─────────────────────────────────────────────────────────────────
 
 function OverviewView({ userName }: { userName: string }) {
+  const [stats, setStats] = useState<UILDashboardStats | null>(null);
   const [grants, setGrants] = useState<GrantRequest[]>([]);
-  const [activePartners, setActivePartners] = useState(0);
-  const [introCount, setIntroCount] = useState(0);
 
   useEffect(() => {
+    getDashboardStats().then(setStats).catch(() => { });
     getPendingGrants().then(setGrants).catch(() => { });
-    getPartners().then(ps => setActivePartners(ps.filter(p => p.status === 'active').length)).catch(() => { });
-    getIntroductions().then(is => setIntroCount(is.length)).catch(() => { });
   }, []);
 
   const metrics = [
-    { label: 'Pending Grant Requests', val: grants.length, icon: Clock, bg: 'bg-amber-500/10', color: 'text-amber-500', alert: grants.length > 0 },
-    { label: 'Active Industry Partners', val: activePartners, icon: Building2, bg: 'bg-blue-500/10', color: 'text-blue-500' },
-    { label: 'Introductions Made', val: introCount, icon: Handshake, bg: 'bg-purple-500/10', color: 'text-purple-500' },
-    { label: 'Grant Queue', val: grants.length, icon: TrendingUp, bg: 'bg-green-500/10', color: 'text-green-500' },
+    { label: 'Pending Grant Requests',  val: stats?.pending_grants      ?? '—', icon: Clock,     bg: 'bg-amber-500/10',  color: 'text-amber-500',  alert: (stats?.pending_grants ?? 0) > 0 },
+    { label: 'Active Industry Partners', val: stats?.active_partners     ?? '—', icon: Building2, bg: 'bg-blue-500/10',   color: 'text-blue-500' },
+    { label: 'Introductions Made',       val: stats?.total_introductions ?? '—', icon: Handshake, bg: 'bg-purple-500/10', color: 'text-purple-500' },
+    { label: 'Partnerships Formed',      val: stats?.partnerships_formed ?? '—', icon: TrendingUp, bg: 'bg-green-500/10', color: 'text-green-500' },
   ];
 
   return (
@@ -297,6 +304,8 @@ function PartnersView() {
   const [newEmail, setNewEmail] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadPartners = useCallback(() => {
     getPartners().then(setPartners).catch(() => { });
@@ -325,6 +334,27 @@ function PartnersView() {
       setNewName(''); setNewSector(''); setNewEmail(''); setNewPhone('');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleStatus = async (p: Partner) => {
+    setTogglingId(p.id);
+    try {
+      const updated = await updatePartnerStatus(p.id, p.status === 'active' ? 'inactive' : 'active');
+      setPartners(prev => prev.map(x => x.id === updated.id ? updated : x));
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!window.confirm('Delete this partner? Any linked introductions will also be removed.')) return;
+    setDeletingId(id);
+    try {
+      await deletePartner(id);
+      setPartners(prev => prev.filter(x => x.id !== id));
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -384,22 +414,37 @@ function PartnersView() {
                 <div className="w-12 h-12 bg-primary/10 rounded-xl flex items-center justify-center">
                   <Building2 className="w-6 h-6 text-primary" />
                 </div>
-                <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-wide',
-                  p.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-secondary text-muted-foreground'
-                )}>{p.status}</span>
+                <div className="flex items-center gap-1.5">
+                  <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-wide',
+                    p.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-secondary text-muted-foreground'
+                  )}>{p.status}</span>
+                </div>
               </div>
               <h4 className="font-bold text-foreground mb-1">{p.name}</h4>
               <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-secondary text-muted-foreground font-medium mb-3">{p.sector}</span>
               <div className="space-y-1.5 text-xs text-muted-foreground mb-4">
-                <div className="flex items-center gap-2"><Mail className="w-3.5 h-3.5 flex-shrink-0" /> <span className="truncate">{p.email}</span></div>
-                <div className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 flex-shrink-0" /> {p.contact}</div>
+                <div className="flex items-center gap-2"><Mail className="w-3.5 h-3.5 flex-shrink-0" /> <span className="truncate">{p.email || '—'}</span></div>
+                <div className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 flex-shrink-0" /> {p.contact || '—'}</div>
               </div>
               <div className="flex gap-2">
-                <button className="flex-1 py-2 text-xs text-primary border border-primary rounded-xl hover:bg-primary/10 transition-colors font-medium flex items-center justify-center gap-1">
-                  <ExternalLink className="w-3 h-3" /> View Profile
+                <button
+                  onClick={() => handleToggleStatus(p)}
+                  disabled={togglingId === p.id}
+                  className="flex-1 py-2 text-xs border border-border rounded-xl hover:bg-secondary transition-colors font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                >
+                  {togglingId === p.id
+                    ? <Loader2 className="w-3 h-3 animate-spin" />
+                    : p.status === 'active'
+                      ? <><ToggleRight className="w-3.5 h-3.5 text-green-500" /> Deactivate</>
+                      : <><ToggleLeft className="w-3.5 h-3.5 text-muted-foreground" /> Activate</>
+                  }
                 </button>
-                <button className="flex-1 py-2 text-xs text-primary-foreground bg-primary rounded-xl hover:opacity-90 transition-colors font-medium flex items-center justify-center gap-1">
-                  <Handshake className="w-3 h-3" /> Introduce
+                <button
+                  onClick={() => handleDelete(p.id)}
+                  disabled={deletingId === p.id}
+                  className="py-2 px-3 text-xs text-red-600 border border-red-200 rounded-xl hover:bg-red-50 transition-colors font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                >
+                  {deletingId === p.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
                 </button>
               </div>
             </motion.div>
@@ -465,6 +510,8 @@ function IntroductionsView() {
   const [selectedPartnerId, setPartnerId] = useState('');
   const [introNotes, setIntroNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadIntros = useCallback(() => {
     getIntroductions().then(setIntros).catch(() => { });
@@ -490,6 +537,27 @@ function IntroductionsView() {
       setStartupId(''); setPartnerId(''); setIntroNotes('');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleStatusChange = async (intro: Introduction, newStatus: Introduction['status']) => {
+    setUpdatingId(intro.id);
+    try {
+      const updated = await updateIntroductionStatus(intro.id, newStatus);
+      setIntros(prev => prev.map(x => x.id === updated.id ? updated : x));
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleDeleteIntro = async (id: string) => {
+    if (!window.confirm('Delete this introduction record?')) return;
+    setDeletingId(id);
+    try {
+      await deleteIntroduction(id);
+      setIntros(prev => prev.filter(x => x.id !== id));
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -545,6 +613,8 @@ function IntroductionsView() {
           {visible.map((intro, i) => {
             const cfg = introStatusConfig[intro.status] || introStatusConfig.proposed;
             const Icon = cfg.icon;
+            const isUpdating = updatingId === intro.id;
+            const isDeleting = deletingId === intro.id;
             return (
               <motion.div key={intro.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
                 className="bg-card border border-border rounded-2xl p-5 hover:border-primary/30 hover:shadow-md transition-all">
@@ -562,9 +632,31 @@ function IntroductionsView() {
                     <p className="text-xs text-muted-foreground leading-relaxed mb-2">{intro.notes}</p>
                     <p className="text-[10px] text-muted-foreground/60 font-medium">{intro.date}</p>
                   </div>
-                  <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wide flex-shrink-0', cfg.color)}>
-                    <Icon className="w-3 h-3" /> {cfg.label}
-                  </span>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {/* Status selector */}
+                    {isUpdating ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+                    ) : (
+                      <select
+                        value={intro.status}
+                        onChange={e => handleStatusChange(intro, e.target.value as Introduction['status'])}
+                        className="text-[10px] font-black uppercase tracking-wide border border-border rounded-lg px-2 py-1 bg-card text-foreground focus:border-primary focus:outline-none transition"
+                      >
+                        <option value="proposed">Proposed</option>
+                        <option value="meeting_scheduled">Meeting Scheduled</option>
+                        <option value="deal_in_progress">Deal in Progress</option>
+                        <option value="partnership_formed">Partnership Formed</option>
+                      </select>
+                    )}
+                    {/* Delete */}
+                    <button
+                      onClick={() => handleDeleteIntro(intro.id)}
+                      disabled={isDeleting}
+                      className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-40"
+                    >
+                      {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
               </motion.div>
             );
@@ -829,6 +921,342 @@ function AwardLettersView() {
   );
 }
 
+// ─── Investor Applications ────────────────────────────────────────────────────
+
+const appStatusConfig: Record<string, { label: string; color: string }> = {
+  pending:      { label: 'Pending',      color: 'bg-amber-100 text-amber-700' },
+  under_review: { label: 'Under Review', color: 'bg-blue-100 text-blue-700' },
+  approved:     { label: 'Approved',     color: 'bg-green-100 text-green-700' },
+  rejected:     { label: 'Rejected',     color: 'bg-red-100 text-red-700' },
+};
+
+const interestStatusConfig: Record<string, { label: string; color: string }> = {
+  pending:           { label: 'Pending',            color: 'bg-amber-100 text-amber-700' },
+  introduced:        { label: 'Introduced',         color: 'bg-blue-100 text-blue-700' },
+  meeting_scheduled: { label: 'Meeting Scheduled',  color: 'bg-purple-100 text-purple-700' },
+  partnership_formed:{ label: 'Partnership Formed', color: 'bg-green-100 text-green-700' },
+  declined:          { label: 'Declined',           color: 'bg-red-100 text-red-700' },
+};
+
+function InvestorApplicationsView() {
+  const [applications, setApplications] = useState<InvestorApplication[]>([]);
+  const [selected, setSelected] = useState<InvestorApplication | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [acting, setActing] = useState<string | null>(null);
+  const [notes, setNotes] = useState('');
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await listInvestorApplications();
+      setApplications(data);
+    } catch { /* ignore */ }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleReview = async (id: string, status: 'under_review' | 'approved' | 'rejected') => {
+    setActing(id + status);
+    try {
+      await reviewInvestorApplication(id, { status, reviewer_notes: notes });
+      setToast({ type: 'success', msg: status === 'approved' ? 'Application approved — invite email sent.' : `Application ${status}.` });
+      setNotes('');
+      setSelected(null);
+      load();
+    } catch (err: any) {
+      setToast({ type: 'error', msg: err?.response?.data?.error?.message || 'Action failed.' });
+    } finally { setActing(null); }
+  };
+
+  const apiBase = import.meta.env.VITE_API_URL?.replace('/api/v1', '') || 'http://localhost:3000';
+
+  const docLink = (filePath: string | null, label: string) => {
+    if (!filePath) return null;
+    const filename = filePath.split(/[\\/]/).pop();
+    return (
+      <a href={`${apiBase}/uploads/investor-docs/${filename}`} target="_blank" rel="noopener noreferrer"
+        className="flex items-center gap-1 text-xs text-primary hover:underline">
+        <ExternalLink className="w-3 h-3" /> {label}
+      </a>
+    );
+  };
+
+  const filtered = applications.filter(a => {
+    const matchStatus = statusFilter === 'all' || a.status === statusFilter;
+    const matchSearch = !search || a.company_name.toLowerCase().includes(search.toLowerCase()) || a.rep_email.toLowerCase().includes(search.toLowerCase());
+    return matchStatus && matchSearch;
+  });
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+      {toast && (
+        <div className={cn('p-3 rounded-xl text-sm flex items-center gap-2', toast.type === 'success' ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200')}>
+          {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+          {toast.msg}
+          <button onClick={() => setToast(null)} className="ml-auto"><X className="w-4 h-4" /></button>
+        </div>
+      )}
+
+      <div className="flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by company or email…"
+            className="w-full pl-9 pr-4 py-2 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/20" />
+        </div>
+        <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+          className="px-3 py-2 text-sm border border-border rounded-xl bg-background focus:outline-none">
+          <option value="all">All Statuses</option>
+          <option value="pending">Pending</option>
+          <option value="under_review">Under Review</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+        </select>
+      </div>
+
+      {loading ? (
+        <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div>
+      ) : filtered.length === 0 ? (
+        <div className="text-center py-12 text-muted-foreground text-sm">No investor applications found.</div>
+      ) : (
+        <div className="grid gap-3">
+          {filtered.map(app => (
+            <div key={app.id} className="bg-card border border-border rounded-2xl p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-teal-100 flex items-center justify-center flex-shrink-0">
+                    <Building2 className="w-5 h-5 text-teal-600" />
+                  </div>
+                  <div>
+                    <p className="font-semibold text-sm">{app.company_name}</p>
+                    <p className="text-xs text-muted-foreground">{app.company_type} · {app.rep_full_name}</p>
+                    <p className="text-xs text-muted-foreground">{app.rep_email}</p>
+                  </div>
+                </div>
+                <span className={cn('px-2 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0', appStatusConfig[app.status]?.color)}>
+                  {appStatusConfig[app.status]?.label}
+                </span>
+              </div>
+
+              <div className="mt-3 flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">{new Date(app.created_at).toLocaleDateString()}</span>
+                <button onClick={() => { setSelected(app); setNotes(''); }}
+                  className="text-xs text-primary font-medium hover:underline flex items-center gap-1">
+                  View Details <ChevronRight className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Detail modal */}
+      <AnimatePresence>
+        {selected && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+            onClick={e => { if (e.target === e.currentTarget) setSelected(null); }}>
+            <motion.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }}
+              className="bg-card rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-base">{selected.company_name}</h3>
+                <button onClick={() => setSelected(null)}><X className="w-4 h-4" /></button>
+              </div>
+
+              <div className="space-y-2 text-sm">
+                <div className="grid grid-cols-2 gap-2">
+                  <div><p className="text-xs text-muted-foreground">Type</p><p className="font-medium">{selected.company_type}</p></div>
+                  <div><p className="text-xs text-muted-foreground">Location</p><p className="font-medium">{[selected.city, selected.country].filter(Boolean).join(', ') || '—'}</p></div>
+                  <div><p className="text-xs text-muted-foreground">Representative</p><p className="font-medium">{selected.rep_full_name}</p></div>
+                  <div><p className="text-xs text-muted-foreground">Title</p><p className="font-medium">{selected.rep_title || '—'}</p></div>
+                  <div><p className="text-xs text-muted-foreground">Email</p><p className="font-medium">{selected.rep_email}</p></div>
+                  <div><p className="text-xs text-muted-foreground">Phone</p><p className="font-medium">{selected.rep_phone || '—'}</p></div>
+                </div>
+                {selected.investment_focus?.length > 0 && (
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1">Investment Focus</p>
+                    <div className="flex flex-wrap gap-1">
+                      {selected.investment_focus.map(f => (
+                        <span key={f} className="px-2 py-0.5 bg-teal-100 text-teal-700 rounded-full text-[10px] font-medium">{f}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {selected.description && (
+                  <div><p className="text-xs text-muted-foreground">Description</p><p className="text-sm">{selected.description}</p></div>
+                )}
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Documents</p>
+                  <div className="space-y-1">
+                    {docLink(selected.business_registration_path, 'Business Registration')}
+                    {docLink(selected.tin_certificate_path, 'TIN Certificate')}
+                    {docLink(selected.letter_of_intent_path, 'Letter of Intent')}
+                    {docLink(selected.company_profile_path, 'Company Profile')}
+                    {docLink(selected.representative_id_path, 'Representative ID')}
+                  </div>
+                </div>
+              </div>
+
+              {selected.status !== 'approved' && selected.status !== 'rejected' && (
+                <div className="space-y-3 pt-2 border-t border-border">
+                  <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3}
+                    placeholder="Reviewer notes (optional)…"
+                    className="w-full px-3 py-2 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 resize-none" />
+                  <div className="flex gap-2">
+                    {selected.status === 'pending' && (
+                      <button onClick={() => handleReview(selected.id, 'under_review')}
+                        disabled={!!acting}
+                        className="flex-1 py-2 text-sm border border-border rounded-xl hover:bg-secondary transition disabled:opacity-50">
+                        {acting === selected.id + 'under_review' ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Mark Under Review'}
+                      </button>
+                    )}
+                    <button onClick={() => handleReview(selected.id, 'approved')}
+                      disabled={!!acting}
+                      className="flex-1 py-2 text-sm bg-green-600 text-white rounded-xl hover:bg-green-700 transition disabled:opacity-50">
+                      {acting === selected.id + 'approved' ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Approve'}
+                    </button>
+                    <button onClick={() => handleReview(selected.id, 'rejected')}
+                      disabled={!!acting}
+                      className="flex-1 py-2 text-sm bg-red-600 text-white rounded-xl hover:bg-red-700 transition disabled:opacity-50">
+                      {acting === selected.id + 'rejected' ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Reject'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {(selected.status === 'approved' || selected.status === 'rejected') && (
+                <div className={cn('p-3 rounded-xl text-sm', selected.status === 'approved' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700')}>
+                  {selected.status === 'approved' ? '✓ Approved — investor account created and invite sent.' : '✗ Rejected'}
+                  {selected.reviewer_notes && <p className="mt-1 text-xs opacity-80">Notes: {selected.reviewer_notes}</p>}
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}
+
+// ─── Investor Interests ───────────────────────────────────────────────────────
+
+function InvestorInterestsView() {
+  const [interests, setInterests] = useState<InvestorInterest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [noteEdits, setNoteEdits] = useState<Record<string, string>>({});
+  const [statusEdits, setStatusEdits] = useState<Record<string, string>>({});
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await listAllInvestorInterests();
+      setInterests(data);
+      const initNotes: Record<string, string> = {};
+      const initStatus: Record<string, string> = {};
+      data.forEach(i => { initNotes[i.id] = i.uil_notes || ''; initStatus[i.id] = i.status; });
+      setNoteEdits(initNotes);
+      setStatusEdits(initStatus);
+    } catch { /* ignore */ }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleUpdate = async (id: string) => {
+    setUpdatingId(id);
+    try {
+      await updateInvestorInterestStatus(id, {
+        status: statusEdits[id] as InvestorInterestStatus,
+        uil_notes: noteEdits[id],
+      });
+      setToast({ type: 'success', msg: 'Interest status updated.' });
+      load();
+    } catch {
+      setToast({ type: 'error', msg: 'Failed to update status.' });
+    } finally { setUpdatingId(null); }
+  };
+
+  const filtered = interests.filter(i => statusFilter === 'all' || i.status === statusFilter);
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+      {toast && (
+        <div className={cn('p-3 rounded-xl text-sm flex items-center gap-2', toast.type === 'success' ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200')}>
+          {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+          {toast.msg}
+          <button onClick={() => setToast(null)} className="ml-auto"><X className="w-4 h-4" /></button>
+        </div>
+      )}
+
+      <div className="flex justify-end">
+        <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+          className="px-3 py-2 text-sm border border-border rounded-xl bg-background focus:outline-none">
+          <option value="all">All Statuses</option>
+          <option value="pending">Pending</option>
+          <option value="introduced">Introduced</option>
+          <option value="meeting_scheduled">Meeting Scheduled</option>
+          <option value="partnership_formed">Partnership Formed</option>
+          <option value="declined">Declined</option>
+        </select>
+      </div>
+
+      {loading ? (
+        <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div>
+      ) : filtered.length === 0 ? (
+        <div className="text-center py-12 text-muted-foreground text-sm">No investment interests found.</div>
+      ) : (
+        <div className="grid gap-3">
+          {filtered.map(interest => (
+            <div key={interest.id} className="bg-card border border-border rounded-2xl p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-sm">{interest.investor_company || 'Unknown Company'}</p>
+                  <p className="text-xs text-muted-foreground">→ {interest.startup_name}</p>
+                  <p className="text-xs text-muted-foreground capitalize">{interest.interest_type} · Stage {interest.pipeline_stage}</p>
+                </div>
+                <span className={cn('px-2 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0', interestStatusConfig[interest.status]?.color)}>
+                  {interestStatusConfig[interest.status]?.label}
+                </span>
+              </div>
+              {interest.message && (
+                <p className="text-xs text-muted-foreground bg-secondary/40 rounded-lg px-3 py-2">{interest.message}</p>
+              )}
+              <div className="space-y-2 pt-1 border-t border-border">
+                <div className="flex gap-2">
+                  <select value={statusEdits[interest.id] || interest.status}
+                    onChange={e => setStatusEdits(prev => ({ ...prev, [interest.id]: e.target.value }))}
+                    className="flex-1 px-2 py-1.5 text-xs border border-border rounded-lg bg-background focus:outline-none">
+                    <option value="pending">Pending</option>
+                    <option value="introduced">Introduced</option>
+                    <option value="meeting_scheduled">Meeting Scheduled</option>
+                    <option value="partnership_formed">Partnership Formed</option>
+                    <option value="declined">Declined</option>
+                  </select>
+                  <button onClick={() => handleUpdate(interest.id)} disabled={updatingId === interest.id}
+                    className="px-3 py-1.5 text-xs bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition disabled:opacity-50">
+                    {updatingId === interest.id ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Save'}
+                  </button>
+                </div>
+                <textarea value={noteEdits[interest.id] ?? ''}
+                  onChange={e => setNoteEdits(prev => ({ ...prev, [interest.id]: e.target.value }))}
+                  placeholder="Add UIL notes…" rows={2}
+                  className="w-full px-2 py-1.5 text-xs border border-border rounded-lg bg-background focus:outline-none resize-none" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ─── Main Dashboard ───────────────────────────────────────────────────────────
+
 export function UILDashboard() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
@@ -844,7 +1272,9 @@ export function UILDashboard() {
       {activeTab === 'introductions' && <IntroductionsView />}
       {activeTab === 'agreements' && <AgreementsView />}
       {activeTab === 'award-letters' && <AwardLettersView />}
-      {!['overview', 'budgets', 'partners', 'introductions', 'agreements', 'award-letters'].includes(activeTab) && (
+      {activeTab === 'investor-applications' && <InvestorApplicationsView />}
+      {activeTab === 'investor-interests' && <InvestorInterestsView />}
+      {!['overview', 'budgets', 'partners', 'introductions', 'agreements', 'award-letters', 'investor-applications', 'investor-interests'].includes(activeTab) && (
         <OverviewView userName={firstName} />
       )}
     </div>

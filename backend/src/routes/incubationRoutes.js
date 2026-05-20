@@ -60,6 +60,11 @@ router.get('/reviewed-docs', roleGuard(['MTR']), ctrl.getMentorReviewedDocs);
 // ── Mentor: agreement letters fully executed — ready for award letter ────────
 router.get('/completed-agreements', roleGuard(['MTR']), ctrl.getMentorCompletedAgreements);
 
+// ── Mentor: agreement letter generation flow ─────────────────────────────────
+router.get('/mentor-agreement-startups', roleGuard(['MTR']), ctrl.getMentorAgreementStartups);
+router.get('/documents/:startupId/agreement-letter/can-generate', roleGuard(['MTR']), ctrl.getMentorAgreementLetterStatus);
+router.post('/documents/:startupId/agreement-letter/mentor-generate', roleGuard(['MTR']), ctrl.mentorGenerateAgreementLetter);
+
 // ── VP/UIL: agreement letters pending their signature ────────────────────────
 router.get('/agreement-letters/pending-signature', roleGuard(['VP', 'UIL']), ctrl.getPendingAgreementLetters);
 

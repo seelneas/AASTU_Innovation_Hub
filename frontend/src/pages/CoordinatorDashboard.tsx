@@ -3,11 +3,12 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Trophy, UserCheck,
-  Search, Plus, CheckCircle2, Eye,
+  Search, Plus, CheckCircle2,
   ChevronRight, AlertCircle, Loader2, RefreshCw,
-  ArrowUpCircle, GraduationCap, DollarSign, Activity,
+  GraduationCap, Activity,
   X, Check, BookOpen, Calendar, Star, Medal,
-  Link2, Copy, Clock, Mail
+  Link2, Copy, Clock, Mail, CalendarClock,
+  Lock, Settings2, Trash2, Save
 } from 'lucide-react';
 import { UserManagement } from '@/components/UserManagement';
 import { RubricBuilder } from '@/components/RubricBuilder';
@@ -16,26 +17,29 @@ import {
   coordinatorService,
   type PipelineItem,
   type Competition,
-  type ProposalStartup,
   type AdvisorWithStartups,
-  type ProfitReport,
   type CoordinatorStats,
 } from '@/services/coordinatorService';
 import type { ApplicationWindow, MentorAssignment, MentorOption } from '@/types';
 import {
-  getApplicationWindow, createApplicationWindow, closeApplicationWindow,
-  getMentorAssignments, reassignMentor,
+  getApplicationWindow, createApplicationWindow, closeApplicationWindow, extendApplicationWindow,
+  getMentorAssignments, reassignMentor, updateFormConfig,
+  type FieldConfig, type ApplicantFormConfig,
+  DEFAULT_STUDENT_FIELDS, DEFAULT_STAFF_FIELDS,
 } from '@/services/windowService';
 import {
   listRubrics, updateRubric, listPeriods, getPeriodCompliance,
+  createCycle, listCycles, getCycleEligibility,
   type EvaluationRubric, type EvaluationPeriod, type ComplianceRow,
+  type EvaluationCycle, type CycleEligibilityRow, type CreateCyclePayload,
 } from '@/services/evaluationService';
 import { EvaluationPeriodForm } from '@/components/EvaluationPeriodForm';
 import { ComplianceTable } from '@/components/ComplianceTable';
-import { listEvents, createEvent, type EventItem, type CreateEventPayload } from '@/services/eventService';
+import { listEvents, createEvent, getDemoResults, submitDemoResults, type EventItem, type CreateEventPayload } from '@/services/eventService';
 import { generateInvite, listInvites } from '@/services/advisorService';
 import { getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
 import { getAllGrants, forwardGrant } from '@/services/grantService';
+import { toggleSeekingInvestment } from '@/services/investorService';
 import type { AdvisorInvite, AwardLetter, GrantRequest } from '@/types';
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -46,9 +50,7 @@ const STAGE_LABELS: Record<number, string> = {
   2: 'Prototype / MVP',
   3: 'Competition',
   4: 'Incubation',
-  5: 'Proposal & Budget',
-  6: 'Business Stage',
-  7: 'Graduated',
+  5: 'Graduation',
 };
 
 const STAGE_COLORS: Record<number, string> = {
@@ -57,9 +59,7 @@ const STAGE_COLORS: Record<number, string> = {
   2: 'bg-purple-100 text-purple-700',
   3: 'bg-amber-100 text-amber-700',
   4: 'bg-orange-100 text-orange-700',
-  5: 'bg-teal-100 text-teal-700',
-  6: 'bg-green-100 text-green-700',
-  7: 'bg-emerald-100 text-emerald-700',
+  5: 'bg-emerald-100 text-emerald-700',
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -69,18 +69,8 @@ const STATUS_LABELS: Record<string, string> = {
   prototyping: 'Prototyping',
   competition_ready: 'Competition Ready',
   competition_winner: 'Competition Winner',
-  proposal_review: 'Proposal Review',
   incubating: 'Incubating',
-  business: 'Business Stage',
   graduated: 'Graduated',
-};
-
-const BUDGET_STATUS_LABELS: Record<string, { label: string; cls: string }> = {
-  pending: { label: 'Pending Review', cls: 'bg-amber-100 text-amber-700' },
-  forwarded_uil: { label: 'Forwarded to UIL', cls: 'bg-blue-100 text-blue-700' },
-  forwarded_vp: { label: 'Forwarded to VP', cls: 'bg-purple-100 text-purple-700' },
-  approved: { label: 'Approved', cls: 'bg-green-100 text-green-700' },
-  rejected: { label: 'Rejected', cls: 'bg-red-100 text-red-700' },
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -104,11 +94,9 @@ function timeAgo(dateStr: string): string {
 
 const STAGE_BREAKDOWN = [
   { key: 'stage_prototyping', label: 'Prototype / MVP', stage: 2, color: 'bg-purple-500' },
-  { key: 'stage_competition', label: 'Competition', stage: 3, color: 'bg-amber-500' },
-  { key: 'stage_incubating', label: 'Incubation', stage: 4, color: 'bg-teal-500' },
-  { key: 'stage_proposal', label: 'Proposal & Budget', stage: 5, color: 'bg-orange-500' },
-  { key: 'stage_business', label: 'Business Stage', stage: 6, color: 'bg-green-500' },
-  { key: 'stage_graduated', label: 'Graduated', stage: 7, color: 'bg-emerald-600' },
+  { key: 'stage_competition', label: 'Competition',     stage: 3, color: 'bg-amber-500' },
+  { key: 'stage_incubating',  label: 'Incubation',      stage: 4, color: 'bg-teal-500' },
+  { key: 'stage_graduated',   label: 'Graduation',       stage: 5, color: 'bg-emerald-600' },
 ] as const;
 
 function DashboardOverview({ stats, recentActivity }: { stats: CoordinatorStats | null; recentActivity: PipelineItem[] }) {
@@ -120,10 +108,9 @@ function DashboardOverview({ stats, recentActivity }: { stats: CoordinatorStats 
       {/* KPI row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {([
-          { label: 'Total Startups', value: stats ? fmt(stats.total_startups) : '—', icon: Activity, sub: `${fmt(stats?.stage_incubating)} incubating`, color: 'text-primary', bg: 'bg-primary/10' },
-          { label: 'Pending Budgets', value: stats ? String(stats.pending_budgets) : '—', icon: AlertCircle, sub: 'awaiting your review', color: 'text-amber-600', bg: 'bg-amber-50' },
-          { label: 'Active Competitions', value: stats ? String(stats.active_competitions) : '—', icon: Trophy, sub: 'upcoming or in progress', color: 'text-blue-600', bg: 'bg-blue-50' },
-          { label: 'Total Profit Share', value: stats ? `${fmt(stats.total_profit_share)} ETB` : '—', icon: DollarSign, sub: '10% of reported profit', color: 'text-emerald-600', bg: 'bg-emerald-50' },
+          { label: 'Total Startups',      value: stats ? fmt(stats.total_startups) : '—',         icon: Activity,    sub: `${fmt(stats?.stage_incubating)} incubating`,  color: 'text-primary',    bg: 'bg-primary/10' },
+          { label: 'Active Competitions', value: stats ? String(stats.active_competitions) : '—', icon: Trophy,      sub: 'upcoming or in progress',                    color: 'text-blue-600',   bg: 'bg-blue-50' },
+          { label: 'Graduated',           value: stats ? fmt(stats.stage_graduated) : '—',        icon: GraduationCap, sub: 'completed program',                        color: 'text-emerald-600', bg: 'bg-emerald-50' },
         ] as const).map(c => (
           <div key={c.label} className="bg-card rounded-xl border border-border p-4 flex items-start gap-3">
             <div className={cn('p-2 rounded-lg shrink-0', c.bg)}>
@@ -213,8 +200,9 @@ function PipelineTab() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('all');
-  const [advancing, setAdvancing] = useState<string | null>(null);
+  const [graduating, setGraduating] = useState(false);
   const [viewItem, setViewItem] = useState<PipelineItem | null>(null);
+  const [togglingInvestment, setTogglingInvestment] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -234,32 +222,16 @@ function PipelineTab() {
 
   useEffect(() => { load(); }, [load]);
 
-  const handlePromote = async (item: PipelineItem) => {
-    setAdvancing(item.id);
+  const handleGraduate = async (item: PipelineItem) => {
+    setGraduating(true);
     try {
-      await coordinatorService.createStartup(item.id);
+      await coordinatorService.graduateStartup(item.id);
+      setViewItem(null);
       await load();
     } catch {
-      // silently fail — user can retry
+      // silently fail
     } finally {
-      setAdvancing(null);
-    }
-  };
-
-  const handleAdvance = async (item: PipelineItem) => {
-    if (item.record_type === 'application') return;
-    setAdvancing(item.id);
-    try {
-      if (item.pipeline_stage === 6) {
-        await coordinatorService.graduateStartup(item.id);
-      } else {
-        await coordinatorService.advanceStage(item.id);
-      }
-      await load();
-    } catch {
-      // silently fail — user can retry
-    } finally {
-      setAdvancing(null);
+      setGraduating(false);
     }
   };
 
@@ -267,7 +239,7 @@ function PipelineTab() {
     const q = search.toLowerCase();
     return (
       i.name.toLowerCase().includes(q) ||
-      i.founder_name.toLowerCase().includes(q)
+      i.founder_name?.toLowerCase().includes(q)
     );
   });
 
@@ -290,7 +262,7 @@ function PipelineTab() {
           className="px-4 py-2.5 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary bg-card"
         >
           <option value="all">All Stages</option>
-          {[0, 1, 2, 3, 4, 5, 6, 7].map(s => (
+          {[0, 1, 2, 3, 4, 7].map(s => (
             <option key={s} value={String(s)}>Stage {s} – {STAGE_LABELS[s]}</option>
           ))}
         </select>
@@ -337,41 +309,12 @@ function PipelineTab() {
                     </td>
                     <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{timeAgo(item.updated_at)}</td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => setViewItem(item)}
-                          className="p-1.5 hover:bg-primary/10 rounded-lg text-primary transition-colors"
-                          title="View details"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                        {item.record_type === 'application' && item.pipeline_stage === 1 && (
-                          <button
-                            onClick={() => handlePromote(item)}
-                            disabled={advancing === item.id}
-                            className="p-1.5 hover:bg-blue-50 rounded-lg text-blue-600 transition-colors disabled:opacity-50"
-                            title="Promote to prototyping stage"
-                          >
-                            {advancing === item.id
-                              ? <Loader2 className="w-4 h-4 animate-spin" />
-                              : <ArrowUpCircle className="w-4 h-4" />}
-                          </button>
-                        )}
-                        {item.record_type === 'startup' && item.pipeline_stage < 7 && (
-                          <button
-                            onClick={() => handleAdvance(item)}
-                            disabled={advancing === item.id}
-                            className="p-1.5 hover:bg-emerald-50 rounded-lg text-emerald-600 transition-colors disabled:opacity-50"
-                            title={item.pipeline_stage === 6 ? 'Graduate startup' : 'Advance to next stage'}
-                          >
-                            {advancing === item.id
-                              ? <Loader2 className="w-4 h-4 animate-spin" />
-                              : item.pipeline_stage === 6
-                                ? <GraduationCap className="w-4 h-4" />
-                                : <ArrowUpCircle className="w-4 h-4" />}
-                          </button>
-                        )}
-                      </div>
+                      <button
+                        onClick={() => setViewItem(item)}
+                        className="px-3 py-1 text-xs font-medium text-primary hover:bg-primary/10 rounded-lg transition-colors"
+                      >
+                        View
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -409,8 +352,8 @@ function PipelineTab() {
               </div>
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div><p className="text-xs text-muted-foreground">Stage</p><p className="font-medium">Stage {viewItem.pipeline_stage} – {STAGE_LABELS[viewItem.pipeline_stage]}</p></div>
-                <div><p className="text-xs text-muted-foreground">Status</p><p className="font-medium">{STATUS_LABELS[viewItem.pipeline_status]}</p></div>
-                <div><p className="text-xs text-muted-foreground">Department</p><p className="font-medium">{viewItem.department || '—'}</p></div>
+                <div><p className="text-xs text-muted-foreground">Status</p><p className="font-medium">{STATUS_LABELS[viewItem.pipeline_status] ?? viewItem.pipeline_status}</p></div>
+                <div><p className="text-xs text-muted-foreground">Application Area</p><p className="font-medium">{viewItem.application_area || viewItem.department || '—'}</p></div>
                 <div><p className="text-xs text-muted-foreground">Email</p><p className="font-medium text-xs break-all">{viewItem.email || '—'}</p></div>
                 {viewItem.budget_requested != null && (
                   <div><p className="text-xs text-muted-foreground">Budget Requested</p><p className="font-medium">{fmt(viewItem.budget_requested)} ETB</p></div>
@@ -428,6 +371,39 @@ function PipelineTab() {
               {viewItem.notes && (
                 <p className="text-xs text-muted-foreground bg-secondary rounded-lg p-3 italic">"{viewItem.notes}"</p>
               )}
+              {viewItem.record_type === 'startup' && viewItem.pipeline_stage === 4 && (
+                <button
+                  onClick={() => handleGraduate(viewItem)}
+                  disabled={graduating}
+                  className="w-full py-2.5 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {graduating ? <Loader2 className="w-4 h-4 animate-spin" /> : <GraduationCap className="w-4 h-4" />}
+                  Graduate Startup
+                </button>
+              )}
+              {viewItem.record_type === 'startup' && viewItem.pipeline_stage >= 4 && (
+                <button
+                  onClick={async () => {
+                    setTogglingInvestment(true);
+                    try {
+                      const result = await toggleSeekingInvestment(viewItem.id, !viewItem.seeking_investment);
+                      setViewItem(prev => prev ? { ...prev, seeking_investment: result.seeking_investment } : null);
+                      setItems(prev => prev.map(i => i.id === viewItem.id ? { ...i, seeking_investment: result.seeking_investment } : i));
+                    } catch { /* ignore */ }
+                    finally { setTogglingInvestment(false); }
+                  }}
+                  disabled={togglingInvestment}
+                  className={cn(
+                    'w-full py-2.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2 border',
+                    viewItem.seeking_investment
+                      ? 'border-teal-600 text-teal-600 hover:bg-teal-50'
+                      : 'border-border text-muted-foreground hover:bg-secondary'
+                  )}
+                >
+                  {togglingInvestment ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  {viewItem.seeking_investment ? '✓ Seeking Investment (click to disable)' : 'Mark as Seeking Investment'}
+                </button>
+              )}
             </motion.div>
           </motion.div>
         )}
@@ -438,16 +414,37 @@ function PipelineTab() {
 
 // ── Competitions Tab ──────────────────────────────────────────────────────────
 
+// Shape of the eligibility error returned by the backend when force=false
+interface EligibilityError {
+  avg_score: number | null;
+  passing_mark: number | null;
+  periods_evaluated: number;
+  cycle_label: string | null;
+}
+
 function CompetitionsTab() {
   const [comps, setComps] = useState<Competition[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ name: '', description: '', date: '', max_winners: '3' });
+  const [form, setForm] = useState({ name: '', description: '', date: '', max_winners: '3', grant_limit: '500000' });
   const [winnerModal, setWinnerModal] = useState<Competition | null>(null);
   const [selectedWinners, setSelectedWinners] = useState<string[]>([]);
   const [submittingWinners, setSubmittingWinners] = useState(false);
+  const [editingLimitId, setEditingLimitId] = useState<string | null>(null);
+  const [limitInput, setLimitInput] = useState('');
+  const [savingLimitId, setSavingLimitId] = useState<string | null>(null);
+  const [limitError, setLimitError] = useState('');
+
+  // Add-participants modal state
+  const [participantModal, setParticipantModal]         = useState<Competition | null>(null);
+  const [allStartups, setAllStartups]                   = useState<PipelineItem[]>([]);
+  const [eligibilityMap, setEligibilityMap]             = useState<Record<string, CycleEligibilityRow>>({});
+  const [loadingParticipants, setLoadingParticipants]   = useState(false);
+  const [addingId, setAddingId]                         = useState<string | null>(null);
+  // When backend returns 422: store the payload to retry with force=true
+  const [overrideWarning, setOverrideWarning]           = useState<{ startup: PipelineItem; err: EligibilityError } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -473,14 +470,37 @@ function CompetitionsTab() {
         description: form.description || undefined,
         date: form.date,
         max_winners: parseInt(form.max_winners) || 3,
+        grant_limit: parseFloat(form.grant_limit) || 500000,
       });
-      setForm({ name: '', description: '', date: '', max_winners: '3' });
+      setForm({ name: '', description: '', date: '', max_winners: '3', grant_limit: '500000' });
       setShowCreate(false);
       await load();
     } catch {
       // user-visible via retry
     } finally {
       setCreating(false);
+    }
+  };
+
+  const startEditLimit = (c: Competition) => {
+    setEditingLimitId(c.id);
+    setLimitInput(String(c.grant_limit));
+    setLimitError('');
+  };
+
+  const handleSaveLimit = async (compId: string) => {
+    const val = parseFloat(limitInput);
+    if (isNaN(val) || val <= 0) { setLimitError('Enter a valid positive amount.'); return; }
+    setSavingLimitId(compId);
+    setLimitError('');
+    try {
+      const updated = await coordinatorService.setCompetitionGrantLimit(compId, val);
+      setComps(prev => prev.map(c => c.id === compId ? { ...c, grant_limit: updated.grant_limit } : c));
+      setEditingLimitId(null);
+    } catch (e: unknown) {
+      setLimitError((e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || 'Failed to save limit.');
+    } finally {
+      setSavingLimitId(null);
     }
   };
 
@@ -510,6 +530,68 @@ function CompetitionsTab() {
       // silently fail
     } finally {
       setSubmittingWinners(false);
+    }
+  };
+
+  // ── Participant modal ─────────────────────────────────────────────────────
+  const openParticipantModal = async (comp: Competition) => {
+    setParticipantModal(comp);
+    setOverrideWarning(null);
+    setLoadingParticipants(true);
+    try {
+      // All prototyping/competition stage startups
+      const pipelineRes = await coordinatorService.getPipeline();
+      const stage23 = pipelineRes.filter(s =>
+        s.record_type === 'startup' && (s.pipeline_stage === 2 || s.pipeline_stage === 3)
+      );
+      setAllStartups(stage23);
+
+      // Best cycle eligibility per startup (latest cycle)
+      const cyclesRes = await listCycles('prototyping');
+      const latestCycle = cyclesRes.data[0] ?? null;
+      if (latestCycle) {
+        const eligRes = await getCycleEligibility(latestCycle.id);
+        const map: Record<string, CycleEligibilityRow> = {};
+        for (const row of eligRes.data.eligibility) map[row.startup_id] = row;
+        setEligibilityMap(map);
+      } else {
+        setEligibilityMap({});
+      }
+    } catch {
+      setAllStartups([]);
+    } finally {
+      setLoadingParticipants(false);
+    }
+  };
+
+  const handleAddParticipant = async (startup: PipelineItem, force = false) => {
+    if (!participantModal) return;
+    setAddingId(startup.id);
+    try {
+      await coordinatorService.addParticipant(participantModal.id, startup.id, force);
+      setOverrideWarning(null);
+      await load();
+      // Refresh the competition in view so participant count updates
+      setComps(prev => prev.map(c =>
+        c.id === participantModal.id
+          ? { ...c, participant_count: c.participant_count + 1, participants: [...c.participants, { competition_id: c.id, startup_id: startup.id, startup_name: startup.name, founder_name: startup.founder_name, is_winner: false }] }
+          : c
+      ));
+    } catch (err: unknown) {
+      const apiErr = (err as { response?: { data?: { error?: { code?: string; avg_score?: number | null; passing_mark?: number | null; periods_evaluated?: number; cycle_label?: string | null } } } })?.response?.data?.error;
+      if (apiErr?.code === 'ELIGIBILITY_FAILED') {
+        setOverrideWarning({
+          startup,
+          err: {
+            avg_score:        apiErr.avg_score ?? null,
+            passing_mark:     apiErr.passing_mark ?? null,
+            periods_evaluated: apiErr.periods_evaluated ?? 0,
+            cycle_label:      apiErr.cycle_label ?? null,
+          },
+        });
+      }
+    } finally {
+      setAddingId(null);
     }
   };
 
@@ -582,6 +664,18 @@ function CompetitionsTab() {
                   placeholder="Optional"
                 />
               </div>
+              <div>
+                <label className="text-xs text-muted-foreground mb-1 block">Budget Limit per Winner (ETB) *</label>
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  value={form.grant_limit}
+                  onChange={e => setForm(f => ({ ...f, grant_limit: e.target.value }))}
+                  className="w-full px-3 py-2 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary"
+                  placeholder="e.g. 500000"
+                />
+              </div>
             </div>
             <div className="flex gap-2 justify-end">
               <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-secondary">Cancel</button>
@@ -628,6 +722,51 @@ function CompetitionsTab() {
                 </div>
               </div>
 
+              {/* Budget limit row */}
+              <div className="mb-3 border border-border rounded-lg px-3 py-2">
+                {editingLimitId === c.id ? (
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-semibold text-muted-foreground uppercase">Budget Limit per Winner</p>
+                    {limitError && <p className="text-xs text-red-500">{limitError}</p>}
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        value={limitInput}
+                        onChange={e => setLimitInput(e.target.value)}
+                        autoFocus
+                        className="flex-1 px-2 py-1 border border-border rounded text-sm bg-card focus:ring-2 focus:ring-primary"
+                        placeholder="ETB"
+                      />
+                      <button
+                        onClick={() => handleSaveLimit(c.id)}
+                        disabled={savingLimitId === c.id}
+                        className="flex items-center gap-1 px-2 py-1 bg-primary text-primary-foreground rounded text-xs font-semibold disabled:opacity-50"
+                      >
+                        {savingLimitId === c.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                        Save
+                      </button>
+                      <button onClick={() => { setEditingLimitId(null); setLimitError(''); }} className="px-2 py-1 border border-border rounded text-xs hover:bg-muted">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-[10px] font-semibold text-muted-foreground uppercase">Budget Limit per Winner</p>
+                      <p className="text-sm font-bold text-foreground">{Number(c.grant_limit).toLocaleString()} ETB</p>
+                    </div>
+                    <button
+                      onClick={() => startEditLimit(c)}
+                      className="flex items-center gap-1 text-xs px-2 py-1 border border-border rounded hover:bg-muted transition"
+                    >
+                      <CalendarClock className="w-3 h-3" /> Edit
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {/* Winners list for completed */}
               {c.winners_selected && c.participants.filter(p => p.is_winner).length > 0 && (
                 <div className="mb-3 p-2 bg-amber-50 rounded-lg">
@@ -641,6 +780,14 @@ function CompetitionsTab() {
               )}
 
               <div className="flex gap-2">
+                {!c.winners_selected && (
+                  <button
+                    onClick={() => openParticipantModal(c)}
+                    className="flex-1 py-2 text-xs border border-border rounded-lg hover:bg-secondary transition-colors flex items-center justify-center gap-1"
+                  >
+                    <Plus className="w-3 h-3" /> Add Participants
+                  </button>
+                )}
                 {!c.winners_selected && c.participant_count > 0 && (
                   <button
                     onClick={() => openWinnerModal(c)}
@@ -726,122 +873,137 @@ function CompetitionsTab() {
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.div>
-  );
-}
 
-// ── Proposals Tab ─────────────────────────────────────────────────────────────
-
-function ProposalsTab() {
-  const [proposals, setProposals] = useState<ProposalStartup[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [forwarding, setForwarding] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setProposals(await coordinatorService.getProposals());
-    } catch {
-      setError('Failed to load proposals.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  const handleForward = async (budgetId: string) => {
-    setForwarding(budgetId);
-    try {
-      const { forwarded_to } = await coordinatorService.forwardBudgetRequest(budgetId);
-      alert(`Budget forwarded to ${forwarded_to} for approval.`);
-      await load();
-    } catch {
-      // silently fail
-    } finally {
-      setForwarding(null);
-    }
-  };
-
-  return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
-
-
-      {error && <ErrorBanner message={error} onRetry={load} />}
-      {loading ? <LoadingSpinner /> : (
-        <>
-          {proposals.length === 0 && (
-            <div className="text-center py-10 text-sm text-muted-foreground bg-card rounded-xl border border-border">
-              No proposals pending review.
-            </div>
-          )}
-          <div className="space-y-4">
-            {proposals.map(p => (
-              <div key={p.id} className="bg-card rounded-xl border border-border p-5 space-y-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h4 className="font-semibold text-foreground">{p.name}</h4>
-                    <p className="text-sm text-muted-foreground">{p.founder_name} · {p.department}</p>
-                  </div>
-                  <span className="text-xs px-2 py-1 bg-orange-100 text-orange-700 rounded-full font-medium shrink-0">Stage 5</span>
+      {/* ── Add Participants Modal ────────────────────────────────────────── */}
+      <AnimatePresence>
+        {participantModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+            onClick={() => { setParticipantModal(null); setOverrideWarning(null); }}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={e => e.stopPropagation()}
+              className="bg-card rounded-2xl border border-border shadow-2xl w-full max-w-lg p-6 space-y-4 max-h-[85vh] flex flex-col"
+            >
+              <div className="flex items-center justify-between shrink-0">
+                <div>
+                  <h3 className="font-bold text-foreground">Add Participants</h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">{participantModal.name}</p>
                 </div>
+                <button onClick={() => { setParticipantModal(null); setOverrideWarning(null); }}>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-                {p.budget_requested != null && (
-                  <div className="flex items-center gap-2 text-sm">
-                    <DollarSign className="w-4 h-4 text-muted-foreground" />
-                    <span className="text-muted-foreground">Budget requested:</span>
-                    <span className="font-semibold text-foreground">{fmt(p.budget_requested)} ETB</span>
-                    <span className={cn('text-xs px-2 py-0.5 rounded-full', p.budget_requested <= 100000 ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700')}>
-                      → {p.budget_requested <= 100000 ? 'UIL' : 'VP'}
-                    </span>
+              {/* Eligibility override warning */}
+              {overrideWarning && (
+                <div className="shrink-0 bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
+                  <p className="text-sm font-bold text-amber-800 flex items-center gap-2">
+                    <AlertCircle size={15} /> Evaluation Threshold Not Met
+                  </p>
+                  <p className="text-xs text-amber-700">
+                    <strong>{overrideWarning.startup.name}</strong> scored{' '}
+                    <strong>{overrideWarning.err.avg_score !== null ? overrideWarning.err.avg_score.toFixed(2) : 'N/A'}/5</strong>{' '}
+                    in <em>{overrideWarning.err.cycle_label ?? 'the evaluation cycle'}</em>.
+                    The required passing mark is <strong>{overrideWarning.err.passing_mark?.toFixed(1)}/5</strong>{' '}
+                    ({overrideWarning.err.periods_evaluated} period{overrideWarning.err.periods_evaluated !== 1 ? 's' : ''} evaluated).
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setOverrideWarning(null)}
+                      className="flex-1 py-1.5 text-xs border border-border rounded-lg hover:bg-muted transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => handleAddParticipant(overrideWarning.startup, true)}
+                      disabled={addingId === overrideWarning.startup.id}
+                      className="flex-1 py-1.5 text-xs bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50 flex items-center justify-center gap-1 transition"
+                    >
+                      {addingId === overrideWarning.startup.id && <Loader2 size={12} className="animate-spin" />}
+                      Add Anyway
+                    </button>
                   </div>
-                )}
+                </div>
+              )}
 
-                {/* Budget Requests */}
-                {p.budget_requests.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-xs font-medium text-muted-foreground uppercase">Budget Requests</p>
-                    {p.budget_requests.map(br => {
-                      const statusInfo = BUDGET_STATUS_LABELS[br.status];
-                      return (
-                        <div key={br.id} className="flex items-center justify-between gap-4 p-3 bg-secondary rounded-lg">
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-foreground">{fmt(br.amount)} ETB</p>
-                            <p className="text-xs text-muted-foreground truncate">{br.category}</p>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium', statusInfo.cls)}>
-                              {statusInfo.label}
-                            </span>
-                            {br.status === 'pending' && (
-                              <button
-                                onClick={() => handleForward(br.id)}
-                                disabled={forwarding === br.id}
-                                className="px-3 py-1.5 text-xs bg-primary text-white rounded-lg hover:bg-amber-700 disabled:opacity-50 flex items-center gap-1"
-                              >
-                                {forwarding === br.id
-                                  ? <Loader2 className="w-3 h-3 animate-spin" />
-                                  : <ChevronRight className="w-3 h-3" />}
-                                {br.amount <= 100000 ? 'Forward to UIL' : 'Forward to VP'}
-                              </button>
+              <div className="flex-1 overflow-y-auto space-y-2 min-h-0">
+                {loadingParticipants ? (
+                  <div className="flex justify-center py-10">
+                    <Loader2 size={20} className="animate-spin text-muted-foreground" />
+                  </div>
+                ) : allStartups.length === 0 ? (
+                  <p className="text-sm text-muted-foreground text-center py-10">
+                    No startups at the prototyping or competition stage.
+                  </p>
+                ) : (
+                  allStartups.map(startup => {
+                    const alreadyAdded = participantModal.participants.some(p => p.startup_id === startup.id);
+                    const elig = eligibilityMap[startup.id];
+                    const isElig = elig ? elig.is_eligible : Object.keys(eligibilityMap).length === 0;
+                    const avgScore = elig?.avg_score ?? null;
+                    const mark = elig?.passing_mark;
+
+                    return (
+                      <div
+                        key={startup.id}
+                        className={cn(
+                          'flex items-center justify-between gap-3 p-3 rounded-xl border transition-colors',
+                          alreadyAdded ? 'border-green-200 bg-green-50/50' : 'border-border hover:bg-secondary/30'
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="text-sm font-semibold text-foreground truncate">{startup.name}</p>
+                            {elig ? (
+                              isElig ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 bg-green-50 text-green-700 border border-green-200 rounded-full font-bold shrink-0">
+                                  <CheckCircle2 size={9} /> {avgScore?.toFixed(1)}/{mark?.toFixed(1)}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 bg-red-50 text-red-600 border border-red-200 rounded-full font-bold shrink-0">
+                                  <AlertCircle size={9} /> {avgScore !== null ? `${avgScore.toFixed(1)}/${mark?.toFixed(1)}` : 'No score'}
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-[10px] px-1.5 py-0.5 bg-secondary text-muted-foreground border border-border rounded-full shrink-0">
+                                No cycle
+                              </span>
                             )}
                           </div>
+                          <p className="text-xs text-muted-foreground truncate">{startup.founder_name}</p>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {p.budget_requests.length === 0 && (
-                  <p className="text-xs text-muted-foreground italic">No budget request submitted yet by the innovator.</p>
+                        {alreadyAdded ? (
+                          <span className="text-xs text-green-600 font-bold shrink-0 flex items-center gap-1">
+                            <CheckCircle2 size={12} /> Added
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => handleAddParticipant(startup)}
+                            disabled={addingId === startup.id}
+                            className="shrink-0 px-3 py-1.5 text-xs bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 disabled:opacity-50 flex items-center gap-1 transition"
+                          >
+                            {addingId === startup.id
+                              ? <Loader2 size={12} className="animate-spin" />
+                              : <Plus size={12} />}
+                            Add
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
               </div>
-            ))}
-          </div>
-        </>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 }
@@ -1115,112 +1277,272 @@ function AdvisorsTab() {
 
 // ── Profit Reports Tab ────────────────────────────────────────────────────────
 
-function ProfitReportsTab() {
-  const [reports, setReports] = useState<ProfitReport[]>([]);
-  const [totals, setTotals] = useState<{ total_revenue: string; total_profit: string; total_university_share: string } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+// ── Application Window Tab ────────────────────────────────────────────────────
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const { data, totals: t } = await coordinatorService.getProfitReports();
-      setReports(data);
-      setTotals(t);
-    } catch {
-      setError('Failed to load profit reports.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+const SECTION_LABELS: Record<number, string> = {
+  1: 'Applicant Details',
+  2: 'Innovation Summary',
+  3: 'Project Objectives',
+  4: 'Application Area',
+  5: 'Timeline & Resources',
+};
 
-  useEffect(() => { load(); }, [load]);
+function FormBuilder({
+  config,
+  onChange,
+  saving,
+  onSave,
+  hasWindow,
+  saveLabel = 'Save Changes',
+  onBack,
+}: {
+  config: ApplicantFormConfig;
+  onChange: (c: ApplicantFormConfig) => void;
+  saving: boolean;
+  onSave: () => void;
+  hasWindow: boolean;
+  saveLabel?: string;
+  onBack?: () => void;
+}) {
+  const [activeTab, setActiveTab] = useState<'student' | 'staff'>('student');
+  const [addingTo, setAddingTo] = useState<{ tab: 'student' | 'staff'; section: number } | null>(null);
+  const [customLabel, setCustomLabel] = useState('');
+  const [customType, setCustomType] = useState<'text' | 'textarea'>('text');
+
+  const fields = config[activeTab];
+
+  const toggle = (key: string, prop: 'enabled' | 'required') => {
+    const updated = fields.map(f => {
+      if (f.key !== key) return f;
+      if (prop === 'enabled' && f.locked_enabled) return f;
+      if (prop === 'required' && f.locked_required) return f;
+      const next = { ...f, [prop]: !f[prop] };
+      if (prop === 'enabled' && !next.enabled) next.required = false;
+      return next;
+    });
+    onChange({ ...config, [activeTab]: updated });
+  };
+
+  const removeCustom = (key: string) => {
+    onChange({ ...config, [activeTab]: fields.filter(f => f.key !== key) });
+  };
+
+  const addCustomField = () => {
+    if (!customLabel.trim() || !addingTo) return;
+    const key = `custom_${Date.now()}`;
+    const newField: FieldConfig = {
+      key,
+      label: customLabel.trim(),
+      type: customType,
+      section: addingTo.section,
+      enabled: true,
+      required: false,
+      is_custom: true,
+    };
+    onChange({ ...config, [activeTab]: [...fields, newField] });
+    setCustomLabel('');
+    setCustomType('text');
+    setAddingTo(null);
+  };
+
+  const sections = [1, 2, 3, 4, 5];
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+    <div className="bg-card border border-border rounded-xl overflow-hidden">
+      {/* Header */}
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
+        <div className="flex items-center gap-2">
+          <Settings2 className="w-4 h-4 text-primary" />
+          <p className="text-sm font-semibold text-foreground">Form Configuration</p>
+          {!hasWindow && (
+            <span className="text-[10px] bg-amber-100 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full font-medium">
+              Saved with next window
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {onBack && (
+            <button
+              onClick={onBack}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 border border-border rounded-lg hover:bg-secondary transition-colors"
+            >
+              <ChevronRight className="w-3 h-3 rotate-180" /> Back
+            </button>
+          )}
+          <button
+            onClick={onSave}
+            disabled={saving || !hasWindow}
+            title={!hasWindow ? 'Create a window first to save the config' : undefined}
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50"
+          >
+            {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+            {saveLabel}
+          </button>
+        </div>
+      </div>
 
-      {/* Totals row */}
-      {totals && (
-        <div className="grid grid-cols-3 gap-3">
-          {[
-            { label: 'Total Revenue', value: totals.total_revenue },
-            { label: 'Total Profit', value: totals.total_profit },
-            { label: 'University Share (10%)', value: totals.total_university_share },
-          ].map(t => (
-            <div key={t.label} className="bg-card rounded-xl border border-border p-4 text-center">
-              <p className="text-lg font-bold text-foreground">{fmt(t.value)} <span className="text-xs font-normal">ETB</span></p>
-              <p className="text-xs text-muted-foreground">{t.label}</p>
+      {/* Applicant type tabs */}
+      <div className="flex border-b border-border">
+        {(['student', 'staff'] as const).map(t => (
+          <button
+            key={t}
+            onClick={() => setActiveTab(t)}
+            className={cn(
+              'flex-1 py-2.5 text-xs font-semibold uppercase tracking-wide transition-colors',
+              activeTab === t
+                ? 'bg-primary/10 text-primary border-b-2 border-primary'
+                : 'text-muted-foreground hover:text-foreground hover:bg-secondary/50'
+            )}
+          >
+            {t === 'student' ? 'Student Form' : 'Staff Form'}
+          </button>
+        ))}
+      </div>
+
+      {/* Field list grouped by section */}
+      <div className="divide-y divide-border">
+        {sections.map(sec => {
+          const sectionFields = fields.filter(f => f.section === sec);
+          return (
+            <div key={sec} className="p-4 space-y-2">
+              <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-3">
+                Section {sec} — {SECTION_LABELS[sec]}
+              </p>
+
+              {sectionFields.map(f => (
+                <div
+                  key={f.key}
+                  className={cn(
+                    'flex items-center gap-3 px-3 py-2 rounded-lg border transition-colors',
+                    f.enabled ? 'border-border bg-background' : 'border-border/50 bg-secondary/20 opacity-60'
+                  )}
+                >
+                  {/* Enabled toggle */}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={f.enabled}
+                    onClick={() => toggle(f.key, 'enabled')}
+                    disabled={f.locked_enabled}
+                    title={f.locked_enabled ? 'This field cannot be removed' : f.enabled ? 'Disable field' : 'Enable field'}
+                    className={cn(
+                      'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none',
+                      f.enabled ? 'bg-primary' : 'bg-muted',
+                      f.locked_enabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'pointer-events-none block h-4 w-4 rounded-full bg-white shadow-sm ring-0 transition-transform',
+                        f.enabled ? 'translate-x-4' : 'translate-x-0'
+                      )}
+                    />
+                  </button>
+
+                  {/* Label */}
+                  <span className="flex-1 text-sm text-foreground flex items-center gap-1.5">
+                    {f.label}
+                    {f.locked_enabled && <span title="Cannot be removed"><Lock className="w-3 h-3 text-muted-foreground" /></span>}
+                    {f.is_custom && (
+                      <span className="text-[9px] bg-blue-100 text-blue-600 px-1.5 py-0.5 rounded font-semibold uppercase">custom</span>
+                    )}
+                  </span>
+
+                  {/* Required checkbox */}
+                  <label className={cn(
+                    'flex items-center gap-1.5 text-xs cursor-pointer shrink-0',
+                    !f.enabled ? 'opacity-30 pointer-events-none' : 'text-muted-foreground'
+                  )}>
+                    <input
+                      type="checkbox"
+                      checked={f.required}
+                      disabled={!f.enabled || f.locked_required}
+                      onChange={() => toggle(f.key, 'required')}
+                      className="accent-primary w-3.5 h-3.5"
+                    />
+                    Required
+                  </label>
+
+                  {/* Remove custom field */}
+                  {f.is_custom && (
+                    <button
+                      onClick={() => removeCustom(f.key)}
+                      className="p-1 text-muted-foreground hover:text-red-500 hover:bg-red-50 rounded transition-colors shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+
+              {/* Add custom field inline */}
+              {addingTo?.tab === activeTab && addingTo?.section === sec ? (
+                <div className="flex items-center gap-2 mt-2 pl-1">
+                  <input
+                    autoFocus
+                    className="flex-1 px-3 py-1.5 text-xs border border-border rounded-lg bg-card focus:ring-2 focus:ring-primary"
+                    placeholder="Field label..."
+                    value={customLabel}
+                    onChange={e => setCustomLabel(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') addCustomField(); if (e.key === 'Escape') setAddingTo(null); }}
+                  />
+                  <select
+                    value={customType}
+                    onChange={e => setCustomType(e.target.value as 'text' | 'textarea')}
+                    className="px-2 py-1.5 text-xs border border-border rounded-lg bg-card"
+                  >
+                    <option value="text">Short text</option>
+                    <option value="textarea">Long text</option>
+                  </select>
+                  <button onClick={addCustomField} className="px-3 py-1.5 text-xs bg-primary text-primary-foreground rounded-lg hover:bg-primary/90">Add</button>
+                  <button onClick={() => setAddingTo(null)} className="px-3 py-1.5 text-xs border border-border rounded-lg hover:bg-secondary">Cancel</button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => { setAddingTo({ tab: activeTab, section: sec }); setCustomLabel(''); }}
+                  className="flex items-center gap-1.5 text-xs text-primary hover:underline mt-1 pl-1"
+                >
+                  <Plus className="w-3 h-3" /> Add custom field
+                </button>
+              )}
             </div>
-          ))}
-        </div>
-      )}
-
-      {error && <ErrorBanner message={error} onRetry={load} />}
-      {loading ? <LoadingSpinner /> : (
-        <div className="bg-card rounded-xl border border-border overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-secondary border-b border-border">
-                <tr>
-                  {['Startup', 'Period', 'Revenue', 'Profit', 'Uni. Share (10%)', 'Submitted', 'Verified'].map(h => (
-                    <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase whitespace-nowrap">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {reports.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="text-center py-10 text-sm text-muted-foreground">No profit reports yet.</td>
-                  </tr>
-                )}
-                {reports.map(r => (
-                  <tr key={r.id} className="hover:bg-secondary/50 transition-colors">
-                    <td className="px-4 py-3">
-                      <p className="text-sm font-medium text-foreground whitespace-nowrap">{r.startup_name}</p>
-                      <p className="text-xs text-muted-foreground">{r.founder_name}</p>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-medium text-foreground">{r.quarter} {r.year}</span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-foreground whitespace-nowrap">{fmt(r.revenue)} ETB</td>
-                    <td className="px-4 py-3 text-sm text-foreground whitespace-nowrap">{fmt(r.profit)} ETB</td>
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-semibold text-emerald-600 whitespace-nowrap">{fmt(r.university_share)} ETB</span>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{timeAgo(r.submitted_at)}</td>
-                    <td className="px-4 py-3">
-                      {r.verified_at
-                        ? <span className="flex items-center gap-1 text-xs text-green-600"><CheckCircle2 className="w-3 h-3" /> Verified</span>
-                        : <span className="text-xs text-amber-600">Pending</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-    </motion.div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
-
-// ── Application Window Tab ────────────────────────────────────────────────────
 
 function ApplicationWindowTab() {
   const [win, setWin] = useState<ApplicationWindow | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
   const [error, setError] = useState('');
   const [openDate, setOpenDate] = useState('');
   const [closeDate, setCloseDate] = useState('');
   const [maxProjects, setMaxProjects] = useState('');
+  const [showExtend, setShowExtend] = useState(false);
+  const [extendDate, setExtendDate] = useState('');
+  const [extendError, setExtendError] = useState('');
+  const [formConfig, setFormConfig] = useState<ApplicantFormConfig>({
+    student: DEFAULT_STUDENT_FIELDS,
+    staff: DEFAULT_STAFF_FIELDS,
+  });
+  const [showFormStep, setShowFormStep] = useState(false);
+  const [showEditForm, setShowEditForm] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await getApplicationWindow();
       setWin(res.data);
+      if (res.data) {
+        setFormConfig({
+          student: res.data.student_form_config ?? DEFAULT_STUDENT_FIELDS,
+          staff:   res.data.staff_form_config   ?? DEFAULT_STAFF_FIELDS,
+        });
+      }
     } catch {
       setError('Failed to load application window.');
     } finally {
@@ -1240,7 +1562,9 @@ function ApplicationWindowTab() {
         close_date: closeDate || undefined,
         max_projects: maxProjects ? parseInt(maxProjects) : undefined,
       });
+      await updateFormConfig(formConfig);
       setOpenDate(''); setCloseDate(''); setMaxProjects('');
+      setShowFormStep(false);
       await load();
     } catch {
       setError('Failed to create application window.');
@@ -1261,6 +1585,39 @@ function ApplicationWindowTab() {
     }
   };
 
+  const handleExtend = async () => {
+    if (!extendDate) { setExtendError('New deadline is required.'); return; }
+    if (win?.close_date && new Date(extendDate) <= new Date(win.close_date)) {
+      setExtendError('New deadline must be later than the current deadline.');
+      return;
+    }
+    setSaving(true);
+    setExtendError('');
+    try {
+      await extendApplicationWindow(extendDate);
+      setExtendDate('');
+      setShowExtend(false);
+      await load();
+    } catch {
+      setExtendError('Failed to extend deadline.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveFormConfig = async () => {
+    setSavingConfig(true);
+    try {
+      await updateFormConfig(formConfig);
+      setShowEditForm(false);
+      await load();
+    } catch {
+      setError('Failed to save form configuration.');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
   const isOpen = win?.is_active && new Date() >= new Date(win.open_date) &&
     (!win.close_date || new Date() <= new Date(win.close_date));
   const isFull = win?.max_projects != null && win.submission_count >= win.max_projects;
@@ -1270,82 +1627,186 @@ function ApplicationWindowTab() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-base font-semibold text-foreground">Application Window</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">Control when innovators can submit new applications</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Control when innovators can submit applications and configure the form fields</p>
         </div>
       </div>
 
       {error && <ErrorBanner message={error} onRetry={load} />}
       {loading ? <LoadingSpinner /> : (
-        <div className="grid lg:grid-cols-2 gap-5">
-          {/* Current window status */}
-          <div className="bg-card border border-border rounded-xl p-5 space-y-4">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Current Window</p>
-            {win ? (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <span className={cn(
-                    'inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full',
-                    isFull ? 'bg-red-100 text-red-700' :
-                    isOpen ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
-                  )}>
-                    <span className={cn('w-1.5 h-1.5 rounded-full', isFull ? 'bg-red-500' : isOpen ? 'bg-green-500' : 'bg-amber-500')} />
-                    {isFull ? 'Full — Submissions Capped' : isOpen ? 'Open' : 'Closed / Scheduled'}
-                  </span>
-                </div>
-                <div className="text-sm space-y-1.5 text-muted-foreground">
-                  <p><span className="font-medium text-foreground">Opens:</span> {new Date(win.open_date).toLocaleDateString('en-ET', { dateStyle: 'medium' })}</p>
-                  <p><span className="font-medium text-foreground">Closes:</span> {win.close_date ? new Date(win.close_date).toLocaleDateString('en-ET', { dateStyle: 'medium' }) : 'No deadline set'}</p>
-                  <p><span className="font-medium text-foreground">Cap:</span> {win.max_projects ?? 'No limit'}</p>
-                  <p><span className="font-medium text-foreground">Submissions so far:</span> {win.submission_count}</p>
-                </div>
-                {win.is_active && (
-                  <button
-                    onClick={handleClose}
-                    disabled={saving}
-                    className="flex items-center gap-2 text-xs px-3 py-1.5 bg-red-50 text-red-700 border border-red-200 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-50"
-                  >
-                    {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <X className="w-3 h-3" />}
-                    Close Window Now
-                  </button>
-                )}
+        <>
+          {/* Step indicator — shown when creating a new window */}
+          {(!win || showFormStep) && (
+            <div className="flex items-center gap-3">
+              <div className={cn('flex items-center gap-2 text-xs font-medium', !showFormStep ? 'text-primary' : 'text-muted-foreground')}>
+                <span className={cn(
+                  'w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold',
+                  showFormStep ? 'bg-primary/20 text-primary' : 'bg-primary text-white'
+                )}>
+                  {showFormStep ? <Check className="w-3 h-3" /> : '1'}
+                </span>
+                Window Dates
               </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">No application window has been created yet.</p>
-            )}
-          </div>
-
-          {/* Create new window */}
-          <div className="bg-card border border-border rounded-xl p-5 space-y-4">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Open New Window</p>
-            <p className="text-xs text-muted-foreground">Creating a new window deactivates any existing one.</p>
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs font-medium text-foreground">Open Date <span className="text-red-500">*</span></label>
-                <input type="datetime-local" value={openDate} onChange={e => setOpenDate(e.target.value)}
-                  className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
+              <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />
+              <div className={cn('flex items-center gap-2 text-xs font-medium', showFormStep ? 'text-primary' : 'text-muted-foreground opacity-40')}>
+                <span className={cn(
+                  'w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold border-2',
+                  showFormStep ? 'border-primary bg-primary text-white' : 'border-border bg-background text-muted-foreground'
+                )}>2</span>
+                Configure Form
               </div>
-              <div>
-                <label className="text-xs font-medium text-foreground">Close Date <span className="text-muted-foreground">(optional)</span></label>
-                <input type="datetime-local" value={closeDate} onChange={e => setCloseDate(e.target.value)}
-                  className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-foreground">Max Projects <span className="text-muted-foreground">(optional)</span></label>
-                <input type="number" min="1" value={maxProjects} onChange={e => setMaxProjects(e.target.value)}
-                  placeholder="Leave blank for no cap"
-                  className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
-              </div>
-              <button
-                onClick={handleCreate}
-                disabled={saving || !openDate}
-                className="w-full flex items-center justify-center gap-2 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
-              >
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                Open Application Window
-              </button>
             </div>
-          </div>
-        </div>
+          )}
+
+          {showFormStep ? (
+            /* Creation wizard — step 2: configure form */
+            <FormBuilder
+              config={formConfig}
+              onChange={setFormConfig}
+              saving={saving}
+              onSave={handleCreate}
+              hasWindow={true}
+              saveLabel="Open Window & Save Form"
+              onBack={() => { setShowFormStep(false); setError(''); }}
+            />
+          ) : showEditForm ? (
+            /* Edit existing window form config */
+            <FormBuilder
+              config={formConfig}
+              onChange={setFormConfig}
+              saving={savingConfig}
+              onSave={handleSaveFormConfig}
+              hasWindow={true}
+              saveLabel="Save Form Configuration"
+              onBack={() => setShowEditForm(false)}
+            />
+          ) : (
+            <>
+              <div className="grid lg:grid-cols-2 gap-5">
+                {/* Current window status */}
+                <div className="bg-card border border-border rounded-xl p-5 space-y-4">
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Current Window</p>
+                  {win ? (
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2">
+                        <span className={cn(
+                          'inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full',
+                          isFull ? 'bg-red-100 text-red-700' :
+                          isOpen ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
+                        )}>
+                          <span className={cn('w-1.5 h-1.5 rounded-full', isFull ? 'bg-red-500' : isOpen ? 'bg-green-500' : 'bg-amber-500')} />
+                          {isFull ? 'Full — Submissions Capped' : isOpen ? 'Open' : 'Closed / Scheduled'}
+                        </span>
+                      </div>
+                      <div className="text-sm space-y-1.5 text-muted-foreground">
+                        <p><span className="font-medium text-foreground">Opens:</span> {new Date(win.open_date).toLocaleDateString('en-ET', { dateStyle: 'medium' })}</p>
+                        <p><span className="font-medium text-foreground">Closes:</span> {win.close_date ? new Date(win.close_date).toLocaleDateString('en-ET', { dateStyle: 'medium' }) : 'No deadline set'}</p>
+                        <p><span className="font-medium text-foreground">Cap:</span> {win.max_projects ?? 'No limit'}</p>
+                        <p><span className="font-medium text-foreground">Submissions so far:</span> {win.submission_count}</p>
+                      </div>
+                      {win.is_active && (
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <button
+                              onClick={() => { setShowExtend(v => !v); setExtendError(''); }}
+                              disabled={saving}
+                              className="flex items-center gap-2 text-xs px-3 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors disabled:opacity-50"
+                            >
+                              <CalendarClock className="w-3 h-3" />
+                              Extend Deadline
+                            </button>
+                            <button
+                              onClick={handleClose}
+                              disabled={saving}
+                              className="flex items-center gap-2 text-xs px-3 py-1.5 bg-red-50 text-red-700 border border-red-200 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-50"
+                            >
+                              {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <X className="w-3 h-3" />}
+                              Close Window Now
+                            </button>
+                            <button
+                              onClick={() => { setShowEditForm(true); setShowFormStep(false); }}
+                              className="flex items-center gap-2 text-xs px-3 py-1.5 bg-secondary border border-border rounded-lg hover:bg-muted transition-colors"
+                            >
+                              <Settings2 className="w-3 h-3" />
+                              Edit Form Config
+                            </button>
+                          </div>
+                          {showExtend && (
+                            <div className="border border-blue-200 bg-blue-50/50 rounded-lg p-3 space-y-2">
+                              <p className="text-xs font-medium text-blue-800">Set new closing deadline</p>
+                              {extendError && <p className="text-xs text-red-600">{extendError}</p>}
+                              <input
+                                type="datetime-local"
+                                value={extendDate}
+                                min={win.close_date ? new Date(win.close_date).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16)}
+                                onChange={e => setExtendDate(e.target.value)}
+                                className="w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary"
+                              />
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={handleExtend}
+                                  disabled={saving || !extendDate}
+                                  className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+                                >
+                                  {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <CalendarClock className="w-3 h-3" />}
+                                  Confirm Extension
+                                </button>
+                                <button
+                                  onClick={() => { setShowExtend(false); setExtendDate(''); setExtendError(''); }}
+                                  className="text-xs px-3 py-1.5 border border-border rounded-lg hover:bg-muted transition-colors"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">No application window has been created yet.</p>
+                  )}
+                </div>
+
+                {/* Open new window */}
+                <div className="bg-card border border-border rounded-xl p-5 space-y-4">
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Open New Window</p>
+                  <p className="text-xs text-muted-foreground">Creating a new window deactivates any existing one.</p>
+                  <div className="space-y-3">
+                    <div>
+                      <label className="text-xs font-medium text-foreground">Open Date <span className="text-red-500">*</span></label>
+                      <input type="datetime-local" value={openDate} onChange={e => setOpenDate(e.target.value)}
+                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-foreground">Close Date <span className="text-muted-foreground">(optional)</span></label>
+                      <input type="datetime-local" value={closeDate} onChange={e => setCloseDate(e.target.value)}
+                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-foreground">Max Projects <span className="text-muted-foreground">(optional)</span></label>
+                      <input type="number" min="1" value={maxProjects} onChange={e => setMaxProjects(e.target.value)}
+                        placeholder="Leave blank for no cap"
+                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
+                    </div>
+                    <button
+                      onClick={() => {
+                        if (!openDate) { setError('Open date is required.'); return; }
+                        setError('');
+                        setShowFormStep(true);
+                      }}
+                      disabled={saving || !openDate}
+                      className="w-full flex items-center justify-center gap-2 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+                    >
+                      Next: Configure Form
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+            </>
+          )}
+        </>
       )}
     </motion.div>
   );
@@ -1885,9 +2346,24 @@ function DemoDayTab() {
 
   useEffect(() => {
     if (!selectedEvent) return;
-    coordinatorService.getPipeline({ stage: '2' } as any)
-      .then((r: any) => setStartups(Array.isArray(r) ? r : r.data || []))
-      .catch(() => null);
+    setResults({});
+    Promise.all([
+      coordinatorService.getPipeline({ stage: '3' } as any),
+      getDemoResults(selectedEvent.id).catch(() => ({ data: [] })),
+    ]).then(([pipeline, existing]: [any, any]) => {
+      const pipelineList: { id: string; name: string; founder_name: string }[] =
+        Array.isArray(pipeline) ? pipeline : pipeline.data || [];
+      setStartups(pipelineList);
+      const prior: Record<string, { total_score: string; judge_notes: string; is_winner: boolean }> = {};
+      for (const r of (existing.data ?? [])) {
+        prior[r.startup_id] = {
+          total_score: r.total_score != null ? String(r.total_score) : '',
+          judge_notes: r.judge_notes ?? '',
+          is_winner: r.is_winner,
+        };
+      }
+      setResults(prior);
+    }).catch(() => null);
   }, [selectedEvent]);
 
   const toggleWinner = (id: string) =>
@@ -1906,7 +2382,6 @@ function DemoDayTab() {
     }));
     setSubmitting(true);
     try {
-      const { submitDemoResults } = await import('@/services/eventService');
       await submitDemoResults(selectedEvent.id, payload);
       setSuccess(`Results saved. ${winnerCount} winner(s) advanced to incubation.`);
     } catch (err: any) {
@@ -1947,7 +2422,7 @@ function DemoDayTab() {
         <>
           <div className="flex items-center justify-between">
             <p className="text-sm font-bold text-foreground">
-              {winnerCount} / 10 winners selected
+              {winnerCount} winner{winnerCount !== 1 ? 's' : ''} selected
             </p>
             <button
               onClick={handleSubmit}
@@ -1961,7 +2436,7 @@ function DemoDayTab() {
 
           {startups.length === 0 ? (
             <div className="bg-card border border-dashed border-border rounded-2xl p-12 text-center">
-              <p className="text-muted-foreground text-sm">No prototyping startups found. Ensure startups are at pipeline stage 2.</p>
+              <p className="text-muted-foreground text-sm">No competition-stage startups found. Startups must be registered for the competition (pipeline stage 3) to appear here.</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -1976,11 +2451,9 @@ function DemoDayTab() {
                     <div className="flex items-start gap-4">
                       <button
                         onClick={() => toggleWinner(s.id)}
-                        disabled={!isWinner && winnerCount >= 10}
                         className={cn(
                           'mt-0.5 w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition',
                           isWinner ? 'bg-amber-400 border-amber-400' : 'border-border hover:border-amber-400',
-                          (!isWinner && winnerCount >= 10) && 'opacity-30 cursor-not-allowed'
                         )}
                       >
                         {isWinner && <Medal size={12} className="text-white" />}
@@ -2026,22 +2499,39 @@ function DemoDayTab() {
 // ── Evaluations Tab ───────────────────────────────────────────────────────────
 
 function EvaluationsTab() {
-  const [periods, setPeriods] = useState<EvaluationPeriod[]>([]);
-  const [rubrics, setRubrics] = useState<EvaluationRubric[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [expandedPeriod, setExpandedPeriod] = useState<string | null>(null);
-  const [complianceData, setComplianceData] = useState<Record<string, ComplianceRow[]>>({});
-  const [complianceLoading, setComplianceLoading] = useState<Record<string, boolean>>({});
+  // ── Cycle state ───────────────────────────────────────────────────────────
+  const [cycles, setCycles]                         = useState<EvaluationCycle[]>([]);
+  const [creatingCycle, setCreatingCycle]           = useState(false);
+  const [cycleForm, setCycleForm]                   = useState<{ label: string; phase: 'prototyping' | 'incubation'; passing_mark: string; start_date: string; rubric_id: string }>({
+    label: '', phase: 'prototyping', passing_mark: '3.0', start_date: '', rubric_id: '',
+  });
+  const [submittingCycle, setSubmittingCycle]       = useState(false);
+  const [cycleFormError, setCycleFormError]         = useState('');
+  const [expandedCycle, setExpandedCycle]           = useState<string | null>(null);
+  const [cycleEligibility, setCycleEligibility]     = useState<Record<string, CycleEligibilityRow[]>>({});
+  const [eligLoading, setEligLoading]               = useState<Record<string, boolean>>({});
+
+  // ── Period state ─────────────────────────────────────────────────────────
+  const [periods, setPeriods]                       = useState<EvaluationPeriod[]>([]);
+  const [rubrics, setRubrics]                       = useState<EvaluationRubric[]>([]);
+  const [loading, setLoading]                       = useState(true);
+  const [error, setError]                           = useState('');
+  const [creatingPeriod, setCreatingPeriod]         = useState(false);
+  const [expandedPeriod, setExpandedPeriod]         = useState<string | null>(null);
+  const [complianceData, setComplianceData]         = useState<Record<string, ComplianceRow[]>>({});
+  const [complianceLoading, setComplianceLoading]   = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
+    setLoading(true); setError('');
     try {
-      const [periodsRes, rubricsRes] = await Promise.all([listPeriods('prototyping'), listRubrics()]);
+      const [periodsRes, rubricsRes, cyclesRes] = await Promise.all([
+        listPeriods('prototyping'),
+        listRubrics(),
+        listCycles('prototyping'),
+      ]);
       setPeriods(periodsRes.data);
       setRubrics(rubricsRes.data);
+      setCycles(cyclesRes.data);
     } catch {
       setError('Failed to load evaluation data.');
     } finally {
@@ -2051,6 +2541,52 @@ function EvaluationsTab() {
 
   useEffect(() => { load(); }, [load]);
 
+  // ── Cycle handlers ────────────────────────────────────────────────────────
+  const handleCreateCycle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const mark = parseFloat(cycleForm.passing_mark);
+    if (isNaN(mark) || mark < 0 || mark > 5) { setCycleFormError('Passing mark must be between 0 and 5.'); return; }
+    if (!cycleForm.start_date) { setCycleFormError('Start date is required.'); return; }
+    setCycleFormError(''); setSubmittingCycle(true);
+    try {
+      const payload: CreateCyclePayload = {
+        label:        cycleForm.label,
+        phase:        cycleForm.phase,
+        passing_mark: mark,
+        start_date:   cycleForm.start_date,
+        rubric_id:    cycleForm.rubric_id || undefined,
+      };
+      await createCycle(payload);
+      setCycleForm({ label: '', phase: 'prototyping', passing_mark: '3.0', start_date: '', rubric_id: '' });
+      setCreatingCycle(false);
+      await load();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+      setCycleFormError(msg || 'Failed to create cycle.');
+    } finally {
+      setSubmittingCycle(false);
+    }
+  };
+
+  const fetchCycleEligibility = async (cycleId: string) => {
+    setEligLoading(prev => ({ ...prev, [cycleId]: true }));
+    try {
+      const res = await getCycleEligibility(cycleId);
+      setCycleEligibility(prev => ({ ...prev, [cycleId]: res.data.eligibility }));
+    } catch {
+      setCycleEligibility(prev => ({ ...prev, [cycleId]: [] }));
+    } finally {
+      setEligLoading(prev => ({ ...prev, [cycleId]: false }));
+    }
+  };
+
+  const handleExpandCycle = (cycleId: string) => {
+    if (expandedCycle === cycleId) { setExpandedCycle(null); return; }
+    setExpandedCycle(cycleId);
+    fetchCycleEligibility(cycleId);
+  };
+
+  // ── Period handlers ───────────────────────────────────────────────────────
   const fetchCompliance = async (periodId: string) => {
     setComplianceLoading(prev => ({ ...prev, [periodId]: true }));
     try {
@@ -2066,7 +2602,7 @@ function EvaluationsTab() {
   const handleExpandPeriod = (periodId: string) => {
     if (expandedPeriod === periodId) { setExpandedPeriod(null); return; }
     setExpandedPeriod(periodId);
-    fetchCompliance(periodId); // always fetch fresh — never use stale cache
+    fetchCompliance(periodId);
   };
 
   const isOpen = (p: EvaluationPeriod) => {
@@ -2074,57 +2610,293 @@ function EvaluationsTab() {
     return new Date(p.start_date) <= now && now <= new Date(p.end_date);
   };
 
+  const scoreColor = (score: number | null, mark: number) => {
+    if (score === null) return 'text-muted-foreground';
+    if (score >= mark) return 'text-green-600';
+    if (score >= mark * 0.8) return 'text-amber-600';
+    return 'text-red-600';
+  };
+
+  const inputCls = 'w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary focus:outline-none';
+
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-black text-foreground">Evaluation Periods</h2>
-          <p className="text-sm text-muted-foreground mt-0.5">Manage evaluation cycles and track mentor submission compliance.</p>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
+
+      {/* ── Section 1: Evaluation Cycles ────────────────────────────────── */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-xl font-black text-foreground">Evaluation Cycles</h2>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              Each cycle spans 1 year with 4 quarterly evaluations. Startups must meet the passing mark to join a competition.
+            </p>
+          </div>
+          <button
+            onClick={() => { setCreatingCycle(v => !v); setCycleFormError(''); }}
+            className="flex items-center gap-2 px-4 py-2 text-sm font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition shrink-0"
+          >
+            <Plus size={15} /> New Cycle
+          </button>
         </div>
-        <button
-          onClick={() => setCreating(v => !v)}
-          className="flex items-center gap-2 px-4 py-2 text-sm font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition"
-        >
-          <Plus size={15} /> New Period
-        </button>
-      </div>
 
-      {creating && (
-        <EvaluationPeriodForm
-          rubrics={rubrics}
-          onCreated={() => { setCreating(false); load(); }}
-          onCancel={() => setCreating(false)}
-        />
-      )}
-
-      {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
-
-      {loading ? (
-        <div className="flex items-center justify-center py-16 gap-2 text-muted-foreground">
-          <Loader2 size={18} className="animate-spin" /> Loading periods…
-        </div>
-      ) : periods.length === 0 ? (
-        <div className="text-center py-16 border border-dashed border-border rounded-2xl">
-          <Calendar size={36} className="mx-auto text-muted-foreground mb-3" />
-          <p className="font-bold text-foreground">No evaluation periods yet</p>
-          <p className="text-sm text-muted-foreground mt-1">Create your first period to begin tracking mentor evaluations.</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {periods.map(period => {
-            const open = isOpen(period);
-            const submitted = Number(period.submitted_assessments);
-            const total = Number(period.total_mentors);
-            const pct = total > 0 ? Math.round((submitted / total) * 100) : 0;
-            const isExpanded = expandedPeriod === period.id;
-
-            return (
-              <div key={period.id} className="border border-border rounded-2xl overflow-hidden">
+        {/* Create cycle form */}
+        <AnimatePresence>
+          {creatingCycle && (
+            <motion.form
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              onSubmit={handleCreateCycle}
+              className="overflow-hidden bg-card border border-primary/30 rounded-2xl p-5 space-y-4"
+            >
+              <h3 className="text-sm font-bold text-foreground">New Evaluation Cycle</h3>
+              <p className="text-xs text-muted-foreground -mt-2">
+                4 quarterly evaluation periods (Q1–Q4) will be created automatically starting from the date you set.
+              </p>
+              {cycleFormError && (
+                <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{cycleFormError}</p>
+              )}
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-muted-foreground mb-1">Cycle Name *</label>
+                  <input
+                    required
+                    value={cycleForm.label}
+                    onChange={e => setCycleForm(f => ({ ...f, label: e.target.value }))}
+                    className={inputCls}
+                    placeholder="e.g. 2025–2026 Prototyping Year"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-muted-foreground mb-1">Start Date *</label>
+                  <input
+                    required
+                    type="date"
+                    value={cycleForm.start_date}
+                    onChange={e => setCycleForm(f => ({ ...f, start_date: e.target.value }))}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-muted-foreground mb-1">
+                    Passing Mark (0–5) *
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    max={5}
+                    step={0.1}
+                    value={cycleForm.passing_mark}
+                    onChange={e => setCycleForm(f => ({ ...f, passing_mark: e.target.value }))}
+                    className={inputCls}
+                    placeholder="e.g. 3.0"
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Startups averaging below this score will be blocked from competition registration.
+                  </p>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-muted-foreground mb-1">Base Rubric (optional)</label>
+                  <select
+                    value={cycleForm.rubric_id}
+                    onChange={e => setCycleForm(f => ({ ...f, rubric_id: e.target.value }))}
+                    className={inputCls}
+                  >
+                    <option value="">No rubric (custom criteria per period)</option>
+                    {rubrics.filter(r => r.phase === 'prototyping' && r.is_active).map(r => (
+                      <option key={r.id} value={r.id}>{r.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="flex gap-2 justify-end pt-1">
+                <button type="button" onClick={() => setCreatingCycle(false)} className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-secondary">
+                  Cancel
+                </button>
                 <button
-                  onClick={() => handleExpandPeriod(period.id)}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-secondary/10 transition text-left"
+                  type="submit"
+                  disabled={submittingCycle || !cycleForm.label}
+                  className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 disabled:opacity-50 flex items-center gap-2"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  {submittingCycle && <Loader2 size={14} className="animate-spin" />}
+                  Create Cycle
+                </button>
+              </div>
+            </motion.form>
+          )}
+        </AnimatePresence>
+
+        {/* Cycles list */}
+        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
+        {loading ? (
+          <div className="flex items-center justify-center py-12 gap-2 text-muted-foreground">
+            <Loader2 size={18} className="animate-spin" /> Loading…
+          </div>
+        ) : cycles.length === 0 ? (
+          <div className="text-center py-12 border border-dashed border-border rounded-2xl">
+            <Star size={32} className="mx-auto text-muted-foreground mb-3" />
+            <p className="font-bold text-foreground">No evaluation cycles yet</p>
+            <p className="text-sm text-muted-foreground mt-1">Create a cycle to define the 4-quarter evaluation year and competition passing mark.</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {cycles.map(cycle => {
+              const isExpanded = expandedCycle === cycle.id;
+              const mark = cycle.passing_mark;
+              const rows = cycleEligibility[cycle.id] ?? [];
+              const eligibleCount = rows.filter(r => r.is_eligible).length;
+              const totalCount    = rows.length;
+
+              return (
+                <div key={cycle.id} className="border border-border rounded-2xl overflow-hidden">
+                  <button
+                    onClick={() => handleExpandCycle(cycle.id)}
+                    className="w-full flex items-center justify-between px-5 py-4 hover:bg-secondary/10 transition text-left"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-black text-foreground text-sm">{cycle.label}</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full border bg-primary/10 text-primary border-primary/20 font-bold">
+                          Passing: {mark}/5
+                        </span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full border border-border text-muted-foreground">
+                          {cycle.completed_periods}/{cycle.period_count} quarters done
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Starts {new Date(cycle.start_date).toLocaleDateString()} · {cycle.startups_evaluated} startup{cycle.startups_evaluated !== 1 ? 's' : ''} evaluated
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      {isExpanded && totalCount > 0 && (
+                        <span className="text-xs font-bold text-muted-foreground hidden sm:block">
+                          <span className="text-green-600">{eligibleCount}</span>/{totalCount} eligible
+                        </span>
+                      )}
+                      <ChevronRight size={16} className={cn('text-muted-foreground transition-transform', isExpanded && 'rotate-90')} />
+                    </div>
+                  </button>
+
+                  {/* Eligibility table */}
+                  {isExpanded && (
+                    <div className="border-t border-border px-5 py-5 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-muted-foreground uppercase tracking-wide">Competition Eligibility</p>
+                        <button
+                          onClick={() => fetchCycleEligibility(cycle.id)}
+                          disabled={eligLoading[cycle.id]}
+                          className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition disabled:opacity-50"
+                        >
+                          <RefreshCw size={12} className={eligLoading[cycle.id] ? 'animate-spin' : ''} />
+                          Refresh
+                        </button>
+                      </div>
+
+                      {eligLoading[cycle.id] ? (
+                        <div className="flex justify-center py-6">
+                          <Loader2 size={18} className="animate-spin text-muted-foreground" />
+                        </div>
+                      ) : rows.length === 0 ? (
+                        <p className="text-sm text-muted-foreground text-center py-6">No startups evaluated in this cycle yet.</p>
+                      ) : (
+                        <div className="overflow-x-auto rounded-xl border border-border">
+                          <table className="w-full text-xs">
+                            <thead className="bg-secondary/60">
+                              <tr>
+                                <th className="px-3 py-2.5 text-left font-bold text-muted-foreground">Startup</th>
+                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Periods Evaluated</th>
+                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Avg Score</th>
+                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Required</th>
+                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border">
+                              {rows.map(row => (
+                                <tr key={row.startup_id} className="hover:bg-secondary/30 transition-colors">
+                                  <td className="px-3 py-2.5">
+                                    <p className="font-semibold text-foreground">{row.startup_name}</p>
+                                    <p className="text-muted-foreground">{row.founder_name}</p>
+                                  </td>
+                                  <td className="px-3 py-2.5 text-center text-muted-foreground">
+                                    {row.periods_evaluated} / {cycle.period_count}
+                                  </td>
+                                  <td className={cn('px-3 py-2.5 text-center font-bold', scoreColor(row.avg_score, mark))}>
+                                    {row.avg_score !== null ? row.avg_score.toFixed(2) : '—'}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-center text-muted-foreground">{mark.toFixed(1)}</td>
+                                  <td className="px-3 py-2.5 text-center">
+                                    {row.is_eligible ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-green-50 text-green-700 border border-green-200 rounded-full font-bold text-[10px]">
+                                        <CheckCircle2 size={10} /> Eligible
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-50 text-red-600 border border-red-200 rounded-full font-bold text-[10px]">
+                                        <AlertCircle size={10} /> Not Eligible
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <div className="border-t border-border" />
+
+      {/* ── Section 2: Individual Periods ───────────────────────────────── */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-xl font-black text-foreground">Evaluation Periods</h2>
+            <p className="text-sm text-muted-foreground mt-0.5">Track mentor submission compliance for each quarterly period.</p>
+          </div>
+          <button
+            onClick={() => setCreatingPeriod(v => !v)}
+            className="flex items-center gap-2 px-4 py-2 text-sm font-bold bg-secondary text-foreground border border-border rounded-xl hover:bg-secondary/80 transition shrink-0"
+          >
+            <Plus size={15} /> New Period
+          </button>
+        </div>
+
+        {creatingPeriod && (
+          <EvaluationPeriodForm
+            rubrics={rubrics}
+            onCreated={() => { setCreatingPeriod(false); load(); }}
+            onCancel={() => setCreatingPeriod(false)}
+          />
+        )}
+
+        {!loading && periods.length === 0 ? (
+          <div className="text-center py-10 border border-dashed border-border rounded-2xl">
+            <Calendar size={28} className="mx-auto text-muted-foreground mb-2" />
+            <p className="text-sm font-bold text-foreground">No periods yet</p>
+            <p className="text-xs text-muted-foreground mt-1">Periods are auto-created when you create a cycle, or add one manually above.</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {periods.map(period => {
+              const open = isOpen(period);
+              const submitted = Number(period.submitted_assessments);
+              const total = Number(period.total_mentors);
+              const pct = total > 0 ? Math.round((submitted / total) * 100) : 0;
+              const isExpandedP = expandedPeriod === period.id;
+
+              return (
+                <div key={period.id} className="border border-border rounded-2xl overflow-hidden">
+                  <button
+                    onClick={() => handleExpandPeriod(period.id)}
+                    className="w-full flex items-center justify-between px-5 py-4 hover:bg-secondary/10 transition text-left"
+                  >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-black text-foreground text-sm">{period.label}</span>
@@ -2144,41 +2916,41 @@ function EvaluationsTab() {
                         {new Date(period.start_date).toLocaleDateString()} – {new Date(period.end_date).toLocaleDateString()}
                       </p>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-4 shrink-0">
-                    <div className="text-right hidden sm:block">
-                      <p className="text-xs font-bold text-muted-foreground">Evaluated</p>
-                      <p className={cn('text-sm font-black', pct === 100 ? 'text-green-600' : pct > 50 ? 'text-amber-600' : 'text-red-600')}>
-                        {submitted}/{total}
-                      </p>
+                    <div className="flex items-center gap-4 shrink-0">
+                      <div className="text-right hidden sm:block">
+                        <p className="text-xs font-bold text-muted-foreground">Evaluated</p>
+                        <p className={cn('text-sm font-black', pct === 100 ? 'text-green-600' : pct > 50 ? 'text-amber-600' : 'text-red-600')}>
+                          {submitted}/{total}
+                        </p>
+                      </div>
+                      <ChevronRight size={16} className={cn('text-muted-foreground transition-transform', isExpandedP && 'rotate-90')} />
                     </div>
-                    {isExpanded ? <ChevronRight size={16} className="text-muted-foreground rotate-90" /> : <ChevronRight size={16} className="text-muted-foreground" />}
-                  </div>
-                </button>
+                  </button>
 
-                {isExpanded && (
-                  <div className="border-t border-border px-5 py-5 space-y-3">
-                    <div className="flex justify-end">
-                      <button
-                        onClick={() => fetchCompliance(period.id)}
-                        disabled={!!complianceLoading[period.id]}
-                        className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition disabled:opacity-50"
-                      >
-                        <RefreshCw size={12} className={complianceLoading[period.id] ? 'animate-spin' : ''} />
-                        Refresh
-                      </button>
+                  {isExpandedP && (
+                    <div className="border-t border-border px-5 py-5 space-y-3">
+                      <div className="flex justify-end">
+                        <button
+                          onClick={() => fetchCompliance(period.id)}
+                          disabled={!!complianceLoading[period.id]}
+                          className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition disabled:opacity-50"
+                        >
+                          <RefreshCw size={12} className={complianceLoading[period.id] ? 'animate-spin' : ''} />
+                          Refresh
+                        </button>
+                      </div>
+                      <ComplianceTable
+                        rows={complianceData[period.id] ?? []}
+                        loading={!!complianceLoading[period.id]}
+                      />
                     </div>
-                    <ComplianceTable
-                      rows={complianceData[period.id] ?? []}
-                      loading={!!complianceLoading[period.id]}
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </motion.div>
   );
 }
@@ -2229,9 +3001,9 @@ function GrantsTab() {
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold text-foreground">Innovator Grant Requests</h2>
-        <p className="text-sm text-muted-foreground mt-1">
-          Forward pending requests to UIL (≤ 100,000 ETB) or VP (&gt; 100,000 ETB) for approval.
+        <h2 className="text-base font-semibold text-foreground">Innovator Grant Requests</h2>
+        <p className="text-xs text-muted-foreground mt-0.5">
+          Requests are auto-routed: ≤ 100,000 ETB → UIL, &gt; 100,000 ETB → VP. Budget limits are set per competition.
         </p>
       </div>
       {error && <p className="text-xs text-red-500">{error}</p>}
@@ -2394,8 +3166,6 @@ export function CoordinatorDashboard() {
       {activeTab === 'overview' && <DashboardOverview stats={stats} recentActivity={recentActivity} />}
       {activeTab === 'pipeline' && <PipelineTab />}
       {activeTab === 'competitions' && <CompetitionsTab />}
-      {activeTab === 'proposals' && <ProposalsTab />}
-      {activeTab === 'profit' && <ProfitReportsTab />}
       {activeTab === 'advisors' && <AdvisorsTab />}
       {activeTab === 'window' && <ApplicationWindowTab />}
       {activeTab === 'assignments' && <MentorAssignmentsTab />}

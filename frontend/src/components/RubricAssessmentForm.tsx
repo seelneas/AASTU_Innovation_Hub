@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Loader2, Send } from 'lucide-react';
+import { Loader2, Send, Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { submitAssessment, type EvaluationRubric, type ScoreEntry } from '@/services/evaluationService';
+import { submitAssessment, type EvaluationRubric, type RubricCriterion, type ScoreEntry } from '@/services/evaluationService';
 
 interface Props {
   rubric: EvaluationRubric;
+  /** Frozen criteria from the period's snapshot — takes precedence over rubric.criteria */
+  periodCriteria?: RubricCriterion[];
   startupId: string;
   startupName: string;
   onSubmitted: () => void;
@@ -16,10 +18,14 @@ interface Props {
 
 const SCORE_LABELS: Record<number, string> = { 1: 'Poor', 2: 'Below Avg', 3: 'Average', 4: 'Good', 5: 'Excellent' };
 
-export function RubricAssessmentForm({ rubric, startupId, startupName, onSubmitted, onCancel, evaluationPeriodId, progressReportId, periodLabel: defaultPeriodLabel }: Props) {
+export function RubricAssessmentForm({ rubric, periodCriteria, startupId, startupName, onSubmitted, onCancel, evaluationPeriodId, progressReportId, periodLabel: defaultPeriodLabel }: Props) {
+  // Use the period's frozen snapshot; fall back to live rubric criteria
+  const activeCriteria = periodCriteria ?? rubric.criteria;
+  const usingSnapshot = !!periodCriteria;
+
   const [periodLabel, setPeriodLabel] = useState(defaultPeriodLabel ?? '');
   const [scores, setScores] = useState<ScoreEntry[]>(
-    rubric.criteria.map(c => ({ criterion_name: c.name, score: 3, comment: '' }))
+    activeCriteria.map(c => ({ criterion_name: c.name, score: 3, comment: '' }))
   );
   const [overallComment, setOverallComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -31,8 +37,8 @@ export function RubricAssessmentForm({ rubric, startupId, startupName, onSubmitt
   const setComment = (idx: number, comment: string) =>
     setScores(prev => prev.map((s, i) => i === idx ? { ...s, comment } : s));
 
-  const weightedPreview = rubric.criteria.reduce((total, c, idx) => {
-    return total + (scores[idx].score / 5) * c.weight;
+  const weightedPreview = activeCriteria.reduce((total, c, idx) => {
+    return total + (scores[idx]?.score ?? 3) / 5 * c.weight;
   }, 0);
 
   const handleSubmit = async () => {
@@ -62,6 +68,11 @@ export function RubricAssessmentForm({ rubric, startupId, startupName, onSubmitt
         <div>
           <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-0.5">Evaluating</p>
           <p className="text-base font-black text-foreground">{startupName}</p>
+          {usingSnapshot && (
+            <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
+              <Lock size={9} /> Period criteria
+            </span>
+          )}
         </div>
         <div className="text-right">
           <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-0.5">Preview Score</p>
@@ -83,7 +94,7 @@ export function RubricAssessmentForm({ rubric, startupId, startupName, onSubmitt
       </div>
 
       <div className="space-y-4">
-        {rubric.criteria.map((criterion, idx) => (
+        {activeCriteria.map((criterion, idx) => (
           <div key={criterion.name} className="bg-secondary/20 rounded-2xl p-4 space-y-3">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">

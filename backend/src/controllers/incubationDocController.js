@@ -483,18 +483,27 @@ exports.uploadProposalPdf = async (req, res) => {
       return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Access denied.' } });
     }
 
+    if (!startup.is_competition_winner) {
+      return res.status(403).json({ success: false, error: { code: 'WINNERS_ONLY', message: 'Proposal submission is available to competition winners only.' } });
+    }
+
     if (!req.file) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No PDF file uploaded.' } });
     }
 
     // Remove old PDF if replacing
     const existing = await db.query(
-      `SELECT pdf_file_path, pdf_version FROM incubation_documents WHERE startup_id = $1 AND doc_type = 'detailed_proposal'`,
+      `SELECT pdf_file_path, pdf_version, original_signed_pdf_file_path FROM incubation_documents WHERE startup_id = $1 AND doc_type = 'detailed_proposal'`,
       [startupId]
     );
     if (existing.rows.length > 0 && existing.rows[0].pdf_file_path) {
-      const oldPath = path.join(__dirname, '../../', existing.rows[0].pdf_file_path);
-      if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+      const oldPdfPath = existing.rows[0].pdf_file_path;
+      const originalSignedPath = existing.rows[0].original_signed_pdf_file_path;
+      // Never delete the originally-signed PDF — it's the immutable sign-off record.
+      if (oldPdfPath !== originalSignedPath) {
+        const absOldPath = path.join(__dirname, '../../', oldPdfPath);
+        if (fs.existsSync(absOldPath)) fs.unlinkSync(absOldPath);
+      }
     }
 
     const newVersion = existing.rows.length > 0 ? (existing.rows[0].pdf_version || 1) + 1 : 1;
@@ -575,6 +584,10 @@ exports.submitProposalToAdvisor = async (req, res) => {
       return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Access denied.' } });
     }
 
+    if (!startup.is_competition_winner) {
+      return res.status(403).json({ success: false, error: { code: 'WINNERS_ONLY', message: 'Proposal submission is available to competition winners only.' } });
+    }
+
     const docRow = await db.query(
       `SELECT * FROM incubation_documents WHERE startup_id = $1 AND doc_type = 'detailed_proposal'`,
       [startupId]
@@ -582,6 +595,10 @@ exports.submitProposalToAdvisor = async (req, res) => {
 
     if (docRow.rows.length === 0 || !docRow.rows[0].pdf_file_path) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Upload a proposal PDF before submitting.' } });
+    }
+
+    if (!docRow.rows[0].innovator_signed) {
+      return res.status(400).json({ success: false, error: { code: 'SIGNATURE_REQUIRED', message: 'You must sign the proposal before submitting it to your advisor.' } });
     }
 
     // Find connected advisor
@@ -602,7 +619,6 @@ exports.submitProposalToAdvisor = async (req, res) => {
          submitted_to = 'advisor',
          advisor_pdf_comments = '[]',
          advisor_signed = FALSE,
-         innovator_signed = FALSE,
          submitted_at = NOW(),
          updated_at = NOW()
        WHERE startup_id = $1 AND doc_type = 'detailed_proposal'
@@ -696,6 +712,10 @@ exports.submitDocument = async (req, res) => {
       return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Only the innovator can submit documents.' } });
     }
 
+    if (!startup.is_competition_winner) {
+      return res.status(403).json({ success: false, error: { code: 'WINNERS_ONLY', message: 'Incubation document submission is available to competition winners only.' } });
+    }
+
     const docRow = await db.query(
       `SELECT * FROM incubation_documents WHERE startup_id = $1 AND doc_type = $2`,
       [startupId, docType]
@@ -709,8 +729,11 @@ exports.submitDocument = async (req, res) => {
       if (!doc.pdf_file_path) {
         return res.status(400).json({ success: false, error: { code: 'PDF_REQUIRED', message: 'Upload a proposal PDF before submission.' } });
       }
-      if (!doc.advisor_signed || !doc.innovator_signed) {
-        return res.status(400).json({ success: false, error: { code: 'SIGNATURES_REQUIRED', message: 'Both advisor and innovator must sign the Detailed Proposal before submission to mentor.' } });
+      if (!doc.innovator_signed) {
+        return res.status(400).json({ success: false, error: { code: 'SIGNATURE_REQUIRED', message: 'You must sign the proposal before it can be submitted.' } });
+      }
+      if (!doc.advisor_signed) {
+        return res.status(400).json({ success: false, error: { code: 'ADVISOR_APPROVAL_REQUIRED', message: 'The proposal must be approved and signed by your advisor first.' } });
       }
     }
 
@@ -724,8 +747,10 @@ exports.submitDocument = async (req, res) => {
       const services = Array.isArray(budgetData.services) ? budgetData.services : [];
       const totalMat = materials.reduce((s, r) => s + (parseFloat(r.total) || 0), 0);
       const totalSvc = services.reduce((s, r) => s + (parseFloat(r.cost) || 0), 0);
-      if (totalMat + totalSvc > 500000) {
-        return res.status(400).json({ success: false, error: { code: 'BUDGET_EXCEEDED', message: 'Budget exceeds 500,000 ETB limit. Please reduce your budget before submitting.' } });
+      const startupLimitRow = await db.query(`SELECT grant_total FROM startups WHERE id = $1`, [startupId]);
+      const grantLimit = parseFloat(startupLimitRow.rows[0]?.grant_total || 500000);
+      if (totalMat + totalSvc > grantLimit) {
+        return res.status(400).json({ success: false, error: { code: 'BUDGET_EXCEEDED', message: `Budget exceeds ${grantLimit.toLocaleString()} ETB limit set by the coordinator. Please reduce your budget before submitting.` } });
       }
     }
 
@@ -790,23 +815,24 @@ exports.signDocument = async (req, res) => {
 
     if (role === 'ADV') {
       if (docType === 'agreement_letter') {
-        // Advisor signing agreement_letter: look up mentor and auto-submit
-        const mentorRow = await db.query(
+        // Advisor signs — no longer auto-submits to mentor.
+        // All four parties (innovator, advisor, VP, UIL) sign in parallel after mentor generates.
+        updateClause = `advisor_signed = TRUE, advisor_signature_data = $3, updated_at = NOW()`;
+        params = [startupId, docType, signature_data || ''];
+      } else if (docType === 'detailed_proposal') {
+        // Advisor approving the proposal — auto-route directly to mentor (no innovator co-sign step).
+        const dpMentorRow = await db.query(
           `SELECT ma.mentor_id FROM mentor_assignments ma
            JOIN innovation_applications ia ON ia.id = ma.application_id
            JOIN startups s ON s.application_id = ia.id
            WHERE s.id = $1 AND ma.is_active = TRUE LIMIT 1`,
           [startupId]
         );
-        const mentorId = mentorRow.rows[0]?.mentor_id || null;
+        const dpMentorId = dpMentorRow.rows[0]?.mentor_id || null;
         updateClause = `advisor_signed = TRUE, advisor_signature_data = $3,
           status = 'sent_to_mentor', submitted_to = 'mentor',
           submitted_at = NOW(), mentor_id = $4, updated_at = NOW()`;
-        params = [startupId, docType, signature_data || '', mentorId];
-      } else if (docType === 'detailed_proposal') {
-        updateClause = `advisor_signed = TRUE, advisor_signature_data = $3,
-          status = 'advisor_approved', submitted_to = NULL, updated_at = NOW()`;
-        params = [startupId, docType, signature_data || ''];
+        params = [startupId, docType, signature_data || '', dpMentorId];
       } else {
         updateClause = `advisor_signed = TRUE, advisor_signature_data = $3, updated_at = NOW()`;
         params = [startupId, docType, signature_data || ''];
@@ -818,7 +844,11 @@ exports.signDocument = async (req, res) => {
       updateClause = `uil_signed = TRUE, uil_signature_data = $3, updated_at = NOW()`;
       params = [startupId, docType, signature_data || ''];
     } else {
-      updateClause = `innovator_signed = TRUE, innovator_signature_data = $3, updated_at = NOW()`;
+      // For detailed_proposal: lock in the original signed PDF path the first time the innovator signs.
+      const origClause = docType === 'detailed_proposal'
+        ? `, original_signed_pdf_file_path = COALESCE(original_signed_pdf_file_path, pdf_file_path)`
+        : '';
+      updateClause = `innovator_signed = TRUE, innovator_signature_data = $3${origClause}, updated_at = NOW()`;
       params = [startupId, docType, signature_data || ''];
     }
 
@@ -836,8 +866,21 @@ exports.signDocument = async (req, res) => {
 
     // ── Agreement Letter post-sign notifications ─────────────────────────────
     if (docType === 'agreement_letter') {
+      const signerLabels = { STU: 'Innovator', ADV: 'Advisor', VP: 'VP (VPRTT)', UIL: 'UIL Directorate' };
+      const signerLabel = signerLabels[role] || role;
+
+      // Notify mentor that this party has signed
+      if (updatedDoc.mentor_id) {
+        await createNotificationInternal(
+          updatedDoc.mentor_id, 'info',
+          `Agreement Letter Signed by ${signerLabel}`,
+          `The ${signerLabel} has signed the Agreement Letter for "${startup.name}".`,
+          '/dashboard/mentor?tab=documents'
+        );
+      }
+
+      // Notify advisor when innovator signs (so they know it's their turn)
       if (role === 'STU') {
-        // Innovator signed — notify advisor
         const advisorRow = await db.query(
           `SELECT ac.advisor_id FROM advisor_connections ac
            WHERE ac.startup_id = $1 AND ac.status = 'accepted' LIMIT 1`,
@@ -847,85 +890,54 @@ exports.signDocument = async (req, res) => {
           await createNotificationInternal(
             advisorRow.rows[0].advisor_id, 'info',
             'Agreement Letter Signed by Innovator',
-            `"${startup.name}" has signed the Agreement Letter. Please review and add your signature.`,
+            `"${startup.name}" has signed the Agreement Letter. Please add your signature.`,
             '/dashboard/advisor?tab=documents'
           );
         }
-      } else if (role === 'ADV') {
-        // Advisor signed — auto-submitted to mentor, notify mentor
-        if (updatedDoc.mentor_id) {
-          await createNotificationInternal(
-            updatedDoc.mentor_id, 'info',
-            'Agreement Letter Ready for Approval',
-            `"${startup.name}"'s Agreement Letter has been signed by both the innovator and advisor. Please review and approve.`,
-            '/dashboard/mentor?tab=documents'
-          );
-        }
-        // Also notify innovator that it was submitted
-        await createNotificationInternal(
-          startup.user_id, 'info',
-          'Agreement Letter Submitted to Mentor',
-          'Your advisor has signed the Agreement Letter. It has been automatically submitted to your mentor for approval.',
-          '/dashboard/innovator?tab=incubation'
-        );
-      } else if (role === 'VP' || role === 'UIL') {
-        // VP or UIL signed — check if both have now signed
-        if (updatedDoc.vp_signed && updatedDoc.uil_signed && updatedDoc.mentor_id) {
-          await createNotificationInternal(
-            updatedDoc.mentor_id, 'success',
-            'Agreement Letter Fully Executed',
-            `The Agreement Letter for "${startup.name}" has been signed by all parties (VP and UIL Directorate). You may now issue the Award Letter.`,
-            '/dashboard/mentor?tab=award-letters'
-          );
-          // Also notify innovator
-          await createNotificationInternal(
-            startup.user_id, 'success',
-            'Agreement Letter Fully Executed',
-            'The Agreement Letter has been signed by all parties. Your mentor will now issue the Award Letter.',
-            '/dashboard/innovator?tab=incubation'
-          );
-        }
       }
-    }
 
-    // ── Detailed Proposal post-sign notifications ────────────────────────────
-    if (role === 'ADV' && docType === 'detailed_proposal') {
-      await createNotificationInternal(
-        startup.user_id, 'info',
-        'Proposal Approved by Advisor',
-        'Your advisor has signed the Detailed Proposal. Please review and add your own signature, then submit to your mentor.',
-        '/dashboard/innovator?tab=incubation'
-      );
-    }
-
-    if (role === 'STU' && docType === 'detailed_proposal') {
-      const advisorRow = await db.query(
-        `SELECT ac.advisor_id FROM advisor_connections ac
-         WHERE ac.startup_id = $1 AND ac.status = 'accepted' LIMIT 1`,
+      // Check if all four parties have now signed → mark fully executed
+      const freshDoc = await db.query(
+        `SELECT innovator_signed, advisor_signed, vp_signed, uil_signed, mentor_id,
+                form_data, innovator_signature_data, advisor_signature_data,
+                vp_signature_data, uil_signature_data
+         FROM incubation_documents WHERE startup_id = $1 AND doc_type = 'agreement_letter'`,
         [startupId]
       );
-      if (advisorRow.rows.length > 0) {
-        await createNotificationInternal(
-          advisorRow.rows[0].advisor_id, 'info',
-          'Innovator Co-Signed the Proposal',
-          `"${startup.name}" has co-signed the Detailed Proposal and will submit it to the mentor shortly.`,
-          '/dashboard/advisor?tab=documents'
-        );
-      }
-    }
-
-    // ── Auto-generate signed agreement letter PDF (non-fatal) ───────────────
-    if (role === 'ADV' && docType === 'agreement_letter') {
-      try {
-        const docRow2 = await db.query(
-          `SELECT form_data, innovator_signature_data, advisor_signature_data
-           FROM incubation_documents WHERE startup_id = $1 AND doc_type = 'agreement_letter'`,
+      const fd = freshDoc.rows[0];
+      if (fd && fd.innovator_signed && fd.advisor_signed && fd.vp_signed && fd.uil_signed) {
+        await db.query(
+          `UPDATE incubation_documents SET
+             status = 'mentor_approved', approved_at = NOW(), updated_at = NOW()
+           WHERE startup_id = $1 AND doc_type = 'agreement_letter'`,
           [startupId]
         );
-        if (docRow2.rows.length > 0) {
-          const r = docRow2.rows[0];
+
+        // Notify mentor: fully executed
+        if (fd.mentor_id) {
+          await createNotificationInternal(
+            fd.mentor_id, 'success',
+            'Agreement Letter Fully Executed',
+            `The Agreement Letter for "${startup.name}" has been signed by all parties (Innovator, Advisor, VP, and UIL Directorate). You may now issue the Award Letter.`,
+            '/dashboard/mentor?tab=award-letters'
+          );
+        }
+
+        // Notify innovator: complete
+        await createNotificationInternal(
+          startup.user_id, 'success',
+          'Agreement Letter Fully Executed',
+          'All parties have signed your Agreement Letter. Your mentor will now issue the Award Letter.',
+          '/dashboard/innovator?tab=incubation'
+        );
+
+        // Auto-generate signed PDF with all four signatures (non-fatal)
+        try {
           const pdfBuf = await generateAgreementPdfBuffer(
-            r.form_data || {}, r.innovator_signature_data, r.advisor_signature_data, startup.name
+            fd.form_data || {},
+            fd.innovator_signature_data,
+            fd.advisor_signature_data,
+            startup.name
           );
           const filename = `${Date.now()}-agreement-${startupId}.pdf`;
           const relPath = `uploads/agreements/${filename}`;
@@ -937,10 +949,29 @@ exports.signDocument = async (req, res) => {
              WHERE startup_id = $3 AND doc_type = 'agreement_letter'`,
             [relPath, safeName, startupId]
           );
+        } catch (pdfErr) {
+          console.error('Auto-generate agreement PDF (non-fatal):', pdfErr);
         }
-      } catch (pdfErr) {
-        console.error('Auto-generate agreement PDF (non-fatal):', pdfErr);
       }
+    }
+
+    // ── Detailed Proposal post-sign notifications ────────────────────────────
+    if (role === 'ADV' && docType === 'detailed_proposal') {
+      // Advisor approved — notify mentor the proposal arrived and notify innovator it was auto-sent.
+      if (updatedDoc.mentor_id) {
+        await createNotificationInternal(
+          updatedDoc.mentor_id, 'info',
+          'Detailed Proposal Submitted for Review',
+          `"${startup.name}"'s Detailed Proposal has been approved by the advisor and submitted for your review.`,
+          '/dashboard/mentor?tab=documents'
+        );
+      }
+      await createNotificationInternal(
+        startup.user_id, 'success',
+        'Proposal Approved by Advisor',
+        'Your advisor has approved and signed the Detailed Proposal. It has been automatically submitted to your mentor for review.',
+        '/dashboard/innovator?tab=incubation'
+      );
     }
 
     res.json({ success: true, data: updatedDoc });
@@ -965,28 +996,20 @@ async function checkAndAdvanceStartup(startupId, startupName, startupUserId) {
   );
   if (parseInt(rows[0].cnt) < 3) return;
 
-  const advanced = await db.query(
-    `UPDATE startups
-     SET pipeline_stage = 5, pipeline_status = 'proposal_review', updated_at = NOW()
-     WHERE id = $1 AND pipeline_stage = 4
-     RETURNING id`,
-    [startupId]
-  );
-  if (advanced.rows.length === 0) return;
-
+  // All docs approved — notify innovator and coordinator; graduation is a manual coordinator action
   await createNotificationInternal(
     startupUserId, 'success',
-    "All Incubation Docs Approved — You've Advanced to Stage 5!",
-    `All 3 incubation documents for "${startupName}" have been approved. You've advanced to the Proposal & Budget Review stage.`,
-    '/dashboard/innovator'
+    'All Incubation Documents Approved!',
+    `All 3 incubation documents for "${startupName}" have been approved. You are now eligible for graduation — your coordinator will review and advance you.`,
+    '/dashboard/innovator?tab=incubation'
   );
 
   const coordRow = await db.query(`SELECT id FROM users WHERE role = 'CRD' LIMIT 1`);
   if (coordRow.rows.length > 0) {
     await createNotificationInternal(
       coordRow.rows[0].id, 'info',
-      'Startup Auto-Advanced to Proposal Review',
-      `"${startupName}" has had all 3 incubation documents approved and has been automatically advanced to Stage 5: Proposal & Budget Review.`,
+      'Startup Ready for Graduation',
+      `"${startupName}" has had all 3 incubation documents approved and is ready to be graduated. Review and advance them from the Pipeline tab.`,
       '/dashboard/coordinator?tab=incubation'
     );
   }
@@ -1167,22 +1190,6 @@ exports.reviewDocument = async (req, res) => {
       );
     }
 
-    // After mentor approves agreement_letter — notify all VP and UIL users to sign
-    if (doc.doc_type === 'agreement_letter' && dbStatus === 'mentor_approved' && startup) {
-      const vpUilUsers = await db.query(
-        `SELECT id, role FROM users WHERE role IN ('VP', 'UIL') AND is_active = TRUE`
-      );
-      for (const u of vpUilUsers.rows) {
-        const dashLink = u.role === 'VP' ? '/dashboard/vp?tab=agreements' : '/dashboard/uil?tab=agreements';
-        await createNotificationInternal(
-          u.id, 'info',
-          'Agreement Letter Requires Your Signature',
-          `The Agreement Letter for "${startup.name}" has been approved by the mentor and requires your signature.`,
-          dashLink
-        );
-      }
-    }
-
     // Auto-advance to Stage 5 once all 3 docs reach mentor_approved
     if (dbStatus === 'mentor_approved' && startup) {
       await checkAndAdvanceStartup(doc.startup_id, startup.name, startup.user_id);
@@ -1227,14 +1234,17 @@ exports.getPendingAgreementLetters = async (req, res) => {
     const role = req.user.role;
     const signedCol = role === 'VP' ? 'vp_signed' : 'uil_signed';
 
+    // Return agreement letters the mentor has generated (mentor_id IS NOT NULL)
+    // that this user has not yet signed, regardless of overall status.
     const result = await db.query(
       `SELECT d.*, s.name AS startup_name, s.id AS startup_id
        FROM incubation_documents d
        JOIN startups s ON s.id = d.startup_id
        WHERE d.doc_type = 'agreement_letter'
          AND d.${signedCol} = FALSE
-         AND d.status = 'mentor_approved'
-       ORDER BY d.approved_at DESC`
+         AND d.mentor_id IS NOT NULL
+         AND d.status NOT IN ('rejected')
+       ORDER BY d.submitted_at DESC NULLS LAST, d.updated_at DESC`
     );
     res.json({ success: true, data: result.rows });
   } catch (err) {
@@ -1266,6 +1276,170 @@ exports.getMentorReviewedDocs = async (req, res) => {
   } catch (err) {
     console.error('Get mentor reviewed docs error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch reviewed docs.' } });
+  }
+};
+
+/**
+ * GET /api/v1/incubation/documents/:startupId/agreement-letter/can-generate
+ * Mentor: check whether both proposal and budget_list are approved for a startup,
+ * and return the current agreement letter document (if any).
+ */
+exports.getMentorAgreementLetterStatus = async (req, res) => {
+  try {
+    const { startupId } = req.params;
+    const startup = await resolveStartup(req, startupId);
+    if (!startup) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Access denied.' } });
+    }
+
+    const docs = await db.query(
+      `SELECT doc_type, status, form_data FROM incubation_documents WHERE startup_id = $1`,
+      [startupId]
+    );
+    const docMap = {};
+    docs.rows.forEach(d => { docMap[d.doc_type] = d; });
+
+    const APPROVED_STATUSES = ['approved', 'mentor_approved'];
+    const proposalApproved = APPROVED_STATUSES.includes(docMap.detailed_proposal?.status);
+    const budgetApproved = APPROVED_STATUSES.includes(docMap.budget_list?.status);
+    const canGenerate = proposalApproved && budgetApproved;
+
+    res.json({
+      success: true,
+      data: {
+        can_generate: canGenerate,
+        proposal_approved: proposalApproved,
+        budget_approved: budgetApproved,
+        agreement_letter: docMap.agreement_letter || null,
+        startup_name: startup.name,
+      }
+    });
+  } catch (err) {
+    console.error('Mentor agreement status error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch status.' } });
+  }
+};
+
+/**
+ * POST /api/v1/incubation/documents/:startupId/agreement-letter/mentor-generate
+ * Mentor: save agreement letter form_data and mark it as sent to innovator for signing.
+ * Only allowed when both detailed_proposal and budget_list are approved.
+ */
+exports.mentorGenerateAgreementLetter = async (req, res) => {
+  try {
+    const { startupId } = req.params;
+    const { form_data } = req.body;
+
+    const startup = await resolveStartup(req, startupId);
+    if (!startup) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Access denied.' } });
+    }
+
+    const docs = await db.query(
+      `SELECT doc_type, status FROM incubation_documents WHERE startup_id = $1 AND doc_type IN ('detailed_proposal', 'budget_list')`,
+      [startupId]
+    );
+    const docMap = {};
+    docs.rows.forEach(d => { docMap[d.doc_type] = d; });
+    const APPROVED = ['approved', 'mentor_approved'];
+    if (!APPROVED.includes(docMap.detailed_proposal?.status) || !APPROVED.includes(docMap.budget_list?.status)) {
+      return res.status(400).json({ success: false, error: { code: 'NOT_READY', message: 'Both the Detailed Proposal and Budget List must be approved before generating the agreement letter.' } });
+    }
+
+    const mentorId = req.user.id;
+
+    const result = await db.query(
+      `INSERT INTO incubation_documents (startup_id, doc_type, form_data, status, mentor_id, submitted_at)
+       VALUES ($1, 'agreement_letter', $2, 'draft', $3, NOW())
+       ON CONFLICT (startup_id, doc_type) DO UPDATE SET
+         form_data = EXCLUDED.form_data,
+         status = 'draft',
+         mentor_id = EXCLUDED.mentor_id,
+         submitted_at = NOW(),
+         updated_at = NOW()
+       RETURNING *`,
+      [startupId, JSON.stringify(form_data || {}), mentorId]
+    );
+
+    const genMsg = `The Agreement Letter for "${startup.name}" has been prepared and requires your signature.`;
+
+    // Notify innovator
+    const innovatorRow = await db.query(
+      `SELECT u.id FROM users u JOIN startups s ON s.user_id = u.id WHERE s.id = $1`,
+      [startupId]
+    );
+    if (innovatorRow.rows.length > 0) {
+      await createNotificationInternal(
+        innovatorRow.rows[0].id, 'info',
+        'Agreement Letter Ready for Signing',
+        genMsg,
+        '/dashboard/innovator?tab=incubation'
+      );
+    }
+
+    // Notify advisor
+    const advisorRow = await db.query(
+      `SELECT ac.advisor_id FROM advisor_connections ac WHERE ac.startup_id = $1 AND ac.status = 'accepted' LIMIT 1`,
+      [startupId]
+    );
+    if (advisorRow.rows.length > 0) {
+      await createNotificationInternal(
+        advisorRow.rows[0].advisor_id, 'info',
+        'Agreement Letter Requires Your Signature',
+        genMsg,
+        '/dashboard/advisor?tab=documents'
+      );
+    }
+
+    // Notify all VP and UIL users
+    const vpUilUsers = await db.query(
+      `SELECT id, role FROM users WHERE role IN ('VP', 'UIL') AND is_active = TRUE`
+    );
+    for (const u of vpUilUsers.rows) {
+      const dashLink = u.role === 'VP' ? '/dashboard/vp?tab=agreements' : '/dashboard/uil?tab=agreements';
+      await createNotificationInternal(
+        u.id, 'info',
+        'Agreement Letter Requires Your Signature',
+        genMsg,
+        dashLink
+      );
+    }
+
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Mentor generate agreement error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to generate agreement letter.' } });
+  }
+};
+
+/**
+ * GET /api/v1/incubation/mentor-agreement-startups
+ * Mentor: list all assigned startups with their proposal/budget approval state
+ * so the mentor knows which ones are ready for agreement letter generation.
+ */
+exports.getMentorAgreementStartups = async (req, res) => {
+  try {
+    const mentorId = req.user.id;
+    const result = await db.query(
+      `SELECT
+         s.id AS startup_id,
+         s.name AS startup_name,
+         u.full_name AS innovator_name,
+         MAX(CASE WHEN d.doc_type = 'detailed_proposal' THEN d.status END) AS proposal_status,
+         MAX(CASE WHEN d.doc_type = 'budget_list'       THEN d.status END) AS budget_status,
+         MAX(CASE WHEN d.doc_type = 'agreement_letter'  THEN d.status END) AS agreement_status,
+         MAX(CASE WHEN d.doc_type = 'agreement_letter'  THEN d.form_data::text END) AS agreement_form_data
+       FROM startups s
+       JOIN users u ON u.id = s.user_id
+       JOIN mentor_assignments ma ON ma.application_id = s.application_id AND ma.mentor_id = $1 AND ma.is_active = TRUE
+       LEFT JOIN incubation_documents d ON d.startup_id = s.id
+       GROUP BY s.id, s.name, u.full_name`,
+      [mentorId]
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('getMentorAgreementStartups error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch startups.' } });
   }
 };
 

@@ -9,10 +9,15 @@ router.use(authMiddleware);
 router.get('/me', userController.getMe);
 router.put('/me', userController.updateMe);
 
-// User Management (Admin only)
-router.get('/', roleGuard(['CRD', 'UIL', 'VP', 'PRES']), userController.getAllUsers);
-router.post('/', roleGuard(['CRD', 'UIL', 'VP', 'PRES']), userController.createUser);
-router.put('/:id', roleGuard(['CRD', 'UIL', 'VP', 'PRES']), userController.updateUser);
+// Competition self-service for innovators
+router.get('/competitions', userController.getOpenCompetitions);
+router.post('/competitions/:id/register', userController.registerForCompetition);
+router.delete('/competitions/:id/register', userController.unregisterFromCompetition);
+
+// User Management — coordinator only
+router.get('/', roleGuard(['CRD']), userController.getAllUsers);
+router.post('/', roleGuard(['CRD']), userController.createUser);
+router.put('/:id', roleGuard(['CRD']), userController.updateUser);
 
 // Example Coordinator only route
 router.get('/admin-dashboard', roleGuard(['CRD']), (req, res) => {

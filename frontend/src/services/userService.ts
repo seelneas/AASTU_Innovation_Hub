@@ -1,5 +1,5 @@
 import api from '@/lib/api';
-import type { User, UserRole } from '@/types';
+import type { User, UserRole, AuditLog } from '@/types';
 import { ROLE_MAP, REVERSE_ROLE_MAP } from '@/types';
 
 // Interface for backend user representation
@@ -37,19 +37,47 @@ export const userService = {
     return response.data.data.map(mapBackendUserToUser);
   },
 
+  async getAdminUsers(): Promise<User[]> {
+    const response = await api.get('/admin/users');
+    return response.data.data.map(mapBackendUserToUser);
+  },
+
   async updateMe(data: { full_name?: string; phone?: string }): Promise<User> {
     const response = await api.put('/users/me', data);
     return mapBackendUserToUser(response.data.data);
   },
 
-  async createUser(userData: Partial<User> & { password?: string }): Promise<User> {
+  async createUser(userData: Partial<User>): Promise<{ user: User; temporaryPassword: string }> {
     const payload = {
-      ...userData,
       full_name: userData.name,
-      role: userData.role ? REVERSE_ROLE_MAP[userData.role] : 'STU'
+      email: userData.email,
+      role: userData.role ? REVERSE_ROLE_MAP[userData.role] : undefined,
+      college: userData.college,
+      department: userData.department,
+      phone: userData.phone,
     };
     const response = await api.post('/users', payload);
+    return {
+      user: mapBackendUserToUser(response.data.data),
+      temporaryPassword: response.data.data.temporary_password as string,
+    };
+  },
+
+  async changeUserRole(id: string, role: UserRole): Promise<User> {
+    const response = await api.patch(`/admin/users/${id}/role`, {
+      role: REVERSE_ROLE_MAP[role]
+    });
     return mapBackendUserToUser(response.data.data);
+  },
+
+  async getAuditLogs(params?: {
+    page?: number;
+    limit?: number;
+    action?: string;
+    target_user_id?: string;
+  }): Promise<{ data: AuditLog[]; meta: { total: number; page: number; limit: number } }> {
+    const response = await api.get('/admin/audit-logs', { params });
+    return response.data;
   },
 
   async updateUser(id: string, data: {

@@ -1,14 +1,14 @@
-import { useState, useEffect, useRef } from 'react';
-import { FileText, Plus, Trash2, Download, Save, Send, Loader2, CheckCircle2, ExternalLink } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { FileText, Plus, Trash2, Download, Save, Send, Loader2, CheckCircle2, ExternalLink, Clock } from 'lucide-react';
 import { ScrollToSign, DocStatusBadge } from './ScrollToSign';
 import { AgreementLetterTemplate } from './DocumentTemplates';
 import { PdfProposalViewer } from './PdfProposalViewer';
-import { saveDocument, submitDocument, signDocument, uploadAgreementPdf, fetchPdfBlobUrl } from '@/services/incubationDocService';
+import { saveDocument, submitDocument, signDocument, fetchPdfBlobUrl } from '@/services/incubationDocService';
 import type { IncubationDocument, DocType } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/lib/utils';
 import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+
 
 const DOC_LABELS: Record<DocType, string> = {
   detailed_proposal: 'Detailed Proposal',
@@ -18,7 +18,7 @@ const DOC_LABELS: Record<DocType, string> = {
 
 // ── Agreement Letter form (dynamic fields only) ────────────────────────────────
 
-function AgreementForm({ data, onChange }: { data: Record<string, unknown>; onChange: (k: string, v: unknown) => void }) {
+export function AgreementForm({ data, onChange }: { data: Record<string, unknown>; onChange: (k: string, v: unknown) => void }) {
   const coInnovators: string[] = Array.isArray(data.co_innovators) ? data.co_innovators as string[] : [];
 
   const addCoInnovator = () => onChange('co_innovators', [...coInnovators, '']);
@@ -457,9 +457,10 @@ interface Props {
   documents: IncubationDocument[];
   onRefresh: () => void;
   readonly?: boolean;
+  grantTotal?: number;
 }
 
-export function IncubationDocumentForm({ startupId, documents, onRefresh, readonly }: Props) {
+export function IncubationDocumentForm({ startupId, documents, onRefresh, readonly, grantTotal = 500000 }: Props) {
   const { user } = useAuth();
   const [activeDoc, setActiveDoc] = useState<DocType>('detailed_proposal');
   const [formData, setFormData] = useState<Record<string, unknown>>({});
@@ -467,7 +468,6 @@ export function IncubationDocumentForm({ startupId, documents, onRefresh, readon
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [agreementBlobUrl, setAgreementBlobUrl] = useState<string | null>(null);
-  const docPreviewRef = useRef<HTMLDivElement>(null);
 
   const doc = documents.find(d => d.doc_type === activeDoc);
   const agreementDoc = documents.find(d => d.doc_type === 'agreement_letter');
@@ -500,40 +500,6 @@ export function IncubationDocumentForm({ startupId, documents, onRefresh, readon
     setSaving(true); setError('');
     try {
       await saveDocument(startupId, activeDoc, formData);
-
-      // For agreement_letter: capture the rendered preview as PDF and upload so
-      // advisors, mentor, VP, and UIL all see the exact filled-in version.
-      if (activeDoc === 'agreement_letter' && docPreviewRef.current) {
-        try {
-          const canvas = await html2canvas(docPreviewRef.current, {
-            scale: 2,
-            useCORS: true,
-            logging: false,
-          });
-          const pdf = new jsPDF('p', 'mm', 'a4');
-          const pageW = pdf.internal.pageSize.getWidth();
-          const pageH = pdf.internal.pageSize.getHeight();
-          const imgW = pageW;
-          const imgH = (canvas.height * imgW) / canvas.width;
-          let heightLeft = imgH;
-          let position = 0;
-          pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, position, imgW, imgH);
-          heightLeft -= pageH;
-          while (heightLeft > 0) {
-            position -= pageH;
-            pdf.addPage();
-            pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, position, imgW, imgH);
-            heightLeft -= pageH;
-          }
-          const blob = pdf.output('blob');
-          const file = new File([blob], 'agreement_letter.pdf', { type: 'application/pdf' });
-          await uploadAgreementPdf(startupId, file);
-        } catch (pdfErr) {
-          // PDF generation failure is non-fatal — form data is already saved
-          console.warn('Agreement PDF generation failed:', pdfErr);
-        }
-      }
-
       onRefresh();
     } catch (e: unknown) {
       setError((e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || 'Failed to save.');
@@ -548,8 +514,8 @@ export function IncubationDocumentForm({ startupId, documents, onRefresh, readon
       const services  = (formData.services  as ServiceRow[]) || [];
       const totalMat = materials.reduce((s, r) => s + (parseFloat(r.total) || 0), 0);
       const totalSvc = services.reduce((s, r) => s + (parseFloat(r.cost) || 0), 0);
-      if (totalMat + totalSvc > 500000) {
-        setError('Budget exceeds 500,000 ETB limit. Please reduce your budget before submitting.');
+      if (totalMat + totalSvc > grantTotal) {
+        setError(`Budget exceeds ${grantTotal.toLocaleString()} ETB limit. Please reduce your budget before submitting.`);
         return;
       }
     }
@@ -574,184 +540,91 @@ export function IncubationDocumentForm({ startupId, documents, onRefresh, readon
     }
   };
 
-  // Agreement letter: innovator can only edit before they've signed
-  const canEditAgreementForm = isInnovator
-    && (doc?.status === 'draft' || doc?.status === 'revision_requested')
-    && !doc?.innovator_signed;
 
   const agreementContent = <AgreementLetterTemplate data={formData} />;
 
-  // Step-based signing section for agreement letters
+  // Four-signatory agreement workflow — shown after mentor generates the letter
   const renderAgreementWorkflowSection = () => {
-    if (!doc) return null;
+    if (!doc || !doc.mentor_id) return null;
+
     const { status, innovator_signed, advisor_signed, vp_signed, uil_signed } = doc;
-    const inDraft = status === 'draft' || status === 'revision_requested';
-    const allSigned = vp_signed && uil_signed;
+    const allSigned = innovator_signed && advisor_signed && vp_signed && uil_signed;
+    const signatories = [
+      { key: 'innovator', label: 'Innovator',       signed: innovator_signed, sigData: doc.innovator_signature_data, canSign: isInnovator && !innovator_signed },
+      { key: 'advisor',   label: 'Advisor',          signed: advisor_signed,   sigData: doc.advisor_signature_data,   canSign: isAdvisor  && !advisor_signed  },
+      { key: 'vp',        label: 'VP (VPRTT)',       signed: vp_signed,        sigData: doc.vp_signature_data,        canSign: false },
+      { key: 'uil',       label: 'UIL Directorate',  signed: uil_signed,       sigData: doc.uil_signature_data,       canSign: false },
+    ] as { key: string; label: string; signed: boolean; sigData: string | null | undefined; canSign: boolean }[];
 
-    // ── Step 1: Innovator signs ──
-    if (isInnovator && inDraft && !innovator_signed) {
-      return (
-        <div className="space-y-3 pt-4 border-t border-border">
-          <h4 className="text-sm font-bold text-foreground">Step 1 of 4 — Your Signature</h4>
-          <p className="text-xs text-muted-foreground">Review the document above then sign below. Once signed it goes to your advisor.</p>
-          <ScrollToSign
-            documentContent={agreementContent}
-            signerLabel="Sign as Innovator"
-            existingSignature={doc.innovator_signature_data}
-            onSign={handleSign}
-            disabled={!!innovator_signed}
-          />
-        </div>
-      );
-    }
+    const signedCount = signatories.filter(s => s.signed).length;
+    const myEntry = signatories.find(s => s.canSign);
 
-    // ── Innovator waiting for advisor ──
-    if (isInnovator && inDraft && innovator_signed && !advisor_signed) {
-      return (
-        <div className="pt-4 border-t border-border space-y-3">
-          <div className="flex items-center gap-3 p-4 bg-blue-50 border border-blue-200 rounded-xl">
-            <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse flex-shrink-0" />
-            <div>
-              <p className="text-sm font-semibold text-blue-800">Step 2 of 4 — Waiting for Advisor Signature</p>
-              <p className="text-xs text-blue-600 mt-0.5">Your signature is recorded. Your advisor will review and sign next.</p>
-            </div>
-          </div>
-          {doc.innovator_signature_data && (
-            <div>
-              <p className="text-xs font-semibold text-muted-foreground mb-1">Your Signature</p>
-              <img src={doc.innovator_signature_data} alt="Innovator signature" className="h-12 object-contain border border-border rounded bg-white p-1" />
-            </div>
-          )}
-        </div>
-      );
-    }
+    return (
+      <div className="space-y-4 pt-4 border-t border-border">
 
-    // ── Advisor signs (shown in advisor's view when innovator has signed) ──
-    if (isAdvisor && inDraft && innovator_signed && !advisor_signed) {
-      return (
-        <div className="space-y-3 pt-4 border-t border-border">
-          <h4 className="text-sm font-bold text-foreground">Step 2 of 4 — Advisor Signature</h4>
-          <p className="text-xs text-muted-foreground">
-            The innovator has signed. Sign below to automatically submit the agreement to the mentor.
-          </p>
-          <div className="flex items-center gap-2 px-3 py-2 bg-green-50 border border-green-200 rounded-xl text-xs text-green-700">
-            <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" /> Innovator has signed
-            {doc.innovator_signature_data && (
-              <img src={doc.innovator_signature_data} alt="Innovator sig" className="ml-2 h-7 object-contain border border-green-200 rounded bg-white px-1" />
-            )}
-          </div>
-          <ScrollToSign
-            documentContent={agreementContent}
-            signerLabel="Sign as Advisor"
-            existingSignature={doc.advisor_signature_data}
-            onSign={handleSign}
-            disabled={!!advisor_signed}
-          />
-        </div>
-      );
-    }
-
-    // ── Advisor view when innovator hasn't signed yet ──
-    if (isAdvisor && inDraft && !innovator_signed) {
-      return (
-        <div className="pt-4 border-t border-border">
-          <div className="flex items-center gap-3 p-4 bg-secondary/30 border border-border rounded-xl">
-            <div className="w-2 h-2 rounded-full bg-muted-foreground flex-shrink-0" />
-            <p className="text-sm text-muted-foreground">Waiting for the innovator to sign first.</p>
-          </div>
-        </div>
-      );
-    }
-
-    // ── Sent to mentor ──
-    if (status === 'sent_to_mentor') {
-      return (
-        <div className="pt-4 border-t border-border space-y-3">
-          <div className="flex items-center gap-3 p-4 bg-amber-50 border border-amber-200 rounded-xl">
-            <div className="w-2 h-2 rounded-full bg-amber-500 animate-pulse flex-shrink-0" />
-            <div>
-              <p className="text-sm font-semibold text-amber-800">Step 3 of 4 — Awaiting Mentor Approval</p>
-              <p className="text-xs text-amber-600 mt-0.5">Innovator and advisor have signed. The mentor will review and approve.</p>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {[
-              { label: 'Innovator', data: doc.innovator_signature_data },
-              { label: 'Advisor', data: doc.advisor_signature_data },
-            ].filter(s => s.data).map(({ label, data }) => (
-              <div key={label}>
-                <p className="text-xs font-semibold text-muted-foreground mb-1">{label} Signature</p>
-                <img src={data!} alt={`${label} signature`} className="h-12 object-contain border border-border rounded bg-white p-1" />
-              </div>
-            ))}
-          </div>
-        </div>
-      );
-    }
-
-    // ── Mentor approved — waiting for VP + UIL ──
-    if (status === 'mentor_approved' && !allSigned) {
-      return (
-        <div className="pt-4 border-t border-border space-y-3">
-          <div className="flex items-center gap-3 p-4 bg-purple-50 border border-purple-200 rounded-xl">
-            <div className="w-2 h-2 rounded-full bg-purple-500 animate-pulse flex-shrink-0" />
-            <div>
-              <p className="text-sm font-semibold text-purple-800">Step 4 of 4 — Awaiting VP & UIL Signatures</p>
-              <p className="text-xs text-purple-600 mt-0.5">Mentor approved. The VP and UIL Directorate must now sign.</p>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {([
-              { label: 'Innovator', data: doc.innovator_signature_data },
-              { label: 'Advisor', data: doc.advisor_signature_data },
-            ] as { label: string; data: string | null | undefined }[]).filter(s => s.data).map(({ label, data }) => (
-              <div key={label}>
-                <p className="text-xs font-semibold text-muted-foreground mb-1">{label}</p>
-                <img src={data!} alt={`${label} signature`} className="h-12 object-contain border border-border rounded bg-white p-1" />
-              </div>
-            ))}
-            <div className={cn('p-3 rounded-xl border text-xs', vp_signed ? 'border-green-200 bg-green-50 text-green-700' : 'border-border text-muted-foreground')}>
-              {vp_signed ? '✓ VP (VPRTT) has signed' : '⏳ VP (VPRTT) — pending'}
-              {doc.vp_signature_data && <img src={doc.vp_signature_data} alt="VP sig" className="mt-2 h-9 object-contain border border-green-200 rounded bg-white" />}
-            </div>
-            <div className={cn('p-3 rounded-xl border text-xs', uil_signed ? 'border-green-200 bg-green-50 text-green-700' : 'border-border text-muted-foreground')}>
-              {uil_signed ? '✓ UIL Directorate has signed' : '⏳ UIL Directorate — pending'}
-              {doc.uil_signature_data && <img src={doc.uil_signature_data} alt="UIL sig" className="mt-2 h-9 object-contain border border-green-200 rounded bg-white" />}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    // ── Fully executed ──
-    if (status === 'mentor_approved' && allSigned) {
-      return (
-        <div className="pt-4 border-t border-border space-y-3">
+        {/* Completion banner */}
+        {allSigned ? (
           <div className="flex items-center gap-3 p-4 bg-green-50 border border-green-200 rounded-xl">
             <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0" />
             <div>
               <p className="text-sm font-semibold text-green-800">Agreement Letter Fully Executed</p>
-              <p className="text-xs text-green-600 mt-0.5">All parties have signed. The mentor will now issue the Award Letter.</p>
+              <p className="text-xs text-green-600 mt-0.5">All four parties have signed. The mentor will now issue the Award Letter.</p>
             </div>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {([
-              { label: 'Innovator',       data: doc.innovator_signature_data },
-              { label: 'Advisor',         data: doc.advisor_signature_data },
-              { label: 'VP (VPRTT)',      data: doc.vp_signature_data },
-              { label: 'UIL Directorate', data: doc.uil_signature_data },
-            ] as { label: string; data: string | null | undefined }[]).filter(s => s.data).map(({ label, data }) => (
-              <div key={label}>
-                <p className="text-xs font-semibold text-muted-foreground mb-1">{label}</p>
-                <img src={data!} alt={`${label} signature`} className="h-12 object-contain border border-border rounded bg-white p-1" />
+        ) : (
+          <div className="flex items-center gap-3 p-4 bg-blue-50 border border-blue-200 rounded-xl">
+            <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse flex-shrink-0" />
+            <div className="flex-1">
+              <p className="text-sm font-semibold text-blue-800">Awaiting Signatures — {signedCount} of 4 signed</p>
+              <div className="mt-2 h-1.5 bg-blue-100 rounded-full overflow-hidden">
+                <div className="h-full bg-blue-500 rounded-full transition-all" style={{ width: `${(signedCount / 4) * 100}%` }} />
               </div>
-            ))}
+            </div>
           </div>
-        </div>
-      );
-    }
+        )}
 
-    return null;
+        {/* Four signatory status cards */}
+        <div className="grid grid-cols-2 gap-3">
+          {signatories.map(({ key, label, signed, sigData }) => (
+            <div
+              key={key}
+              className={cn(
+                'p-3 rounded-xl border text-xs',
+                signed ? 'border-green-200 bg-green-50' : 'border-border bg-card'
+              )}
+            >
+              <div className="flex items-center gap-1.5 mb-1">
+                {signed
+                  ? <CheckCircle2 className="w-3.5 h-3.5 text-green-600 flex-shrink-0" />
+                  : <div className="w-3.5 h-3.5 rounded-full border-2 border-muted-foreground/40 flex-shrink-0" />
+                }
+                <span className={cn('font-semibold', signed ? 'text-green-700' : 'text-muted-foreground')}>{label}</span>
+              </div>
+              {signed && sigData && (
+                <img src={sigData} alt={`${label} signature`} className="mt-1 h-9 object-contain border border-green-200 rounded bg-white w-full" />
+              )}
+              {!signed && <p className="text-muted-foreground/70">Pending</p>}
+            </div>
+          ))}
+        </div>
+
+        {/* Sign button for current user (innovator or advisor only — VP/UIL use their own dashboards) */}
+        {myEntry && status !== 'mentor_approved' && (
+          <div className="space-y-2">
+            <p className="text-xs text-muted-foreground">
+              Review the agreement document above, then add your signature below.
+            </p>
+            <ScrollToSign
+              documentContent={agreementContent}
+              signerLabel={`Sign as ${myEntry.label}`}
+              existingSignature={myEntry.sigData}
+              onSign={handleSign}
+              disabled={myEntry.signed}
+            />
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -812,77 +685,57 @@ export function IncubationDocumentForm({ startupId, documents, onRefresh, readon
         {/* ── Agreement Letter ── */}
         {activeDoc === 'agreement_letter' && (
           <div className="space-y-6">
-            {/* Editable fields only while innovator hasn't signed yet */}
-            {canEditAgreementForm && <AgreementForm data={formData} onChange={handleFieldChange} />}
-
-            {/* Document preview: live HTML while editing; stored PDF once generated */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  {canEditAgreementForm ? 'Live Document Preview' : 'Agreement Document'}
-                </p>
-                {!canEditAgreementForm && agreementBlobUrl && (
-                  <a
-                    href={agreementBlobUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
-                  >
-                    <ExternalLink className="w-3 h-3" /> Open PDF
-                  </a>
-                )}
-              </div>
-
-              {/* While editing: show scrollable HTML preview the innovator can see updating live */}
-              {canEditAgreementForm && (
-                <div
-                  ref={docPreviewRef}
-                  className="rounded-xl border border-border bg-white p-4 text-sm overflow-y-auto max-h-96"
-                >
-                  <AgreementLetterTemplate data={formData} />
+            {!doc?.mentor_id ? (
+              /* Mentor hasn't generated the letter yet */
+              <div className="flex items-center gap-4 p-5 bg-secondary/30 border border-border rounded-xl">
+                <Clock className="w-6 h-6 text-muted-foreground flex-shrink-0" />
+                <div>
+                  <p className="text-sm font-semibold text-foreground">Awaiting Mentor</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    The Agreement Letter will be prepared by your mentor once both the Detailed Proposal and Budget List are approved. You will be notified when it is ready to sign.
+                  </p>
                 </div>
-              )}
+              </div>
+            ) : (
+              <>
+                {/* Document — stored PDF or HTML fallback */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Agreement Document</p>
+                    {agreementBlobUrl && (
+                      <a
+                        href={agreementBlobUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
+                      >
+                        <ExternalLink className="w-3 h-3" /> Open PDF
+                      </a>
+                    )}
+                  </div>
 
-              {/* After PDF is generated: show embedded PDF so all parties see the exact saved version */}
-              {!canEditAgreementForm && doc?.pdf_file_path && (
-                agreementBlobUrl
-                  ? <iframe
-                      src={agreementBlobUrl}
-                      title="Agreement Letter PDF"
-                      className="w-full rounded-xl border border-border"
-                      style={{ height: '520px' }}
-                    />
-                  : <div className="flex items-center justify-center h-24 text-xs text-muted-foreground gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin" /> Loading PDF…
+                  {doc?.pdf_file_path ? (
+                    agreementBlobUrl
+                      ? <iframe
+                          src={agreementBlobUrl}
+                          title="Agreement Letter PDF"
+                          className="w-full rounded-xl border border-border"
+                          style={{ height: '520px' }}
+                        />
+                      : <div className="flex items-center justify-center h-24 text-xs text-muted-foreground gap-2">
+                          <Loader2 className="w-4 h-4 animate-spin" /> Loading PDF…
+                        </div>
+                  ) : (
+                    <div className="rounded-xl border border-border bg-white p-4 text-sm overflow-y-auto max-h-96">
+                      <AgreementLetterTemplate data={doc?.form_data || {}} />
                     </div>
-              )}
-
-              {/* Fallback HTML view when no PDF yet (e.g. advisor viewing before innovator saved) */}
-              {!canEditAgreementForm && !doc?.pdf_file_path && (
-                <div className="rounded-xl border border-border bg-white p-4 text-sm overflow-y-auto max-h-96">
-                  <AgreementLetterTemplate data={doc?.form_data || {}} />
+                  )}
                 </div>
-              )}
-            </div>
 
-            {/* Save draft button — only while form is still editable */}
-            {canEditAgreementForm && (
-              <div className="flex gap-3 pt-2 border-t border-border">
-                <button onClick={handleSave} disabled={saving}
-                  className="flex items-center gap-2 px-4 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition disabled:opacity-40">
-                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                  {saving ? 'Saving & Generating PDF…' : 'Save Draft'}
-                </button>
-                {doc?.pdf_file_path && (
-                  <span className="flex items-center gap-1 text-xs text-green-600 font-medium self-center">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> PDF saved
-                  </span>
-                )}
-              </div>
+                {/* Four-signatory workflow */}
+                {renderAgreementWorkflowSection()}
+              </>
             )}
-
-            {/* Step-based workflow signing section */}
-            {renderAgreementWorkflowSection()}
           </div>
         )}
 

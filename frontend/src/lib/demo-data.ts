@@ -1,4 +1,4 @@
-import type { User, Startup, Notification, Competition, BudgetRequest, ProfitReport, Assessment, Meeting, Document, Deadline, IndustryPartner, Testimonial } from '@/types';
+import type { User, Startup, Notification, Competition, BudgetRequest, ProfitReport, Assessment, Meeting, Deadline, IndustryPartner, Testimonial } from '@/types';
 
 export const demoUser: User = {
   id: '1',
@@ -19,18 +19,19 @@ export const roleUsers: Record<string, User> = {
   advisor: { ...demoUser, role: 'advisor', name: 'Prof. Hiowt Lemma', department: 'Business School' },
   uil: { ...demoUser, role: 'uil', name: 'Mrs. Bethlehem Girma', department: 'UIL Office' },
   vp: { ...demoUser, role: 'vp', name: 'Dr. Mekonnen Tesfaye', department: 'VP Academic' },
-  president: { ...demoUser, role: 'president', name: 'Prof. Dereje Wolde', department: 'President Office' }
+  president: { ...demoUser, role: 'president', name: 'Prof. Dereje Wolde', department: 'President Office' },
+  investor: { ...demoUser, role: 'investor', name: 'Meseret Alemu', department: 'GreenVest PLC' }
 };
 
 export const startups: Startup[] = [
   { id: '1', name: 'AgriTech Solutions', founder_name: 'Abebe Tadesse', email: null, pipeline_stage: 3, pipeline_status: 'competition_ready', is_competition_winner: false, department: 'Software Engineering', advisor_id: '3', advisor_name: null, budget_requested: 45000, budget_approved: 35000, profit_share_total: 0, notes: 'Smart irrigation system for smallholder farmers', created_at: '2025-04-28', updated_at: '2025-04-28', record_type: 'startup' },
-  { id: '2', name: 'MediConnect', founder_name: 'Hiwot Girma', email: null, pipeline_stage: 5, pipeline_status: 'business', is_competition_winner: true, department: 'Biotechnology', advisor_id: '3', advisor_name: null, budget_requested: 120000, budget_approved: 100000, profit_share_total: 45000, notes: 'Telemedicine platform for rural healthcare', created_at: '2025-04-25', updated_at: '2025-04-25', record_type: 'startup' },
+  { id: '2', name: 'MediConnect', founder_name: 'Hiwot Girma', email: null, pipeline_stage: 4, pipeline_status: 'incubating', is_competition_winner: true, department: 'Biotechnology', advisor_id: '3', advisor_name: null, budget_requested: 120000, budget_approved: 100000, profit_share_total: 45000, notes: 'Telemedicine platform for rural healthcare', created_at: '2025-04-25', updated_at: '2025-04-25', record_type: 'startup' },
   { id: '3', name: 'GreenBuild', founder_name: 'Dawit Mekonnen', email: null, pipeline_stage: 2, pipeline_status: 'prototyping', is_competition_winner: false, department: 'Architecture', advisor_id: '4', advisor_name: null, budget_requested: 25000, budget_approved: 0, profit_share_total: 0, notes: 'Sustainable building materials from local waste', created_at: '2025-04-20', updated_at: '2025-04-20', record_type: 'startup' },
-  { id: '4', name: 'PowerGrid AI', founder_name: 'Selam Alemu', email: null, pipeline_stage: 6, pipeline_status: 'business', is_competition_winner: true, department: 'Electrical Engineering', advisor_id: '4', advisor_name: null, budget_requested: 85000, budget_approved: 75000, profit_share_total: 78000, notes: 'AI-powered energy distribution optimization', created_at: '2025-04-29', updated_at: '2025-04-29', record_type: 'startup' },
+  { id: '4', name: 'PowerGrid AI', founder_name: 'Selam Alemu', email: null, pipeline_stage: 4, pipeline_status: 'incubating', is_competition_winner: true, department: 'Electrical Engineering', advisor_id: '4', advisor_name: null, budget_requested: 85000, budget_approved: 75000, profit_share_total: 78000, notes: 'AI-powered energy distribution optimization', created_at: '2025-04-29', updated_at: '2025-04-29', record_type: 'startup' },
   { id: '5', name: 'EduSpark', founder_name: 'Yonas Bekele', email: null, pipeline_stage: 1, pipeline_status: 'under_review', is_competition_winner: false, department: 'Software Engineering', advisor_id: '5', advisor_name: null, budget_requested: 0, budget_approved: 0, profit_share_total: 0, notes: 'Gamified STEM learning platform for K-12', created_at: '2025-04-18', updated_at: '2025-04-18', record_type: 'startup' },
   { id: '6', name: 'Waste2Wealth', founder_name: 'Tigist Haile', email: null, pipeline_stage: 4, pipeline_status: 'incubating', is_competition_winner: true, department: 'Civil Engineering', advisor_id: '5', advisor_name: null, budget_requested: 150000, budget_approved: 120000, profit_share_total: 0, notes: 'Municipal waste processing and recycling', created_at: '2025-04-22', updated_at: '2025-04-22', record_type: 'startup' },
   { id: '7', name: 'FarmData', founder_name: 'Kebede Asfaw', email: null, pipeline_stage: 0, pipeline_status: 'submitted', is_competition_winner: false, department: 'Mechanical Engineering', advisor_id: null, advisor_name: null, budget_requested: 0, budget_approved: 0, profit_share_total: 0, notes: 'IoT sensors for farm monitoring', created_at: '2025-04-15', updated_at: '2025-04-15', record_type: 'startup' },
-  { id: '8', name: 'CraftHub', founder_name: 'Meron Teshome', email: null, pipeline_stage: 7, pipeline_status: 'graduated', is_competition_winner: true, department: 'Architecture', advisor_id: '6', advisor_name: null, budget_requested: 60000, budget_approved: 50000, profit_share_total: 120000, notes: 'Digital marketplace for Ethiopian artisans', created_at: '2025-04-10', updated_at: '2025-04-10', record_type: 'startup' },
+  { id: '8', name: 'CraftHub', founder_name: 'Meron Teshome', email: null, pipeline_stage: 5, pipeline_status: 'graduated', is_competition_winner: true, department: 'Architecture', advisor_id: '6', advisor_name: null, budget_requested: 60000, budget_approved: 50000, profit_share_total: 120000, notes: 'Digital marketplace for Ethiopian artisans', created_at: '2025-04-10', updated_at: '2025-04-10', record_type: 'startup' },
   { id: '9', name: 'SolarCharge', founder_name: 'Bereket Alemayehu', email: null, pipeline_stage: 3, pipeline_status: 'competition_ready', is_competition_winner: false, department: 'Electrical Engineering', advisor_id: '6', advisor_name: null, budget_requested: 55000, budget_approved: 45000, profit_share_total: 0, notes: 'Portable solar charging stations', created_at: '2025-04-26', updated_at: '2025-04-26', record_type: 'startup' },
   { id: '10', name: 'HealthBot', founder_name: 'Lidya Tadesse', email: null, pipeline_stage: 2, pipeline_status: 'under_review', is_competition_winner: false, department: 'Biotechnology', advisor_id: '7', advisor_name: null, budget_requested: 35000, budget_approved: 0, profit_share_total: 0, notes: 'AI health assistant for symptom checking', created_at: '2025-04-05', updated_at: '2025-04-05', record_type: 'startup' }
 ];
@@ -54,23 +55,9 @@ export const competitions: Competition[] = [
   { id: '5', name: 'GreenTech Competition', description: null, date: '2025-02-15', max_winners: 6, participant_count: 15, winner_count: 6, winners_selected: true, status: 'completed', created_by: '1', participants: [], created_at: '2025-01-01', updated_at: '2025-02-15' }
 ];
 
-export const budgetRequests: BudgetRequest[] = [
-  { id: '1', amount: 45000, category: 'Equipment & Prototyping', description: 'AgriTech Solutions — Recommended', status: 'approved', requested_at: '2025-04-20', coordinator_forwarded_at: null },
-  { id: '2', amount: 120000, category: 'Software Development', description: 'MediConnect — Recommended with conditions', status: 'approved', requested_at: '2025-04-15', coordinator_forwarded_at: null },
-  { id: '3', amount: 25000, category: 'Materials Research', description: 'GreenBuild', status: 'pending', requested_at: '2025-04-22', coordinator_forwarded_at: null },
-  { id: '4', amount: 150000, category: 'Infrastructure Setup', description: 'Waste2Wealth — Needs VP approval', status: 'forwarded_vp', requested_at: '2025-04-18', coordinator_forwarded_at: '2025-04-19' },
-  { id: '5', amount: 85000, category: 'Cloud Computing & AI', description: 'PowerGrid AI — Recommended', status: 'approved', requested_at: '2025-04-10', coordinator_forwarded_at: null },
-  { id: '6', amount: 55000, category: 'Solar Components', description: 'SolarCharge', status: 'pending', requested_at: '2025-04-25', coordinator_forwarded_at: null }
-];
+export const budgetRequests: BudgetRequest[] = [];
 
-export const profitShareReports: ProfitReport[] = [
-  { id: '1', startup_id: '2', startup_name: 'MediConnect', founder_name: 'Hiwot Girma', pipeline_stage: 5, quarter: 'Q1', year: 2025, revenue: 250000, profit: 125000, university_share: 12500, submitted_by_name: null, submitted_at: '2025-04-05', verified_at: null },
-  { id: '2', startup_id: '2', startup_name: 'MediConnect', founder_name: 'Hiwot Girma', pipeline_stage: 5, quarter: 'Q4', year: 2024, revenue: 220000, profit: 110000, university_share: 11000, submitted_by_name: null, submitted_at: '2025-01-10', verified_at: null },
-  { id: '3', startup_id: '4', startup_name: 'PowerGrid AI', founder_name: 'Selam Alemu', pipeline_stage: 6, quarter: 'Q1', year: 2025, revenue: 180000, profit: 90000, university_share: 9000, submitted_by_name: null, submitted_at: '2025-04-08', verified_at: null },
-  { id: '4', startup_id: '8', startup_name: 'CraftHub', founder_name: 'Meron Teshome', pipeline_stage: 7, quarter: 'Q1', year: 2025, revenue: 300000, profit: 150000, university_share: 15000, submitted_by_name: null, submitted_at: '2025-04-01', verified_at: null },
-  { id: '5', startup_id: '4', startup_name: 'PowerGrid AI', founder_name: 'Selam Alemu', pipeline_stage: 6, quarter: 'Q4', year: 2024, revenue: 150000, profit: 75000, university_share: 7500, submitted_by_name: null, submitted_at: '2025-01-15', verified_at: null },
-  { id: '6', startup_id: '8', startup_name: 'CraftHub', founder_name: 'Meron Teshome', pipeline_stage: 7, quarter: 'Q4', year: 2024, revenue: 280000, profit: 140000, university_share: 14000, submitted_by_name: null, submitted_at: '2025-01-08', verified_at: null }
-];
+export const profitShareReports: ProfitReport[] = [];
 
 export const assessments: Assessment[] = [
   { id: '1', startupId: '1', startupName: 'AgriTech Solutions', idea: 'Smart irrigation for smallholder farmers', submittedDate: '2025-04-20', urgency: 'upcoming', status: 'pending' },
@@ -88,13 +75,6 @@ export const meetings: Meeting[] = [
   { id: '5', title: 'Demo Day Prep: SolarCharge', date: '2025-05-10', time: '03:00 PM', location: 'Main Auditorium', attendees: ['Prof. Hiowt Lemma', 'Bereket Alemayehu'], status: 'scheduled' }
 ];
 
-export const documents: Document[] = [
-  { id: '1', name: 'Idea Submission - AgriTech.pdf', type: 'PDF', status: 'approved', uploadedAt: '2025-04-15', size: '2.4 MB' },
-  { id: '2', name: 'Prototype Report v1.docx', type: 'DOCX', status: 'rejected', uploadedAt: '2025-04-18', size: '1.8 MB' },
-  { id: '3', name: 'Competition Pitch Deck.pptx', type: 'PPTX', status: 'pending', uploadedAt: '2025-04-22', size: '5.2 MB' },
-  { id: '4', name: 'Budget Breakdown.xlsx', type: 'XLSX', status: 'approved', uploadedAt: '2025-04-20', size: '156 KB' },
-  { id: '5', name: 'Team CVs.pdf', type: 'PDF', status: 'approved', uploadedAt: '2025-04-12', size: '890 KB' }
-];
 
 export const deadlines: Deadline[] = [
   { id: '1', title: 'Competition Registration', date: '2025-05-01', type: 'submission', priority: 'high' },
@@ -180,4 +160,49 @@ export const stageActions = [
   'View Business Plan',
   'Report Revenue',
   'View Certificate'
+];
+
+export const mockInvestorApplications = [
+  {
+    id: 'inv-app-1',
+    company_name: 'GreenVest PLC',
+    company_type: 'PLC',
+    investment_focus: ['Energy', 'Agriculture'],
+    rep_full_name: 'Meseret Alemu',
+    rep_email: 'meseret@greenvest.et',
+    rep_phone: '+251 911 234 567',
+    country: 'Ethiopia',
+    city: 'Addis Ababa',
+    status: 'pending',
+    created_at: '2026-05-01T10:00:00Z',
+    description: 'Investing in sustainable energy and agricultural innovation across East Africa.',
+  },
+  {
+    id: 'inv-app-2',
+    company_name: 'TechFund Ethiopia',
+    company_type: 'LLC',
+    investment_focus: ['Technology', 'Healthcare'],
+    rep_full_name: 'Dawit Tesfaye',
+    rep_email: 'dawit@techfund.et',
+    rep_phone: '+251 922 345 678',
+    country: 'Ethiopia',
+    city: 'Addis Ababa',
+    status: 'under_review',
+    created_at: '2026-04-28T09:00:00Z',
+    description: 'A technology-focused fund supporting early-stage health-tech and fintech startups.',
+  },
+  {
+    id: 'inv-app-3',
+    company_name: 'AfriGrowth Capital',
+    company_type: 'International',
+    investment_focus: ['Manufacturing', 'Education', 'Technology'],
+    rep_full_name: 'Sarah Mensah',
+    rep_email: 'sarah@afrigrowth.com',
+    rep_phone: '+233 24 567 8901',
+    country: 'Ghana',
+    city: 'Accra',
+    status: 'approved',
+    created_at: '2026-04-15T08:30:00Z',
+    description: 'Pan-African growth capital fund with portfolio companies across 12 countries.',
+  },
 ];

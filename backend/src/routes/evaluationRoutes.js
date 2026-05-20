@@ -20,8 +20,14 @@ router.post('/rubrics/:id/assess', roleGuard(['MTR']), ctrl.submitAssessment);
 router.get('/startups/:startupId/assessments', ctrl.getAssessments);
 router.get('/startups/:startupId/progress', ctrl.getProgress);
 
+// Evaluation cycles — coordinator creates; all roles read
+router.post('/cycles', roleGuard(['CRD']), ctrl.createCycle);
+router.get('/cycles', ctrl.listCycles);
+router.get('/cycles/:cycleId/eligibility', ctrl.getCycleEligibility);
+
 // Evaluation periods — coordinator manages; all roles read
 router.post('/periods', roleGuard(['CRD']), ctrl.createPeriod);
+router.patch('/periods/:periodId', roleGuard(['CRD']), ctrl.updatePeriod);
 router.get('/periods', ctrl.listPeriods);
 router.get('/periods/:periodId/compliance', roleGuard(['CRD']), ctrl.getComplianceDashboard);
 router.get('/periods/:periodId/pending', roleGuard(['MTR']), ctrl.getPeriodPendingEvaluations);
@@ -33,5 +39,8 @@ router.get('/periods/:periodId/my-status', roleGuard(['STU']), ctrl.getMyPeriodS
 
 // Innovator: detailed assessment feedback
 router.get('/my-assessments', roleGuard(['STU']), ctrl.getMyAssessmentDetail);
+
+// Innovator: all submitted progress reports (used to derive early-access unlocking)
+router.get('/my-progress-reports', roleGuard(['STU']), ctrl.getMyProgressReports);
 
 module.exports = router;

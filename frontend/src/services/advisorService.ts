@@ -78,3 +78,27 @@ export async function getAdvisorStartups() {
   const res = await api.get('/advisor/my-startups');
   return res.data.data;
 }
+
+// ── Advisor: Browse & self-request incubation projects ────────────────────────
+
+export async function browseIncubationProjects(): Promise<import('@/types').IncubationProject[]> {
+  const res = await api.get('/advisor/projects');
+  return res.data.data;
+}
+
+export async function requestToAdvise(startup_id: string, message?: string): Promise<AdvisorConnection> {
+  const res = await api.post('/advisor/connections/offer', { startup_id, message });
+  return res.data.data;
+}
+
+// ── Innovator: View and respond to advisor-initiated requests ─────────────────
+
+export async function getAdvisorOffers(): Promise<AdvisorConnection[]> {
+  const res = await api.get('/advisor/connections/offers');
+  return res.data.data;
+}
+
+export async function respondToAdvisorOffer(id: string, status: 'accepted' | 'declined'): Promise<AdvisorConnection> {
+  const res = await api.patch(`/advisor/connections/${id}/respond`, { status });
+  return res.data.data;
+}

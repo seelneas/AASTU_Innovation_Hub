@@ -10,6 +10,7 @@ import {
   ResponsiveContainer, LineChart, Line, Legend
 } from 'recharts';
 import { cn } from '@/lib/utils';
+import { getProjectImage } from '@/lib/projectImage';
 import { getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
 import {
   presidentService,
@@ -344,39 +345,60 @@ function StoriesSection() {
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-foreground">Success Stories</h2>
-        <p className="text-sm text-muted-foreground mt-1">Graduate startups making measurable impact in the Ethiopian market.</p>
+        <h2 className="text-lg font-semibold text-foreground">Graduated Startups</h2>
+        <p className="text-sm text-muted-foreground mt-1">
+          Startups that have completed the AASTU incubation program and are generating real-world impact.
+        </p>
       </div>
 
       {stories.length === 0 ? (
-        <div className="bg-card border border-border rounded-xl p-8 text-center text-sm text-muted-foreground">
-          No success stories have been added yet.
+        <div className="bg-card border border-border rounded-xl p-12 text-center">
+          <GraduationCap className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
+          <p className="text-sm text-muted-foreground">No graduated startups yet.</p>
         </div>
       ) : (
-        <div className="grid md:grid-cols-3 gap-6">
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {stories.map((story, i) => (
             <motion.div
               key={story.id}
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.1 }}
+              transition={{ delay: i * 0.08 }}
               className="bg-card rounded-xl border border-border overflow-hidden hover:shadow-lg hover:border-primary/30 hover:-translate-y-0.5 transition-all duration-200"
             >
-              <div className="h-48 bg-primary/5 flex items-center justify-center overflow-hidden">
+              {/* Image with gradient */}
+              <div className="relative h-44 overflow-hidden">
                 <img
-                  src={story.image}
+                  src={getProjectImage(story.department, story.desc, story.name, i)}
                   alt={story.name}
                   className="w-full h-full object-cover"
-                  onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
                 />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
+                {story.department && (
+                  <span className="absolute bottom-3 left-3 bg-primary text-primary-foreground text-[11px] font-semibold px-2.5 py-1 rounded-full">
+                    {story.department}
+                  </span>
+                )}
               </div>
+
               <div className="p-5">
-                <h4 className="font-bold text-foreground text-lg">{story.name}</h4>
-                <p className="text-sm text-primary font-medium">{story.founder}</p>
-                <p className="text-sm text-muted-foreground mt-2 leading-relaxed">{story.desc}</p>
-                <div className="mt-4 pt-4 border-t border-border flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">Annual Revenue</span>
-                  <span className="text-sm font-bold text-primary">{story.revenue}</span>
+                <h4 className="font-bold text-foreground text-base leading-snug">{story.name}</h4>
+                <p className="text-xs text-primary font-medium mt-0.5">{story.founder}</p>
+                <p className="text-sm text-muted-foreground mt-2 leading-relaxed line-clamp-3">
+                  {story.desc || 'A graduated startup from the AASTU Innovation Hub.'}
+                </p>
+
+                <div className="mt-4 pt-4 border-t border-border grid grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Revenue</p>
+                    <p className="text-sm font-bold text-primary mt-0.5">{story.revenue}</p>
+                  </div>
+                  {story.jobs_created > 0 && (
+                    <div>
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Jobs Created</p>
+                      <p className="text-sm font-bold text-foreground mt-0.5">{story.jobs_created}</p>
+                    </div>
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -386,7 +408,7 @@ function StoriesSection() {
 
       {testimonials.length > 0 && (
         <>
-          <h3 className="font-semibold text-foreground">Stakeholder Voices</h3>
+          <h3 className="font-semibold text-foreground pt-2">Stakeholder Voices</h3>
           <div className="grid md:grid-cols-3 gap-4">
             {testimonials.map((t) => (
               <div key={t.id} className="bg-card rounded-xl border border-border p-5 space-y-3">

@@ -64,6 +64,10 @@ export interface EvaluationPeriod {
   start_date: string;
   end_date: string;
   phase: 'prototyping' | 'incubation';
+  quarter: 1 | 2 | 3 | 4 | null;
+  cycle_id: string | null;
+  criteria_snapshot: RubricCriterion[] | null;
+  is_locked: boolean;
   is_active: boolean;
   created_by: string;
   created_at: string;
@@ -99,10 +103,12 @@ export interface PeriodStatus {
 
 export interface DetailedAssessment extends RubricAssessment {
   rubric_criteria: RubricCriterion[];
+  effective_criteria: RubricCriterion[];
   evaluation_period_id: string | null;
   ep_label: string | null;
   start_date: string | null;
   end_date: string | null;
+  quarter: 1 | 2 | 3 | 4 | null;
 }
 
 export interface ComplianceRow {
@@ -137,6 +143,14 @@ export interface CreatePeriodPayload {
   start_date: string;
   end_date: string;
   phase?: 'prototyping' | 'incubation';
+  quarter?: 1 | 2 | 3 | 4;
+  criteria_snapshot?: RubricCriterion[];
+}
+
+export interface UpdatePeriodPayload {
+  label?: string;
+  rubric_id?: string;
+  criteria_snapshot?: RubricCriterion[];
 }
 
 export interface ProgressReportPayload {
@@ -186,6 +200,9 @@ export const listPeriods = (phase?: string): Promise<{ data: EvaluationPeriod[] 
 export const createPeriod = (payload: CreatePeriodPayload): Promise<{ data: EvaluationPeriod }> =>
   api.post('/evaluation/periods', payload).then(r => r.data);
 
+export const updatePeriod = (periodId: string, payload: UpdatePeriodPayload): Promise<{ data: EvaluationPeriod }> =>
+  api.patch(`/evaluation/periods/${periodId}`, payload).then(r => r.data);
+
 export const getPeriodCompliance = (periodId: string): Promise<{ data: ComplianceRow[] }> =>
   api.get(`/evaluation/periods/${periodId}/compliance`).then(r => r.data);
 
@@ -205,3 +222,73 @@ export const getMyPeriodStatus = (periodId: string): Promise<{ data: PeriodStatu
 
 export const getMyAssessmentDetail = (): Promise<{ data: DetailedAssessment[] }> =>
   api.get('/evaluation/my-assessments').then(r => r.data);
+
+export interface MyProgressReport {
+  id: string;
+  evaluation_period_id: string;
+  startup_id: string;
+  submitted_by: string;
+  completed: string;
+  blockers: string | null;
+  next_steps: string | null;
+  submitted_at: string;
+  period_label: string;
+  quarter: 1 | 2 | 3 | 4 | null;
+  cycle_id: string | null;
+  start_date: string;
+  end_date: string;
+}
+
+export const getMyProgressReports = (): Promise<{ data: MyProgressReport[] }> =>
+  api.get('/evaluation/my-progress-reports').then(r => r.data);
+
+// ── Evaluation Cycles ─────────────────────────────────────────────────────────
+
+export interface EvaluationCycle {
+  id: string;
+  label: string;
+  phase: 'prototyping' | 'incubation';
+  passing_mark: number;
+  start_date: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  period_count: number;
+  completed_periods: number;
+  startups_evaluated: number;
+}
+
+export interface CycleEligibilityRow {
+  startup_id: string;
+  startup_name: string;
+  founder_name: string;
+  department: string;
+  pipeline_stage: number;
+  periods_evaluated: number;
+  avg_score: number | null;
+  passing_mark: number;
+  is_eligible: boolean;
+}
+
+export interface CycleEligibilityResponse {
+  cycle: EvaluationCycle;
+  total_periods: number;
+  eligibility: CycleEligibilityRow[];
+}
+
+export interface CreateCyclePayload {
+  label: string;
+  phase?: 'prototyping' | 'incubation';
+  passing_mark: number;
+  start_date: string;
+  rubric_id?: string;
+}
+
+export const createCycle = (payload: CreateCyclePayload): Promise<{ data: EvaluationCycle }> =>
+  api.post('/evaluation/cycles', payload).then(r => r.data);
+
+export const listCycles = (phase?: string): Promise<{ data: EvaluationCycle[] }> =>
+  api.get('/evaluation/cycles', { params: phase ? { phase } : {} }).then(r => r.data);
+
+export const getCycleEligibility = (cycleId: string): Promise<{ data: CycleEligibilityResponse }> =>
+  api.get(`/evaluation/cycles/${cycleId}/eligibility`).then(r => r.data);

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus, Search, UserPlus, Mail, Phone, Building2, ShieldCheck,
-  X, Loader2, Edit2, CheckCircle2, AlertTriangle, Ban, Clock
+  X, Loader2, Edit2, CheckCircle2, AlertTriangle, Ban, Clock, Copy, KeyRound
 } from 'lucide-react';
 import { userService } from '@/services/userService';
 import type { User, UserRole } from '@/types';
@@ -55,30 +55,40 @@ const ROLE_COLORS: Record<UserRole, string> = {
 };
 
 const ALL_ROLES: { value: UserRole; label: string }[] = [
+  { value: 'innovator',   label: 'Innovator' },
   { value: 'mentor',      label: 'Mentor' },
   { value: 'coordinator', label: 'Coordinator' },
   { value: 'advisor',     label: 'Advisor' },
   { value: 'uil',         label: 'UIL Manager' },
   { value: 'vp',          label: 'Vice President' },
   { value: 'president',   label: 'President' },
-  { value: 'innovator',   label: 'Innovator' },
+];
+
+// Roles the coordinator can create (innovators self-register, coordinators are seeded)
+const CREATABLE_ROLES: { value: UserRole; label: string }[] = [
+  { value: 'mentor',    label: 'Mentor' },
+  { value: 'advisor',   label: 'Advisor' },
+  { value: 'uil',       label: 'UIL Manager' },
+  { value: 'vp',        label: 'Vice President' },
+  { value: 'president', label: 'President' },
 ];
 
 // ── Create modal ──────────────────────────────────────────────────────────────
 
 function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const [form, setForm] = useState({ name: '', email: '', role: 'mentor' as UserRole, college: 'ADMIN', department: '', phone: '', password: '' });
+  const [form, setForm] = useState({ name: '', email: '', role: 'mentor' as UserRole, department: '', phone: '' });
   const [submitting, setSubmitting] = useState(false);
+  const [tempPassword, setTempPassword] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const { addToast } = useToast();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await userService.createUser(form);
-      addToast('success', `Account for ${form.name} created.`);
+      const res = await userService.createUser({ ...form, college: 'AASTU' });
+      setTempPassword(res.temporaryPassword ?? null);
       onCreated();
-      onClose();
     } catch (err: any) {
       addToast('error', err.response?.data?.error?.message || 'Failed to create user');
     } finally {
@@ -86,8 +96,42 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
     }
   };
 
+  const copyPassword = () => {
+    if (tempPassword) {
+      navigator.clipboard.writeText(tempPassword);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  if (tempPassword) {
+    return (
+      <ModalShell title="Account Created" subtitle="Share the temporary password with the user" icon={<KeyRound className="w-5 h-5 text-white" />} onClose={onClose}>
+        <div className="p-6 space-y-4">
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm text-amber-800">
+            The user must change this password on first login.
+          </div>
+          <div className="flex items-center gap-2">
+            <code className="flex-1 bg-muted rounded-md px-4 py-3 text-sm font-mono tracking-wider border border-border">
+              {tempPassword}
+            </code>
+            <button type="button" onClick={copyPassword}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors">
+              <Copy className="w-4 h-4" />
+              {copied ? 'Copied!' : 'Copy'}
+            </button>
+          </div>
+          <button type="button" onClick={onClose}
+            className="w-full py-2 rounded-md border border-border text-sm font-medium hover:bg-muted transition-colors">
+            Done
+          </button>
+        </div>
+      </ModalShell>
+    );
+  }
+
   return (
-    <ModalShell title="Create User Account" subtitle="Add staff, faculty or external mentors" icon={<UserPlus className="w-5 h-5 text-white" />} onClose={onClose}>
+    <ModalShell title="Create User Account" subtitle="Coordinator creates accounts for staff roles. Innovators self-register." icon={<UserPlus className="w-5 h-5 text-white" />} onClose={onClose}>
       <form onSubmit={handleSubmit} className="p-6 space-y-4">
         <div className="grid grid-cols-2 gap-4">
           <Field className="col-span-2" label="Full Name">
@@ -113,7 +157,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
               <ShieldCheck className={iconCls} />
               <select value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value as UserRole }))}
                 className={cn(inputCls, 'pl-10 appearance-none')}>
-                {ALL_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                {CREATABLE_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
               </select>
             </div>
           </Field>
@@ -124,12 +168,8 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
                 className={cn(inputCls, 'pl-10')} placeholder="e.g. Electrical Eng." />
             </div>
           </Field>
-          <Field className="col-span-2" label="Temporary Password">
-            <input type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
-              className={inputCls} placeholder="Leave empty → AASTU_Temporary_123!" />
-            <p className="text-[10px] text-muted-foreground mt-1">User will be prompted to change on first login.</p>
-          </Field>
         </div>
+        <p className="text-xs text-muted-foreground">A secure temporary password will be generated automatically.</p>
         <ModalActions onCancel={onClose} submitLabel="Create Account" submitting={submitting} />
       </form>
     </ModalShell>
