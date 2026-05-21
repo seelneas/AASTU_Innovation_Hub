@@ -4,13 +4,14 @@ import { motion } from 'framer-motion';
 import {
   BarChart3, DollarSign, Users,
   ArrowUpRight, Briefcase, Building2, GraduationCap,
-  CheckCircle2, XCircle, Loader2, TrendingUp, AlertCircle
+  CheckCircle2, Loader2, TrendingUp, AlertCircle
 } from 'lucide-react';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Funnel, FunnelChart, Cell, LabelList
 } from 'recharts';
-import { getPendingGrants, approveGrant } from '@/services/grantService';
+import { getPendingGrants } from '@/services/grantService';
+import { GrantReviewModal } from '@/components/GrantReviewModal';
 import { getPendingAgreementLetters, signDocument, getAgreementPdfUrl, getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
 import { vpService, type VPDashboardStats, type ProfitReportRow } from '@/services/vpService';
 import type { GrantRequest, IncubationDocument, AwardLetter } from '@/types';
@@ -278,7 +279,7 @@ function MetricsSection() {
 function BudgetsSection() {
   const [grants, setGrants] = useState<GrantRequest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [actioning, setActioning] = useState<string | null>(null);
+  const [selectedGrant, setSelectedGrant] = useState<GrantRequest | null>(null);
 
   useEffect(() => {
     getPendingGrants()
@@ -287,16 +288,8 @@ function BudgetsSection() {
       .finally(() => setLoading(false));
   }, []);
 
-  const handleAction = async (id: string, action: 'approved' | 'rejected', notes?: string) => {
-    setActioning(id);
-    try {
-      await approveGrant(id, action, notes);
-      setGrants(prev => prev.map(g => g.id === id ? { ...g, status: action } : g));
-    } catch {
-      // silent
-    } finally {
-      setActioning(null);
-    }
+  const handleDecision = (id: string, status: 'approved' | 'rejected') => {
+    setGrants(prev => prev.map(g => g.id === id ? { ...g, status } : g));
   };
 
   const pending = grants.filter(g => g.status === 'pending_vp');
@@ -337,10 +330,19 @@ function BudgetsSection() {
               <tbody className="divide-y divide-border">
                 {grants.map(g => {
                   const cfg = grantStatusConfig[g.status] ?? grantStatusConfig.pending;
-                  const isActioning = actioning === g.id;
                   return (
                     <tr key={g.id} className="hover:bg-secondary transition-colors">
-                      <td className="px-4 py-3 text-sm font-medium text-foreground">{g.startup_name}</td>
+                      <td className="px-4 py-3">
+                        <button
+                          onClick={() => setSelectedGrant(g)}
+                          className="text-sm font-semibold text-primary hover:underline text-left"
+                        >
+                          {g.startup_name}
+                        </button>
+                        {g.startup_department && (
+                          <p className="text-xs text-muted-foreground">{g.startup_department}</p>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-sm text-muted-foreground max-w-[180px] truncate">{g.purpose}</td>
                       <td className="px-4 py-3 text-sm font-semibold text-foreground">{g.amount.toLocaleString()}</td>
                       <td className="px-4 py-3 text-sm text-muted-foreground">{new Date(g.created_at).toLocaleDateString()}</td>
@@ -348,25 +350,12 @@ function BudgetsSection() {
                         <span className={cn('px-2 py-1 rounded-full text-xs font-medium', cfg.color)}>{cfg.label}</span>
                       </td>
                       <td className="px-4 py-3">
-                        {g.status === 'pending_vp' && (
-                          <div className="flex gap-2">
-                            <button
-                              disabled={isActioning}
-                              onClick={() => handleAction(g.id, 'approved')}
-                              className="flex items-center gap-1 px-3 py-1.5 text-xs text-white bg-primary rounded-lg hover:opacity-90 transition disabled:opacity-40"
-                            >
-                              {isActioning ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />}
-                              Approve
-                            </button>
-                            <button
-                              disabled={isActioning}
-                              onClick={() => handleAction(g.id, 'rejected')}
-                              className="flex items-center gap-1 px-3 py-1.5 text-xs text-red-600 border border-red-200 rounded-lg hover:bg-red-50 transition disabled:opacity-40"
-                            >
-                              <XCircle className="w-3 h-3" /> Reject
-                            </button>
-                          </div>
-                        )}
+                        <button
+                          onClick={() => setSelectedGrant(g)}
+                          className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-primary border border-primary/30 rounded-lg hover:bg-primary/5 transition"
+                        >
+                          Review
+                        </button>
                       </td>
                     </tr>
                   );
@@ -381,6 +370,15 @@ function BudgetsSection() {
           </div>
         )}
       </div>
+
+      {selectedGrant && (
+        <GrantReviewModal
+          grant={selectedGrant}
+          onClose={() => setSelectedGrant(null)}
+          onDecision={handleDecision}
+          canDecide={selectedGrant.status === 'pending_vp'}
+        />
+      )}
     </motion.div>
   );
 }

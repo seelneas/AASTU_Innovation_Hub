@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  BarChart3, Search, CheckCircle2, XCircle,
+  BarChart3, Search, CheckCircle2,
   Building2, Mail, Phone, ArrowUpRight, ChevronRight,
   Filter, Plus, Clock, TrendingUp, Handshake,
   AlertCircle, CircleDot, Send, X, FileText, ExternalLink, Loader2,
@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { InlineNotifications } from '@/components/InlineNotifications';
-import { getPendingGrants, approveGrant } from '@/services/grantService';
+import { getPendingGrants } from '@/services/grantService';
+import { GrantReviewModal } from '@/components/GrantReviewModal';
 import { getPendingAgreementLetters, signDocument, getAgreementPdfUrl, getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
 import {
   getDashboardStats, getPartners, addPartner, updatePartnerStatus, deletePartner,
@@ -142,9 +143,7 @@ function BudgetsView() {
   const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [search, setSearch] = useState('');
   const [grants, setGrants] = useState<GrantRequest[]>([]);
-  const [acting, setActing] = useState<string | null>(null);
-  const [notes, setNotes] = useState('');
-  const [notesFor, setNotesFor] = useState<string | null>(null);
+  const [selectedGrant, setSelectedGrant] = useState<GrantRequest | null>(null);
 
   const load = useCallback(async () => {
     try { setGrants(await getPendingGrants()); } catch { /* silent */ }
@@ -152,14 +151,8 @@ function BudgetsView() {
 
   useEffect(() => { load(); }, [load]);
 
-  const handleAction = async (id: string, status: 'approved' | 'rejected') => {
-    setActing(id);
-    try {
-      await approveGrant(id, status, notes);
-      setNotesFor(null);
-      setNotes('');
-      await load();
-    } finally { setActing(null); }
+  const handleDecision = (id: string, status: 'approved' | 'rejected') => {
+    setGrants(prev => prev.map(g => g.id === id ? { ...g, status } : g));
   };
 
   const visible = grants.filter(g => {
@@ -167,7 +160,6 @@ function BudgetsView() {
     const matchesSearch = !search || (g.startup_name || '').toLowerCase().includes(search.toLowerCase()) || g.purpose.toLowerCase().includes(search.toLowerCase());
     return matchesFilter && matchesSearch;
   });
-
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
@@ -224,7 +216,6 @@ function BudgetsView() {
                   <th className="px-5 py-4">Amount (ETB)</th>
                   <th className="px-5 py-4 hidden md:table-cell">Requested</th>
                   <th className="px-5 py-4">Status</th>
-                  <th className="px-5 py-4">Notes</th>
                   <th className="px-5 py-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -235,7 +226,12 @@ function BudgetsView() {
                   return (
                     <tr key={g.id} className="hover:bg-secondary/10 transition group">
                       <td className="px-5 py-4">
-                        <p className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">{g.startup_name}</p>
+                        <button
+                          onClick={() => setSelectedGrant(g)}
+                          className="text-sm font-bold text-primary hover:underline text-left"
+                        >
+                          {g.startup_name}
+                        </button>
                         <p className="text-xs text-muted-foreground">{g.startup_department}</p>
                       </td>
                       <td className="px-5 py-4 text-xs text-muted-foreground max-w-[160px] truncate">{g.purpose}</td>
@@ -253,32 +249,19 @@ function BudgetsView() {
                           {cfg.label}
                         </span>
                       </td>
-                      <td className="px-5 py-4 text-xs text-muted-foreground">{g.approver_notes || '—'}</td>
-                      <td className="px-5 py-4">
-                        {g.status === 'pending_uil' && (
-                          <div className="flex justify-end gap-1.5">
-                            {notesFor === g.id ? (
-                              <div className="flex gap-1.5 items-center">
-                                <input value={notes} onChange={e => setNotes(e.target.value)}
-                                  placeholder="Optional note" className="px-2 py-1 text-xs border border-border rounded-lg w-28 bg-background" />
-                                <button onClick={() => handleAction(g.id, 'approved')} disabled={acting === g.id}
-                                  className="p-1.5 bg-green-100 rounded-lg text-green-600 hover:bg-green-600 hover:text-white transition disabled:opacity-40">
-                                  {acting === g.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                                </button>
-                                <button onClick={() => handleAction(g.id, 'rejected')} disabled={acting === g.id}
-                                  className="p-1.5 bg-red-100 rounded-lg text-red-600 hover:bg-red-600 hover:text-white transition disabled:opacity-40">
-                                  <XCircle className="w-3.5 h-3.5" />
-                                </button>
-                                <button onClick={() => { setNotesFor(null); setNotes(''); }} className="text-xs text-muted-foreground">✕</button>
-                              </div>
-                            ) : (
-                              <button onClick={() => setNotesFor(g.id)}
-                                className="flex items-center gap-1 px-3 py-1.5 bg-amber-100 text-amber-700 text-xs font-bold rounded-lg hover:bg-amber-600 hover:text-white transition">
-                                <ArrowUpRight className="w-3.5 h-3.5" /> Review
-                              </button>
-                            )}
-                          </div>
-                        )}
+                      <td className="px-5 py-4 text-right">
+                        <button
+                          onClick={() => setSelectedGrant(g)}
+                          className={cn(
+                            'flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-lg transition ml-auto',
+                            g.status === 'pending_uil'
+                              ? 'bg-amber-100 text-amber-700 hover:bg-amber-600 hover:text-white'
+                              : 'border border-border text-muted-foreground hover:bg-secondary'
+                          )}
+                        >
+                          <ArrowUpRight className="w-3.5 h-3.5" />
+                          {g.status === 'pending_uil' ? 'Review' : 'View'}
+                        </button>
                       </td>
                     </tr>
                   );
@@ -288,6 +271,15 @@ function BudgetsView() {
           </div>
         )}
       </div>
+
+      {selectedGrant && (
+        <GrantReviewModal
+          grant={selectedGrant}
+          onClose={() => setSelectedGrant(null)}
+          onDecision={handleDecision}
+          canDecide={selectedGrant.status === 'pending_uil'}
+        />
+      )}
     </div>
   );
 }
