@@ -2,6 +2,11 @@ import React, { createContext, useContext, useState, useCallback, useEffect } fr
 import type { User } from '@/types';
 import { ROLE_MAP } from '@/types';
 import { authService } from '@/services/authService';
+import {
+  markGuideAuthSession,
+  clearGuideAuthSession,
+  archiveGuideChatOnLogout,
+} from '@/lib/guideChatStorage';
 
 export interface AuthContextType {
   user: User | null;
@@ -47,6 +52,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
 
   const logout = useCallback(async () => {
+    const userIdToArchive = user?.id;
     try {
       const refreshToken = localStorage.getItem('aastu_refresh_token') || sessionStorage.getItem('aastu_refresh_token');
       if (refreshToken) {
@@ -55,6 +61,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       console.error('Logout error:', error);
     } finally {
+      if (userIdToArchive) {
+        archiveGuideChatOnLogout(userIdToArchive);
+      }
       setUser(null);
       localStorage.removeItem('aastu_access_token');
       localStorage.removeItem('aastu_refresh_token');
@@ -62,8 +71,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       sessionStorage.removeItem('aastu_access_token');
       sessionStorage.removeItem('aastu_refresh_token');
       sessionStorage.removeItem('aastu_user');
+      clearGuideAuthSession();
     }
-  }, []);
+  }, [user?.id]);
 
   // Initialize auth state from tokens (including Google OAuth callback)
   useEffect(() => {
@@ -84,6 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const userData = await authService.getMe();
           setUser(userData);
           localStorage.setItem('aastu_user', JSON.stringify(userData));
+          if (userData?.id) markGuideAuthSession(userData.id);
           setIsLoading(false);
           // Redirect to correct dashboard based on role
           const role = userData.role || (roleParam ? (ROLE_MAP[roleParam] || roleParam) : 'innovator');
@@ -128,6 +139,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     console.log('[Auth] Login successful. User:', mappedUser);
 
     setUser(mappedUser);
+    markGuideAuthSession(mappedUser.id);
 
     const storage = remember ? localStorage : sessionStorage;
 

@@ -164,9 +164,11 @@ export function InnovationApplication() {
             } else {
               const stripUniversity = (fields: FieldConfig[]) =>
                 fields.filter(f => f.key !== 'university_name');
+              const stripStaffFields = (fields: FieldConfig[]) =>
+                stripUniversity(fields).filter(f => !['year_of_study'].includes(f.key));
               setFormConfig({
                 student: stripUniversity(winRes.data.student_form_config ?? DEFAULT_STUDENT_FIELDS),
-                staff: stripUniversity(winRes.data.staff_form_config ?? DEFAULT_STAFF_FIELDS),
+                staff: stripStaffFields(winRes.data.staff_form_config ?? DEFAULT_STAFF_FIELDS),
               });
             }
           } catch { /* window API unavailable — allow submission */ }
@@ -344,7 +346,7 @@ export function InnovationApplication() {
       }
       req('phone_number', 'Phone');
       req('email_address', 'Email');
-      req('year_of_study', 'Year of study');
+      if (applicantType === 'student') req('year_of_study', 'Year of study');
       req('project_title', 'Project title');
       if (form.email_address && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email_address)) e.email_address = 'Invalid email';
     }
@@ -609,7 +611,7 @@ export function InnovationApplication() {
           {isEnabled('phone_number') && <div><Label required={isRequired('phone_number')}>Phone Number</Label><input type="tel" className={inputCls} value={form.phone_number} onChange={e => set('phone_number', e.target.value)} placeholder="+251 9XX XXX XXX" /><FieldError msg={errors.phone_number} /></div>}
           {isEnabled('email_address') && <div><Label required={isRequired('email_address')}>Email Address</Label><input type="email" className={inputCls} value={form.email_address} onChange={e => set('email_address', e.target.value)} placeholder="you@example.com" /><FieldError msg={errors.email_address} /></div>}
           {isEnabled('submission_date') && <div><Label required={isRequired('submission_date')}>Submission Date</Label><input type="date" className={inputCls} value={form.submission_date} onChange={e => set('submission_date', e.target.value)} /><FieldError msg={errors.submission_date} /></div>}
-          {isEnabled('year_of_study') && <div><Label required={isRequired('year_of_study')}>Year of Study</Label><select className={inputCls} value={form.year_of_study} onChange={e => set('year_of_study', e.target.value)}><option value="">Select year...</option>{YEAR_OPTIONS.map(y => <option key={y} value={y}>{y} Year</option>)}</select><FieldError msg={errors.year_of_study} /></div>}
+          {applicantType === 'student' && isEnabled('year_of_study') && <div><Label required={isRequired('year_of_study')}>Year of Study</Label><select className={inputCls} value={form.year_of_study} onChange={e => set('year_of_study', e.target.value)}><option value="">Select year...</option>{YEAR_OPTIONS.map(y => <option key={y} value={y}>{y} Year</option>)}</select><FieldError msg={errors.year_of_study} /></div>}
         </div>
           {isEnabled('project_title') && <div><Label required={isRequired('project_title')}>Project Title</Label><input className={inputCls} value={form.project_title} onChange={e => set('project_title', e.target.value)} placeholder="A clear, concise, innovation-focused title" /><HelpText>Choose a title that clearly reflects your innovation idea</HelpText><FieldError msg={errors.project_title} /></div>}
 
@@ -812,6 +814,8 @@ export function InnovationApplication() {
                 {rf('Full Name', form.full_name)}
                 {applicantType === 'student' && rf('School / College', form.school_college)}
                 {applicantType === 'student' && rf('Department', form.department)}
+                {applicantType === 'staff' && rf('School / College', form.school_college)}
+                {applicantType === 'staff' && rf('Department', form.department)}
                 {rf('Phone', form.phone_number)}
                 {rf('Email', form.email_address)}
                 {rf('Submission Date', form.submission_date)}
@@ -983,7 +987,11 @@ export function InnovationApplication() {
                   ] as const).map(({ type, Icon, label, desc }) => (
                     <button
                       key={type}
-                      onClick={() => { setApplicantType(type); set('applicant_type', type); }}
+                      onClick={() => {
+                        setApplicantType(type);
+                        set('applicant_type', type);
+                        if (type === 'staff') set('year_of_study', '');
+                      }}
                       className="flex flex-col items-start gap-4 p-6 sm:p-8 rounded-2xl bg-card/80 ring-1 ring-border/70 hover:ring-primary/50 hover:bg-primary/5 transition-all group text-left"
                     >
                       <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">

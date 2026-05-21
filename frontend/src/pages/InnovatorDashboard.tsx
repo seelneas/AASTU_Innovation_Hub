@@ -2714,17 +2714,13 @@ const milestones = buildMilestones(app, stage);
                       <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">Department</p>
                       <p className="text-xs font-bold text-foreground leading-tight">{detail.department || '—'}</p>
                     </div>
-                    <div className="p-3 rounded-xl bg-secondary/30 border border-border/50 col-span-2">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1.5">Application Area</p>
-                      <ApplicationAreasDisplay value={detail.application_area} />
-                    </div>
                     <div className="p-3 rounded-xl bg-secondary/30 border border-border/50">
                       <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">School / College</p>
                       <p className="text-xs font-bold text-foreground leading-tight">{detail.school_college || '—'}</p>
                     </div>
-                    <div className="p-3 rounded-xl bg-secondary/30 border border-border/50">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">Year of Study</p>
-                      <p className="text-xs font-bold text-foreground leading-tight">{detail.year_of_study || '—'}</p>
+                    <div className="p-3 rounded-xl bg-secondary/30 border border-border/50 col-span-2">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1.5">Application Area</p>
+                      <ApplicationAreasDisplay value={detail.application_area} />
                     </div>
                   </div>
                   {detail.background_justification && (

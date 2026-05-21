@@ -61,4 +61,16 @@ export const aiService = {
     const res = await api.post('/ai/audit', { application_id: applicationId }, { timeout: 120000 });
     return res.data.data as InnovationAuditResult;
   },
+
+  guideChat: async (
+    message: string,
+    history: { role: 'user' | 'assistant'; content: string }[] = []
+  ): Promise<string> => {
+    const res = await api.post(
+      '/ai/guide/chat',
+      { message, history },
+      { timeout: 90000 }
+    );
+    return res.data.data.reply as string;
+  },
 };
