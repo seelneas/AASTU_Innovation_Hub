@@ -27,7 +27,7 @@ function sigBuffer(dataUrl) {
   } catch { return null; }
 }
 
-async function generateAgreementPdfBuffer(formData, innovatorSig, advisorSig, startupName) {
+async function generateAgreementPdfBuffer(formData, innovatorSig, advisorSig, startupName, vpSig, uilSig) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     const doc = new PDFDocument({ margin: 50, size: 'A4' });
@@ -37,17 +37,19 @@ async function generateAgreementPdfBuffer(formData, innovatorSig, advisorSig, st
 
     const BLUE = '#1e3a5f', GRAY = '#374151', LGRAY = '#6b7280';
 
+    // ── Header ────────────────────────────────────────────────────────────────
     doc.font('Helvetica-Bold').fontSize(13).fillColor(BLUE)
        .text('ADDIS ABABA SCIENCE AND TECHNOLOGY UNIVERSITY', { align: 'center' });
     doc.font('Helvetica').fontSize(10).fillColor(GRAY)
        .text('Office of University-Industry Linkage and Technology Transfer', { align: 'center' });
     doc.moveDown(0.3);
     doc.font('Helvetica-Bold').fontSize(11).fillColor(BLUE)
-       .text('INNOVATION FUND AGREEMENT CONTRACT', { align: 'center' });
+       .text('INTERNAL INNOVATION FUND AGREEMENT CONTRACT', { align: 'center' });
     const lineY = doc.y + 4;
     doc.moveTo(50, lineY).lineTo(545, lineY).strokeColor(BLUE).lineWidth(1.5).stroke();
     doc.y = lineY + 12;
 
+    // ── Project details ───────────────────────────────────────────────────────
     const fields = [
       ['Startup / Project Name', startupName],
       ['Project Title', formData.project_title || '—'],
@@ -64,37 +66,71 @@ async function generateAgreementPdfBuffer(formData, innovatorSig, advisorSig, st
       doc.moveDown(0.3);
     });
 
+    // ── Section divider ───────────────────────────────────────────────────────
     doc.moveDown(0.8);
     const divY = doc.y;
     doc.moveTo(50, divY).lineTo(545, divY).strokeColor('#e5e7eb').lineWidth(0.5).stroke();
     doc.y = divY + 12;
 
     doc.font('Helvetica-Bold').fontSize(11).fillColor(BLUE).text('Signatures');
-    doc.moveDown(0.5);
+    doc.moveDown(0.6);
 
-    const sigBaseY = doc.y;
-    const BOX_W = 220, BOX_H = 70;
-    const LEFT = 50, RIGHT = 310;
-
-    // Innovator signature box
-    doc.font('Helvetica-Bold').fontSize(9).fillColor(GRAY).text('Lead Innovator', LEFT, sigBaseY);
-    doc.rect(LEFT, sigBaseY + 14, BOX_W, BOX_H).strokeColor('#d1d5db').lineWidth(0.5).stroke();
-    const inBuf = sigBuffer(innovatorSig);
-    if (inBuf) {
-      try { doc.image(inBuf, LEFT + 4, sigBaseY + 16, { fit: [BOX_W - 8, BOX_H - 4] }); } catch {}
+    // ── Helper to draw a single signature box ────────────────────────────────
+    function drawSigBox(x, y, w, h, roleLabel, nameLabel, sigData) {
+      // Role label
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(BLUE).text(roleLabel, x, y, { width: w, lineBreak: false });
+      // Box
+      const boxY = y + 13;
+      doc.rect(x, boxY, w, h).strokeColor('#d1d5db').lineWidth(0.5).stroke();
+      // Signature image or placeholder
+      const buf = sigBuffer(sigData);
+      if (buf) {
+        try { doc.image(buf, x + 3, boxY + 3, { fit: [w - 6, h - 6] }); } catch {}
+      } else {
+        doc.font('Helvetica-Oblique').fontSize(8).fillColor('#9ca3af')
+           .text('Pending', x, boxY + h / 2 - 5, { width: w, align: 'center', lineBreak: false });
+      }
+      // Underline
+      const lineY2 = boxY + h + 5;
+      doc.moveTo(x, lineY2).lineTo(x + w, lineY2).strokeColor('#9ca3af').lineWidth(0.3).stroke();
+      // Name / role label below
+      if (nameLabel) {
+        doc.font('Helvetica').fontSize(8).fillColor(LGRAY)
+           .text(nameLabel, x, lineY2 + 3, { width: w, lineBreak: false });
+      }
     }
-    doc.font('Helvetica').fontSize(8).fillColor(LGRAY)
-       .text(String(formData.innovator_lead || 'Innovator'), LEFT, sigBaseY + 14 + BOX_H + 4);
 
-    // Advisor signature box
-    doc.font('Helvetica-Bold').fontSize(9).fillColor(GRAY).text('Advisor', RIGHT, sigBaseY);
-    doc.rect(RIGHT, sigBaseY + 14, BOX_W, BOX_H).strokeColor('#d1d5db').lineWidth(0.5).stroke();
-    const adBuf = sigBuffer(advisorSig);
-    if (adBuf) {
-      try { doc.image(adBuf, RIGHT + 4, sigBaseY + 16, { fit: [BOX_W - 8, BOX_H - 4] }); } catch {}
-    }
-    doc.font('Helvetica').fontSize(8).fillColor(LGRAY)
-       .text('Advisor', RIGHT, sigBaseY + 14 + BOX_H + 4);
+    // ── Row 1: VP (VPRTT), UIL Directorate, Advisor/Project Mentor ──────────
+    const BOX_W3 = 155, BOX_H = 62;
+    const GAP3 = 12;
+    const ROW1_Y = doc.y;
+    const x1 = 50, x2 = x1 + BOX_W3 + GAP3, x3 = x2 + BOX_W3 + GAP3;
+
+    drawSigBox(x1, ROW1_Y, BOX_W3, BOX_H, 'VP (VPRTT Office)', 'Signature & Date', vpSig);
+    drawSigBox(x2, ROW1_Y, BOX_W3, BOX_H, 'UIL and TT Directorate', 'Signature & Date', uilSig);
+    drawSigBox(x3, ROW1_Y, BOX_W3, BOX_H, 'Project Mentor / Coach (Advisor)', 'Signature & Date', advisorSig);
+
+    // ── Row 2: Lead Innovator ─────────────────────────────────────────────────
+    const ROW2_Y = ROW1_Y + BOX_H + 28;
+    const BOX_W2 = 240;
+
+    drawSigBox(50, ROW2_Y, BOX_W2, BOX_H,
+      'Lead Innovator',
+      String(formData.innovator_lead || 'Innovator'),
+      innovatorSig
+    );
+
+    // Co-innovators (physical sign placeholders)
+    const coInnovators = Array.isArray(formData.co_innovators) ? formData.co_innovators : [];
+    coInnovators.forEach((name, i) => {
+      const coX = 50 + (BOX_W2 + 12) * (i + 1);
+      if (coX + BOX_W2 > 545) return; // don't overflow page width
+      drawSigBox(coX, ROW2_Y, BOX_W2, BOX_H,
+        `Co-Innovator ${i + 1}`,
+        String(name || ''),
+        null
+      );
+    });
 
     doc.end();
   });
@@ -241,6 +277,152 @@ async function generateAwardLetterPdfBuffer(formData, startupName) {
          'AASTU  |  P.O.Box 16417, Addis Ababa, Ethiopia  |  Tel. +251-118-120-509  |  www.aastu.edu.et',
          { align: 'center' }
        );
+
+    doc.end();
+  });
+}
+
+// ── Proposal PDF generation from form_data ────────────────────────────────────
+async function generateProposalPdfBuffer(formData, innovatorSig, advisorSig) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const doc = new PDFDocument({ margin: 50, size: 'A4', autoFirstPage: true });
+    doc.on('data', c => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    const BLUE = '#1e3a5f', GRAY = '#374151', LGRAY = '#6b7280';
+    const fd = formData || {};
+
+    // ── Header ──────────────────────────────────────────────────────────────
+    doc.font('Helvetica-Bold').fontSize(13).fillColor(BLUE)
+       .text('ADDIS ABABA SCIENCE AND TECHNOLOGY UNIVERSITY', { align: 'center' });
+    doc.font('Helvetica').fontSize(10).fillColor(GRAY)
+       .text('Innovation Incubation Grant Proposal Application Form', { align: 'center' });
+    doc.font('Helvetica').fontSize(8).fillColor(LGRAY)
+       .text('Document No.: VPRT/LTT/OF/002  |  Issue No.: 1', { align: 'center' });
+    const lineY = doc.y + 6;
+    doc.moveTo(50, lineY).lineTo(545, lineY).strokeColor(BLUE).lineWidth(1.5).stroke();
+    doc.y = lineY + 12;
+
+    function sectionHeader(text) {
+      if (doc.y > 700) doc.addPage();
+      doc.moveDown(0.5);
+      doc.font('Helvetica-Bold').fontSize(9).fillColor(BLUE)
+         .text(text, { characterSpacing: 0.2 });
+      doc.moveDown(0.2);
+    }
+
+    function sectionText(text, fallback = '—') {
+      const content = text && String(text).trim() ? String(text) : fallback;
+      doc.font('Helvetica').fontSize(10).fillColor(GRAY).text(content, { lineGap: 2 });
+    }
+
+    // ── Section 1: Team Members ──────────────────────────────────────────────
+    sectionHeader('1. LEAD APPLICANT & TEAM MEMBERS');
+    const members = Array.isArray(fd.team_members) ? fd.team_members : [];
+    if (members.length === 0) {
+      doc.font('Helvetica-Oblique').fontSize(10).fillColor(LGRAY).text('No team members listed.');
+    } else {
+      const cols = [28, 130, 150, 110, 100];
+      const headers = ['No.', 'Full Name', 'Email', 'Phone', 'Role'];
+      const tableY = doc.y;
+      let x = 50;
+      headers.forEach((h, i) => {
+        doc.rect(x, tableY, cols[i], 16).fillColor(BLUE).fill();
+        doc.fillColor('#fff').font('Helvetica-Bold').fontSize(8)
+           .text(h, x + 3, tableY + 4, { width: cols[i] - 6, lineBreak: false });
+        x += cols[i];
+      });
+      doc.y = tableY + 16;
+      members.forEach((m, idx) => {
+        const rowY = doc.y;
+        const rowBg = idx % 2 === 0 ? '#f9fafb' : '#ffffff';
+        const totalW = cols.reduce((a, b) => a + b, 0);
+        doc.rect(50, rowY, totalW, 16).fillColor(rowBg).fill();
+        const cells = [String(idx + 1), m.name || '—', m.email || '—', m.phone || '—', m.role || '—'];
+        x = 50;
+        cells.forEach((c, i) => {
+          doc.fillColor(GRAY).font('Helvetica').fontSize(8)
+             .text(c, x + 3, rowY + 4, { width: cols[i] - 6, lineBreak: false });
+          x += cols[i];
+        });
+        doc.y = rowY + 16;
+      });
+    }
+
+    // ── Sections 2–20: text fields ──────────────────────────────────────────
+    const textSections = [
+      ['2. NAME / TITLE OF THE INNOVATION INCUBATION PROJECT', 'project_title'],
+      ['3. THEMATIC AREA', 'thematic_area'],
+      ['4. SUMMARY BACKGROUND CONTEXT (Max. 150 words)', 'summary_background'],
+      ['5. BRIEF DESCRIPTION — OBJECTIVES, CORE FUNCTIONS, MAIN COMPONENTS (Max. 600 words)', 'description_objectives'],
+      ['6. WHAT MAKES THIS INNOVATION NEW AND INNOVATIVE? (Max. 100 words)', 'innovation_novelty'],
+      ['7. WHERE WILL THE PRODUCT / SERVICE BE PILOTED AND COMMERCIALIZED? (Max. 100 words)', 'pilot_plan'],
+      ['8. SIMILAR PRODUCTS / SERVICES IN THE MARKET? (Max. 100 words)', 'market_comparison'],
+      ['9. TECHNICAL AND ECONOMIC FEASIBILITY (Max. 100 words)', 'feasibility'],
+      ['10. EXPECTED RESULTS (Max. 100 words)', 'expected_results'],
+      ['11. TARGET BENEFICIARIES', 'target_beneficiaries'],
+      ['12. HOW DOES THE PRODUCT / SERVICE ADDRESS BENEFICIARY NEEDS? (Max. 100 words)', 'beneficiary_needs'],
+      ['13. SOCIAL, ECONOMIC AND DEVELOPMENT OUTCOMES (Max. 100 words)', 'social_economic_outcomes'],
+      ['14. EXPECTED OUTPUTS AND LONG-TERM IMPACT (Max. 200 words)', 'expected_outputs'],
+      ['15. HOW WILL YOU MEASURE SUCCESS?', 'success_measurement'],
+      ['16. UNANTICIPATED CHALLENGES AND MITIGATION STRATEGIES (Max. 100 words)', 'challenges_mitigation'],
+      ['17. ADDITIONAL INFORMATION (Max. 100 words)', 'additional_info'],
+      ['18. BUDGET ESTIMATE SUMMARY', 'budget_estimate'],
+      ['19. SCHEDULE OF ACTIVITIES / TIMETABLE', 'schedule'],
+      ['20. REFERENCES', 'references'],
+    ];
+    for (const [header, key] of textSections) {
+      sectionHeader(header);
+      sectionText(fd[key]);
+    }
+
+    // ── Section 21: Declaration ──────────────────────────────────────────────
+    sectionHeader('21. DECLARATION OF APPLICANTS');
+    doc.font('Helvetica-Oblique').fontSize(9).fillColor(GRAY)
+       .text(
+         'We declare that the information presented in this form and accompanying documents is true and verifiable. ' +
+         "We further understand that there is no legal recourse possible against the evaluation panel's decision, " +
+         'including in the event of non-selection or rejection; or, if an award is made but we do not complete ' +
+         'the detailed work plan within the specified time-frame or it is considered of insufficient quality as ' +
+         'determined by the University.',
+         { lineGap: 2 }
+       );
+    doc.moveDown(1.2);
+
+    // ── Signature boxes at end ───────────────────────────────────────────────
+    // Ensure signatures fit on the same page
+    const sigH = 80;
+    if (doc.y + sigH + 40 > doc.page.height - doc.page.margins.bottom) doc.addPage();
+
+    const sigBaseY = doc.y;
+    const BOX_W = 220, BOX_H = 70;
+    const LEFT = 50, RIGHT = 310;
+
+    // Innovator box
+    doc.font('Helvetica-Bold').fontSize(9).fillColor(GRAY).text('LEAD INNOVATOR / APPLICANT', LEFT, sigBaseY);
+    doc.rect(LEFT, sigBaseY + 14, BOX_W, BOX_H).strokeColor('#d1d5db').lineWidth(0.5).stroke();
+    const inBuf = sigBuffer(innovatorSig);
+    if (inBuf) {
+      try { doc.image(inBuf, LEFT + 4, sigBaseY + 16, { fit: [BOX_W - 8, BOX_H - 4] }); } catch {}
+    }
+    doc.moveTo(LEFT, sigBaseY + 14 + BOX_H + 6).lineTo(LEFT + BOX_W, sigBaseY + 14 + BOX_H + 6)
+       .strokeColor('#9ca3af').lineWidth(0.3).stroke();
+    doc.font('Helvetica').fontSize(8).fillColor(LGRAY)
+       .text('Signature & Date', LEFT, sigBaseY + 14 + BOX_H + 9);
+
+    // Advisor box
+    doc.font('Helvetica-Bold').fontSize(9).fillColor(GRAY).text('ADVISOR / SUPERVISOR', RIGHT, sigBaseY);
+    doc.rect(RIGHT, sigBaseY + 14, BOX_W, BOX_H).strokeColor('#d1d5db').lineWidth(0.5).stroke();
+    const adBuf = sigBuffer(advisorSig);
+    if (adBuf) {
+      try { doc.image(adBuf, RIGHT + 4, sigBaseY + 16, { fit: [BOX_W - 8, BOX_H - 4] }); } catch {}
+    }
+    doc.moveTo(RIGHT, sigBaseY + 14 + BOX_H + 6).lineTo(RIGHT + BOX_W, sigBaseY + 14 + BOX_H + 6)
+       .strokeColor('#9ca3af').lineWidth(0.3).stroke();
+    doc.font('Helvetica').fontSize(8).fillColor(LGRAY)
+       .text('Signature & Date', RIGHT, sigBaseY + 14 + BOX_H + 9);
 
     doc.end();
   });
@@ -556,7 +738,7 @@ exports.uploadProposalPdf = async (req, res) => {
 
 /**
  * GET /api/v1/incubation/documents/:startupId/proposal/pdf
- * Stream the uploaded proposal PDF to the client.
+ * Generate a PDF on-the-fly from the proposal's form_data, including any signatures.
  */
 exports.getProposalPdf = async (req, res) => {
   try {
@@ -568,35 +750,34 @@ exports.getProposalPdf = async (req, res) => {
     }
 
     const row = await db.query(
-      `SELECT pdf_file_path, pdf_original_name FROM incubation_documents WHERE startup_id = $1 AND doc_type = 'detailed_proposal'`,
+      `SELECT form_data, innovator_signature_data, advisor_signature_data
+       FROM incubation_documents WHERE startup_id = $1 AND doc_type = 'detailed_proposal'`,
       [startupId]
     );
 
-    if (row.rows.length === 0 || !row.rows[0].pdf_file_path) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No proposal PDF uploaded yet.' } });
+    if (row.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No proposal found.' } });
     }
 
-    const filePath = resolveUploadPath(row.rows[0].pdf_file_path);
-    if (!filePath || !fs.existsSync(filePath)) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'PDF file not found on server.' } });
-    }
+    const { form_data, innovator_signature_data, advisor_signature_data, pdf_file_path, pdf_original_name } = row.rows[0];
 
-    const originalName = row.rows[0].pdf_original_name || 'proposal.pdf';
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${originalName}"`);
-    const stream = fs.createReadStream(filePath);
-    stream.on('error', (err) => {
-      console.error('Proposal PDF stream error:', err.message);
-      if (!res.headersSent) {
-        res.status(404).json({
-          success: false,
-          error: { code: 'NOT_FOUND', message: 'PDF file not found on server.' },
-        });
-      } else {
-        res.end();
+    // If a stored signed PDF exists on disk (generated when advisor signed), serve it directly.
+    if (pdf_file_path) {
+      const absPath = resolveUploadPath(pdf_file_path);
+      if (absPath && fs.existsSync(absPath)) {
+        const name = pdf_original_name || 'AASTU_Detailed_Proposal.pdf';
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${name}"`);
+        return fs.createReadStream(absPath).pipe(res);
       }
-    });
-    stream.pipe(res);
+    }
+
+    // Fall back: generate on-the-fly from form_data + signatures.
+    const pdfBuffer = await generateProposalPdfBuffer(form_data || {}, innovator_signature_data, advisor_signature_data);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="AASTU_Detailed_Proposal_${startupId}.pdf"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    res.end(pdfBuffer);
   } catch (err) {
     console.error('Get proposal PDF error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to serve PDF.' } });
@@ -629,16 +810,18 @@ exports.submitProposalToAdvisor = async (req, res) => {
       [startupId]
     );
 
-    if (docRow.rows.length === 0 || !docRow.rows[0].pdf_file_path) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Upload a proposal PDF before submitting.' } });
+    const docData = docRow.rows[0];
+    if (!docData) {
+      return res.status(400).json({ success: false, error: { code: 'NOT_FOUND', message: 'Proposal document not found.' } });
     }
 
-    if (!fileExistsOnDisk(docRow.rows[0].pdf_file_path)) {
-      return proposalPdfMissingResponse(res);
+    const fd = docData.form_data || {};
+    if (!fd.project_title && !fd.description_objectives && !fd.summary_background) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Complete the proposal form before submitting. At minimum fill in the project title and description.' } });
     }
 
-    if (!docRow.rows[0].innovator_signed) {
-      return res.status(400).json({ success: false, error: { code: 'SIGNATURE_REQUIRED', message: 'You must sign the proposal before submitting it to your advisor.' } });
+    if (!docData.innovator_signed) {
+      return res.status(400).json({ success: false, error: { code: 'SIGNATURE_REQUIRED', message: 'You must sign the proposal in the "Preview & Sign" tab before submitting it to your advisor.' } });
     }
 
     // Find connected advisor
@@ -887,11 +1070,7 @@ exports.signDocument = async (req, res) => {
       updateClause = `uil_signed = TRUE, uil_signature_data = $3, updated_at = NOW()`;
       params = [startupId, docType, signature_data || ''];
     } else {
-      // For detailed_proposal: lock in the original signed PDF path the first time the innovator signs.
-      const origClause = docType === 'detailed_proposal'
-        ? `, original_signed_pdf_file_path = COALESCE(original_signed_pdf_file_path, pdf_file_path)`
-        : '';
-      updateClause = `innovator_signed = TRUE, innovator_signature_data = $3${origClause}, updated_at = NOW()`;
+      updateClause = `innovator_signed = TRUE, innovator_signature_data = $3, updated_at = NOW()`;
       params = [startupId, docType, signature_data || ''];
     }
 
@@ -980,7 +1159,9 @@ exports.signDocument = async (req, res) => {
             fd.form_data || {},
             fd.innovator_signature_data,
             fd.advisor_signature_data,
-            startup.name
+            startup.name,
+            fd.vp_signature_data,
+            fd.uil_signature_data
           );
           const filename = `${Date.now()}-agreement-${startupId}.pdf`;
           const relPath = `uploads/agreements/${filename}`;
@@ -999,14 +1180,45 @@ exports.signDocument = async (req, res) => {
       }
     }
 
-    // ── Detailed Proposal post-sign notifications ────────────────────────────
+    // ── Detailed Proposal post-sign: generate signed PDF + notifications ────
     if (role === 'ADV' && docType === 'detailed_proposal') {
-      // Advisor approved — notify mentor the proposal arrived and notify innovator it was auto-sent.
+      // Auto-generate signed PDF with both signatures so mentor receives the authoritative document.
+      try {
+        const proposalRow = await db.query(
+          `SELECT form_data, innovator_signature_data, advisor_signature_data
+           FROM incubation_documents WHERE startup_id = $1 AND doc_type = 'detailed_proposal'`,
+          [startupId]
+        );
+        const pr = proposalRow.rows[0];
+        if (pr) {
+          const pdfBuf = await generateProposalPdfBuffer(
+            pr.form_data || {},
+            pr.innovator_signature_data,
+            pr.advisor_signature_data
+          );
+          const safeName = `${startup.name.replace(/[^a-zA-Z0-9]/g, '_')}_Proposal_Signed.pdf`;
+          const filename = `${Date.now()}-proposal-${startupId}.pdf`;
+          const relPath = `uploads/proposals/${filename}`;
+          const absPath = resolveUploadPath(relPath);
+          fs.mkdirSync(path.dirname(absPath), { recursive: true });
+          fs.writeFileSync(absPath, pdfBuf);
+          await db.query(
+            `UPDATE incubation_documents SET
+               pdf_file_path = $1, pdf_original_name = $2, updated_at = NOW()
+             WHERE startup_id = $3 AND doc_type = 'detailed_proposal'`,
+            [relPath, safeName, startupId]
+          );
+        }
+      } catch (pdfErr) {
+        console.error('Auto-generate signed proposal PDF (non-fatal):', pdfErr);
+      }
+
+      // Notify mentor the proposal arrived; notify innovator it was auto-sent.
       if (updatedDoc.mentor_id) {
         await createNotificationInternal(
           updatedDoc.mentor_id, 'info',
           'Detailed Proposal Submitted for Review',
-          `"${startup.name}"'s Detailed Proposal has been approved by the advisor and submitted for your review.`,
+          `"${startup.name}"'s Detailed Proposal has been signed by both the innovator and advisor and is ready for your review.`,
           mentorWorkspaceLink(startupId, 'documents')
         );
       }

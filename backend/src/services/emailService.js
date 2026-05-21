@@ -284,6 +284,33 @@ const sendPasswordResetEmail = async (email, token) => {
   });
 };
 
+const ROLE_LABELS = { MTR: 'Mentor', ADV: 'Advisor', UIL: 'UIL Staff', VP: 'Vice President', PRES: 'President', CRD: 'Coordinator' };
+
+const sendStaffWelcome = async (email, fullName, role, tempPassword) => {
+  const loginUrl = `${process.env.FRONTEND_URL}/login`;
+  const roleLabel = ROLE_LABELS[role] || role;
+  await sendEmail({
+    to: email,
+    subject: `Welcome to AASTU Innovation Hub — ${roleLabel} Account Created`,
+    text: `Dear ${fullName}, an account has been created for you as ${roleLabel}. Login at ${loginUrl} with email: ${email} and temporary password: ${tempPassword}. You will be required to change it on first login.`,
+    html: `
+      <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+        <h2 style="color: #1a237e; text-align: center;">AASTU Innovation Hub</h2>
+        <p>Dear <strong>${fullName}</strong>,</p>
+        <p>An account has been created for you on the AASTU Innovation Hub as <strong>${roleLabel}</strong>.</p>
+        <div style="background: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
+          <p style="margin: 0;"><strong>Login URL:</strong> <a href="${loginUrl}">${loginUrl}</a></p>
+          <p style="margin: 8px 0 0;"><strong>Email:</strong> ${email}</p>
+          <p style="margin: 8px 0 0;"><strong>Temporary Password:</strong> <code style="font-size: 16px; color: #d4af37;">${tempPassword}</code></p>
+        </div>
+        <p>You will be required to set a new password on your first login.</p>
+        <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;" />
+        <p style="font-size: 12px; color: #888; text-align: center;">&copy; 2026 AASTU Innovation &amp; Incubation Center</p>
+      </div>
+    `,
+  });
+};
+
 const sendInvestorInvite = async (email, fullName, companyName, tempPassword) => {
   const loginUrl = `${process.env.FRONTEND_URL}/login`;
   await sendEmail({
@@ -316,6 +343,7 @@ module.exports = {
   sendPasswordResetOTP,
   sendPasswordResetEmail,
   sendInvestorInvite,
+  sendStaffWelcome,
   verifySmtpConnection,
   isSmtpConfigured,
 };

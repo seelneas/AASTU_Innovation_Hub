@@ -782,7 +782,15 @@ function AgreementCard({ item, onSigned }: { item: IncubationDocument & { startu
         </div>
       ) : (
         <ScrollToSign
-          documentContent={<AgreementLetterTemplate data={item.form_data} />}
+          documentContent={
+            <AgreementLetterTemplate
+              data={item.form_data}
+              innovatorSignature={item.innovator_signature_data}
+              advisorSignature={item.advisor_signature_data}
+              vpSignature={item.vp_signature_data}
+              uilSignature={item.uil_signature_data}
+            />
+          }
           signerLabel="Sign as UIL Directorate"
           existingSignature={item.uil_signature_data}
           onSign={handleSign}

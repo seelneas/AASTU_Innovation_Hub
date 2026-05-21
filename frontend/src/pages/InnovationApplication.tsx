@@ -14,7 +14,7 @@ import {
 import {
   User, Lightbulb, Target, MapPin, Calendar, Users, Pencil,
   Upload, CheckCircle2, XCircle, ChevronRight, ChevronLeft, FileText,
-  AlertCircle, Loader2, X, Paperclip, Send, Save, Plus, LogOut,
+  AlertCircle, Loader2, X, Paperclip, Send, Plus, LogOut,
   GraduationCap, Briefcase,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -87,15 +87,14 @@ export function InnovationApplication() {
   const [form, setForm] = useState<ApplicationFormData>({ ...INITIAL_FORM, full_name: user?.name || '', email_address: user?.email || '', department: user?.department || '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [autoSaving, setAutoSaving] = useState(false);
+  const [autoSaveError, setAutoSaveError] = useState(false);
   const [success, setSuccess] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
   const [isRevision, setIsRevision] = useState(false);
   const [reviewerNotes, setReviewerNotes] = useState<string | null>(null);
   const [draftLoading, setDraftLoading] = useState(true);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
-  const [savedBanner, setSavedBanner] = useState(false);
   const [windowClosed, setWindowClosed] = useState(false);
   const [windowReason, setWindowReason] = useState('');
   const [resubmissionCount, setResubmissionCount] = useState(0);
@@ -113,7 +112,7 @@ export function InnovationApplication() {
   const formRef = useRef(form);
   const stepRef = useRef(step);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const persistDraftRef = useRef<(opts?: { showBanner?: boolean }) => Promise<void>>(async () => {});
+  const persistDraftRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     formRef.current = form;
@@ -122,12 +121,6 @@ export function InnovationApplication() {
   useEffect(() => {
     stepRef.current = step;
   }, [step]);
-
-  useEffect(() => {
-    return () => {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    };
-  }, []);
 
   // Load existing draft or pending revision on mount
   useEffect(() => {
@@ -190,8 +183,8 @@ export function InnovationApplication() {
         setForm({
           applicant_type: (source as any).applicant_type || '',
           full_name: source.full_name || user?.name || '',
-          school_college: loadedCollege,
-          department: source.department || user?.department || '',
+          school_college: savedApplicantType === 'staff' ? '' : loadedCollege,
+          department: savedApplicantType === 'staff' ? '' : (source.department || user?.department || ''),
           phone_number: source.phone_number || '',
           email_address: source.email_address || user?.email || '',
           submission_date: source.submission_date ? new Date(source.submission_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
@@ -340,9 +333,6 @@ export function InnovationApplication() {
             e.department = 'Select a valid department for your college';
           }
         }
-      } else if (applicantType === 'staff') {
-        req('school_college', 'School / College');
-        req('department', 'Department');
       }
       req('phone_number', 'Phone');
       req('email_address', 'Email');
@@ -365,19 +355,21 @@ export function InnovationApplication() {
     return Object.keys(e).length === 0;
   };
 
-  const persistDraft = useCallback(async (opts?: { showBanner?: boolean }) => {
+  const persistDraft = useCallback(async () => {
     if (blockedByStatus) return;
     if (windowClosed && !isRevision) return;
     if (!applicantType && !isRevision) return;
 
-    const payload = formRef.current;
+    const payload = {
+      ...formRef.current,
+      gantt_chart: null,
+      budget_table: null,
+      ...(applicantType === 'staff' && { school_college: '', department: '' }),
+    };
     const currentStep = stepRef.current;
 
-    if (opts?.showBanner) {
-      setSaving(true);
-    } else {
-      setAutoSaving(true);
-    }
+    setAutoSaving(true);
+    setAutoSaveError(false);
 
     try {
       if (draftId) {
@@ -387,17 +379,9 @@ export function InnovationApplication() {
         setDraftId(res.data.id);
       }
       setLastSaved(new Date().toISOString());
-      if (opts?.showBanner) {
-        setSavedBanner(true);
-        setTimeout(() => setSavedBanner(false), 3000);
-      }
-    } catch (err: any) {
-      if (opts?.showBanner) {
-        const msg = err?.response?.data?.error?.message || 'Failed to save draft.';
-        setErrors({ _global: msg });
-      }
+    } catch {
+      setAutoSaveError(true);
     } finally {
-      setSaving(false);
       setAutoSaving(false);
     }
   }, [draftId, blockedByStatus, windowClosed, isRevision, applicantType]);
@@ -406,27 +390,22 @@ export function InnovationApplication() {
     persistDraftRef.current = persistDraft;
   }, [persistDraft]);
 
-  const flushAutoSave = useCallback(() => {
-    if (autoSaveTimerRef.current) {
-      clearTimeout(autoSaveTimerRef.current);
-      autoSaveTimerRef.current = null;
-    }
-    void persistDraftRef.current({ showBanner: false });
-  }, []);
-
-  const handleFieldBlur = useCallback(() => {
+  useEffect(() => {
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = setTimeout(() => flushAutoSave(), 400);
-  }, [flushAutoSave]);
+    autoSaveTimerRef.current = setTimeout(() => {
+      void persistDraftRef.current();
+    }, 2000);
+    return () => {
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    };
+  }, [form]);
 
   const next = async () => {
     if (!validateStep(step)) return;
-    await persistDraft({ showBanner: false });
+    await persistDraft();
     if (step < 6) setStep(step + 1);
   };
   const prev = () => { if (step > 1) setStep(step - 1); };
-
-  const handleSaveDraft = () => persistDraft({ showBanner: true });
 
   const selectedApplicationAreas = parseApplicationAreas(form.application_area);
 
@@ -447,7 +426,7 @@ export function InnovationApplication() {
         return n;
       });
     }
-    queueMicrotask(() => void persistDraftRef.current({ showBanner: false }));
+    queueMicrotask(() => void persistDraftRef.current());
   };
 
   const handleSubmit = async () => {
@@ -588,30 +567,14 @@ export function InnovationApplication() {
           </SectionIntro>
           <div className="grid md:grid-cols-2 gap-6">
           {isEnabled('full_name') && <div><Label required={isRequired('full_name')}>Full Name</Label><input className={inputCls} value={form.full_name} onChange={e => set('full_name', e.target.value)} placeholder="Enter your legal name" /><FieldError msg={errors.full_name} /></div>}
-          {applicantType === 'student'
-            ? renderStudentCollegeDepartment()
-            : (
-              <>
-                {isEnabled('school_college') && (
-                  <div>
-                    <Label required={isRequired('school_college')}>School / College</Label>
-                    <input className={inputCls} value={form.school_college} onChange={e => set('school_college', e.target.value)} placeholder="e.g. School of Engineering" />
-                    <FieldError msg={errors.school_college} />
-                  </div>
-                )}
-                {isEnabled('department') && (
-                  <div>
-                    <Label required={isRequired('department')}>Department</Label>
-                    <input className={inputCls} value={form.department} onChange={e => set('department', e.target.value)} placeholder="e.g. Software Engineering" />
-                    <FieldError msg={errors.department} />
-                  </div>
-                )}
-              </>
-            )}
+          {applicantType === 'student' && renderStudentCollegeDepartment()}
           {isEnabled('phone_number') && <div><Label required={isRequired('phone_number')}>Phone Number</Label><input type="tel" className={inputCls} value={form.phone_number} onChange={e => set('phone_number', e.target.value)} placeholder="+251 9XX XXX XXX" /><FieldError msg={errors.phone_number} /></div>}
           {isEnabled('email_address') && <div><Label required={isRequired('email_address')}>Email Address</Label><input type="email" className={inputCls} value={form.email_address} onChange={e => set('email_address', e.target.value)} placeholder="you@example.com" /><FieldError msg={errors.email_address} /></div>}
           {isEnabled('submission_date') && <div><Label required={isRequired('submission_date')}>Submission Date</Label><input type="date" className={inputCls} value={form.submission_date} onChange={e => set('submission_date', e.target.value)} /><FieldError msg={errors.submission_date} /></div>}
+
           {applicantType === 'student' && isEnabled('year_of_study') && <div><Label required={isRequired('year_of_study')}>Year of Study</Label><select className={inputCls} value={form.year_of_study} onChange={e => set('year_of_study', e.target.value)}><option value="">Select year...</option>{YEAR_OPTIONS.map(y => <option key={y} value={y}>{y} Year</option>)}</select><FieldError msg={errors.year_of_study} /></div>}
+
+
         </div>
           {isEnabled('project_title') && <div><Label required={isRequired('project_title')}>Project Title</Label><input className={inputCls} value={form.project_title} onChange={e => set('project_title', e.target.value)} placeholder="A clear, concise, innovation-focused title" /><HelpText>Choose a title that clearly reflects your innovation idea</HelpText><FieldError msg={errors.project_title} /></div>}
 
@@ -1027,68 +990,39 @@ export function InnovationApplication() {
               </div>
             </div>
 
-            {/* Draft saved banner */}
-            <AnimatePresence>
-              {savedBanner && (
-                <motion.div
-                  initial={{ opacity: 0, y: -8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.25 }}
-                  className="flex items-center gap-3 px-5 py-3 bg-green-500/10 border border-green-500/30 rounded-xl text-green-700"
-                >
-                  <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-green-500" />
-                  <div>
-                    <p className="text-sm font-semibold">Draft saved successfully</p>
-                    <p className="text-xs text-green-600/80">Your progress has been saved. You can continue anytime from your dashboard.</p>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
             {/* Form Body */}
             <div className="bg-card/80 rounded-2xl p-6 sm:p-8 lg:p-10 ring-1 ring-border/60">
               <div className="flex items-center gap-3 mb-8 pb-5 border-b border-border/60">
                 {(() => { const SectionIcon = SECTIONS[step - 1].icon; return <SectionIcon className="w-5 h-5 text-primary" />; })()}
                 <div><h2 className="text-lg font-semibold text-foreground">Section {step}: {SECTIONS[step - 1].title}</h2><p className="text-xs text-muted-foreground">{SECTIONS[step - 1].desc}</p></div>
               </div>
-              <div
-                onBlur={(e) => {
-                  const next = e.relatedTarget as Node | null;
-                  if (next && e.currentTarget.contains(next)) return;
-                  handleFieldBlur();
-                }}
-              >
-                <AnimatePresence mode="wait">{renderSection()}</AnimatePresence>
-              </div>
+              <AnimatePresence mode="wait">{renderSection()}</AnimatePresence>
             </div>
 
             {/* Navigation */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <button onClick={prev} disabled={step === 1} className={cn('flex items-center gap-2 px-5 py-2.5 rounded-lg font-medium text-sm transition', step === 1 ? 'opacity-30 cursor-not-allowed text-muted-foreground' : 'bg-card border border-border text-foreground hover:bg-secondary')}><ChevronLeft className="w-4 h-4" /> Previous</button>
               <div className="flex flex-wrap items-center gap-3 sm:justify-end">
-                <div className="flex items-center gap-2 min-w-[140px] text-xs text-muted-foreground mr-auto sm:mr-0">
+                <div className="flex items-center gap-2 min-w-[140px] text-xs mr-auto sm:mr-0">
                   {autoSaving && (
-                    <span className="flex items-center gap-1.5">
+                    <span className="flex items-center gap-1.5 text-muted-foreground">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
                       Auto-saving…
                     </span>
                   )}
-                  {!autoSaving && lastSaved && (
-                    <span className="flex items-center gap-1.5">
+                  {!autoSaving && autoSaveError && (
+                    <span className="flex items-center gap-1.5 text-red-400">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      Save failed — check connection
+                    </span>
+                  )}
+                  {!autoSaving && !autoSaveError && lastSaved && (
+                    <span className="flex items-center gap-1.5 text-muted-foreground">
                       <CheckCircle2 className="w-3.5 h-3.5 text-green-500" />
                       Saved {new Date(lastSaved).toLocaleTimeString()}
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={handleSaveDraft}
-                  disabled={saving || autoSaving}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-card border border-border text-foreground rounded-lg font-medium text-sm hover:bg-secondary transition disabled:opacity-50"
-                >
-                  {saving ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving...</> : <><Save className="w-4 h-4" /> Save Draft</>}
-                </button>
                 {step < 6 ? (
                   <button onClick={next} className="flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-lg font-medium text-sm hover:opacity-90 transition">Next <ChevronRight className="w-4 h-4" /></button>
                 ) : (

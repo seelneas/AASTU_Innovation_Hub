@@ -327,8 +327,54 @@ exports.createCompetition = async (req, res) => {
        VALUES ($1, $2, $3, $4, $5, 'upcoming', $6) RETURNING *`,
       [name, description || null, date, max_winners || 3, limitVal, coordinatorId]
     );
+    const competition = result.rows[0];
 
-    res.status(201).json({ success: true, data: result.rows[0] });
+    // Notify all eligible innovators (startups at stage >= 2 that meet the passing mark).
+    // Skip the eligibility gate if no prototyping cycles exist yet.
+    try {
+      const cycleCountRes = await db.query(
+        `SELECT COUNT(*) AS cnt FROM evaluation_cycles WHERE phase = 'prototyping'`
+      );
+      let eligibleUserIds = [];
+      if (parseInt(cycleCountRes.rows[0].cnt) === 0) {
+        // No cycles yet — notify all stage-2+ innovators
+        const usersRes = await db.query(
+          `SELECT s.user_id FROM startups s WHERE s.pipeline_stage >= 2`
+        );
+        eligibleUserIds = usersRes.rows.map(r => r.user_id);
+      } else {
+        // Notify only startups that passed every prototyping cycle
+        const eligRes = await db.query(`
+          SELECT s.user_id
+          FROM startups s
+          WHERE s.pipeline_stage >= 2
+            AND NOT EXISTS (
+              SELECT 1 FROM evaluation_cycles ec
+              JOIN evaluation_periods ep ON ep.cycle_id = ec.id
+              LEFT JOIN rubric_assessments ra ON ra.evaluation_period_id = ep.id AND ra.startup_id = s.id
+              WHERE ec.phase = 'prototyping'
+              GROUP BY ec.id, ec.passing_mark
+              HAVING ROUND(AVG(ra.weighted_score)::NUMERIC, 2) < ec.passing_mark
+                  OR AVG(ra.weighted_score) IS NULL
+            )
+        `);
+        eligibleUserIds = eligRes.rows.map(r => r.user_id);
+      }
+
+      const compDate = new Date(competition.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+      for (const userId of eligibleUserIds) {
+        await createNotificationInternal(
+          userId, 'info',
+          `New Competition Open — ${competition.name}`,
+          `A new competition "${competition.name}" is now open for registration. Date: ${compDate}. Go to the Competitions tab to register your startup.`,
+          '/dashboard/innovator?tab=competitions'
+        );
+      }
+    } catch (notifErr) {
+      console.error('Competition notification error (non-fatal):', notifErr);
+    }
+
+    res.status(201).json({ success: true, data: competition });
   } catch (err) {
     console.error('Create competition error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to create competition.' } });

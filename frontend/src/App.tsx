@@ -26,7 +26,6 @@ import { Unauthorized } from '@/pages/Unauthorized';
 import { VerifyOTP } from '@/pages/VerifyOTP';
 import { ForceChangePassword } from '@/pages/ForceChangePassword';
 import { InnovatorWelcome } from '@/pages/InnovatorWelcome';
-import { RegisterAdvisor } from '@/pages/RegisterAdvisor';
 import { TermsOfService } from '@/pages/legal/TermsOfService';
 import { ProfitShareAgreement } from '@/pages/legal/ProfitShareAgreement';
 import { InnovatorGuide } from '@/pages/guide/InnovatorGuide';
@@ -126,7 +125,6 @@ function AppRoutes() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/reset-password/:token" element={<ResetPassword />} />
-        <Route path="/register-advisor" element={<RegisterAdvisor />} />
         <Route path="/investors" element={<InvestorsPage />} />
         <Route path="/apply-as-investor" element={<ApplyAsInvestor />} />
         <Route path="/legal/terms-of-service" element={<TermsOfService />} />

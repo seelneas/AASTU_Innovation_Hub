@@ -1,37 +1,5 @@
 import api from '@/lib/api';
-import type { AdvisorInvite, AdvisorProfile, AdvisorConnection } from '@/types';
-
-// ── Coordinator ───────────────────────────────────────────────────────────────
-
-export async function generateInvite(email?: string, expires_in_days = 7): Promise<AdvisorInvite> {
-  const res = await api.post('/advisor/invite', { email, expires_in_days });
-  return res.data.data;
-}
-
-export async function listInvites(): Promise<AdvisorInvite[]> {
-  const res = await api.get('/advisor/invites');
-  return res.data.data;
-}
-
-// ── Public: invite token validation & registration ────────────────────────────
-
-export async function validateInviteToken(token: string): Promise<{ email: string | null; expires_at: string }> {
-  const res = await api.get(`/advisor/invite/validate/${token}`);
-  return res.data.data;
-}
-
-export async function registerViaInvite(payload: {
-  token: string;
-  full_name: string;
-  email: string;
-  password: string;
-  department?: string;
-  phone?: string;
-  institution?: string;
-}) {
-  const res = await api.post('/advisor/register', payload);
-  return res.data;
-}
+import type { AdvisorProfile, AdvisorConnection } from '@/types';
 
 // ── Advisor Profile ───────────────────────────────────────────────────────────
 

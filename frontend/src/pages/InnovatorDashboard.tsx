@@ -33,7 +33,7 @@ import {
 import { ProgressReportForm } from '@/components/ProgressReportForm';
 import { AssessmentDetailCard } from '@/components/AssessmentDetailCard';
 import { getWindowStatus, type WindowStatus } from '@/services/windowService';
-import { getOpenCompetitions, registerForCompetition, unregisterFromCompetition, type InnovatorCompetition } from '@/services/competitionService';
+import { getOpenCompetitions, registerForCompetition, unregisterFromCompetition, type InnovatorCompetition, type EligibilityDetail } from '@/services/competitionService';
 import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
 
 console.log('[InnovatorDashboard] File loaded and executing');
@@ -1419,15 +1419,19 @@ function RubricProgressChart({ startupId }: { startupId: string | null }) {
 function CompetitionsView() {
   const [competitions, setCompetitions] = useState<InnovatorCompetition[]>([]);
   const [startupId, setStartupId] = useState<string | null>(null);
+  const [eligible, setEligible] = useState(true);
+  const [eligibilityDetails, setEligibilityDetails] = useState<EligibilityDetail[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionId, setActionId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const { competitions: data, startup_id } = await getOpenCompetitions();
+      const { competitions: data, startup_id, eligible: elig, eligibility_details } = await getOpenCompetitions();
       setCompetitions(data);
       setStartupId(startup_id);
+      setEligible(elig);
+      setEligibilityDetails(eligibility_details);
     } catch {
       setError('Failed to load competitions.');
     } finally {
@@ -1486,6 +1490,45 @@ function CompetitionsView() {
         </div>
       )}
 
+      {/* Eligibility banner — only shown when startup exists and cycles have been scored */}
+      {startupId && eligibilityDetails.length > 0 && (
+        <div className={cn(
+          'border rounded-2xl p-4 space-y-3',
+          eligible ? 'bg-green-50 border-green-200 dark:bg-green-900/20 dark:border-green-800' : 'bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800'
+        )}>
+          <div className="flex items-center gap-2">
+            {eligible
+              ? <CheckCircle2 className="w-4 h-4 text-green-600 shrink-0" />
+              : <XCircle className="w-4 h-4 text-red-500 shrink-0" />
+            }
+            <p className={cn('text-sm font-bold', eligible ? 'text-green-700' : 'text-red-700')}>
+              {eligible ? 'You are eligible to compete' : 'Not yet eligible to compete'}
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            {eligibilityDetails.map(d => (
+              <div key={d.cycle_label} className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground font-medium">{d.cycle_label}</span>
+                <div className="flex items-center gap-3">
+                  <span className={cn('font-bold', d.passed ? 'text-green-700' : 'text-red-600')}>
+                    Avg: {d.avg_score !== null ? d.avg_score : 'N/A'} / {d.passing_mark} min
+                  </span>
+                  {d.passed
+                    ? <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
+                    : <XCircle className="w-3.5 h-3.5 text-red-500" />
+                  }
+                </div>
+              </div>
+            ))}
+          </div>
+          {!eligible && (
+            <p className="text-xs text-red-600">
+              Your startup must reach the minimum score in all evaluation cycles before you can register. Keep improving your progress reports.
+            </p>
+          )}
+        </div>
+      )}
+
       {startupId && competitions.length === 0 && (
         <div className="text-center py-16 bg-card border border-border rounded-2xl">
           <Crown className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
@@ -1532,7 +1575,7 @@ function CompetitionsView() {
                     {isBusy ? <Loader2 size={12} className="animate-spin" /> : <UserMinus size={13} />}
                     Withdraw
                   </button>
-                ) : (
+                ) : eligible ? (
                   <button
                     onClick={() => handleRegister(c.id)}
                     disabled={isBusy}
@@ -1541,6 +1584,17 @@ function CompetitionsView() {
                     {isBusy ? <Loader2 size={12} className="animate-spin" /> : <UserPlus size={13} />}
                     Register
                   </button>
+                ) : (
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      disabled
+                      title="You have not met the minimum evaluation score to register"
+                      className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-muted text-muted-foreground rounded-xl cursor-not-allowed opacity-60"
+                    >
+                      <XCircle size={13} /> Not Eligible
+                    </button>
+                    <span className="text-[10px] text-muted-foreground">Score below passing mark</span>
+                  </div>
                 )}
               </div>
             </div>

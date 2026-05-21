@@ -125,7 +125,11 @@ function AastuHeader({ docNo, title }: { docNo: string; title: string }) {
   );
 }
 
-export function ProposalTemplate({ data }: { data: Record<string, unknown> }) {
+export function ProposalTemplate({ data, innovatorSignature, advisorSignature }: {
+  data: Record<string, unknown>;
+  innovatorSignature?: string | null;
+  advisorSignature?: string | null;
+}) {
   const d = data as ProposalData;
   const members: TeamMember[] = Array.isArray(d.team_members) ? d.team_members : [];
 
@@ -233,33 +237,78 @@ export function ProposalTemplate({ data }: { data: Record<string, unknown> }) {
         determined by the University.
       </p>
 
-      <table style={tableStyle}>
-        <thead>
-          <tr>
-            {['No.', 'Role', 'Name', 'Signature', 'Date'].map(h => (
-              <th key={h} style={thStyle}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {(members.length > 0 ? members : [{ name: '', email: '', phone: '', role: 'Supervisor' }, { name: '', email: '', phone: '', role: 'Member 1' }]).map((m, i) => (
-            <tr key={i} style={{ background: i % 2 === 0 ? '#f9fafb' : '#fff' }}>
-              <td style={tdStyle}>{i + 1}</td>
-              <td style={tdStyle}>{m.role || `Member ${i + 1}`}</td>
-              <td style={tdStyle}>{m.name || '—'}</td>
-              <td style={{ ...tdStyle, width: '120px' }}></td>
-              <td style={{ ...tdStyle, width: '80px' }}></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div style={{ marginTop: '16px', display: 'flex', gap: '20px' }}>
+        {[
+          { label: 'Lead Innovator / Applicant', sig: innovatorSignature },
+          { label: 'Advisor / Supervisor', sig: advisorSignature },
+        ].map(({ label, sig }) => (
+          <div key={label} style={{ flex: 1 }}>
+            <p style={{ fontSize: '10px', fontWeight: 700, color: '#1e3a5f', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{label}</p>
+            <div style={{
+              border: '1px solid #d1d5db',
+              borderRadius: '4px',
+              height: '72px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: '#f9fafb',
+              overflow: 'hidden',
+            }}>
+              {sig
+                ? <img src={sig} alt={`${label} signature`} style={{ maxHeight: '64px', maxWidth: '100%', objectFit: 'contain' }} />
+                : <span style={{ fontSize: '10px', color: '#9ca3af', fontStyle: 'italic' }}>Signature</span>
+              }
+            </div>
+            <div style={{ height: '1px', background: '#d1d5db', marginTop: '6px' }} />
+            <p style={{ fontSize: '9px', color: '#6b7280', marginTop: '3px' }}>Signature &amp; Date</p>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
-export function AgreementLetterTemplate({ data }: { data: Record<string, unknown> }) {
+export function AgreementLetterTemplate({ data, innovatorSignature, advisorSignature, vpSignature, uilSignature }: {
+  data: Record<string, unknown>;
+  innovatorSignature?: string | null;
+  advisorSignature?: string | null;
+  vpSignature?: string | null;
+  uilSignature?: string | null;
+}) {
   const d = data as AgreementData;
   const coInnovators: string[] = Array.isArray(d.co_innovators) ? d.co_innovators : [];
+
+  const sigBoxStyle: React.CSSProperties = {
+    border: '1px solid #e5e7eb',
+    borderRadius: '4px',
+    padding: '8px',
+  };
+  const sigImgBox: React.CSSProperties = {
+    height: '56px',
+    border: '1px solid #d1d5db',
+    borderRadius: '3px',
+    background: '#f9fafb',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: '6px',
+    overflow: 'hidden',
+  };
+  const pendingStyle: React.CSSProperties = {
+    fontSize: '10px',
+    color: '#9ca3af',
+    fontStyle: 'italic',
+  };
+  const sigLineStyle: React.CSSProperties = {
+    height: '1px',
+    background: '#d1d5db',
+    margin: '4px 0',
+  };
+  const sigLabelStyle: React.CSSProperties = {
+    fontSize: '10px',
+    color: '#6b7280',
+    marginTop: '2px',
+  };
 
   return (
     <div style={{ fontFamily: 'serif', color: '#111827', padding: '4px 0' }}>
@@ -422,41 +471,88 @@ export function AgreementLetterTemplate({ data }: { data: Record<string, unknown
       </div>
 
       {/* Signature blocks */}
-      <div style={{ marginTop: '20px', borderTop: '2px solid #1e3a5f', paddingTop: '12px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', fontSize: '11px', marginBottom: '16px' }}>
-          {[
-            'For and on behalf of VPRTT Office',
-            'For and on behalf UIL and TT Directorate',
-            'Project Mentor/Coach',
-          ].map(label => (
-            <div key={label} style={{ border: '1px solid #e5e7eb', borderRadius: '4px', padding: '8px' }}>
-              <p style={{ fontWeight: 600, marginBottom: '20px', color: '#1e3a5f' }}>{label}</p>
-              <p>Signature: _______________</p>
-              <p style={{ marginTop: '6px' }}>Name: ___________________</p>
-              <p style={{ marginTop: '6px' }}>Date: ____________________</p>
+      <div style={{ marginTop: '20px', borderTop: '2px solid #1e3a5f', paddingTop: '14px', fontSize: '11px' }}>
+        <p style={{ fontWeight: 700, fontSize: '12px', color: '#1e3a5f', marginBottom: '10px' }}>Signatures</p>
+
+        {/* Row 1: VP, UIL, Advisor */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+
+          {/* VP / VPRTT */}
+          <div style={sigBoxStyle}>
+            <p style={{ fontWeight: 600, color: '#1e3a5f', marginBottom: '6px' }}>For and on behalf of VPRTT Office</p>
+            <div style={sigImgBox}>
+              {vpSignature
+                ? <img src={vpSignature} alt="VP signature" style={{ maxHeight: '50px', maxWidth: '100%', objectFit: 'contain' }} />
+                : <span style={pendingStyle}>Pending</span>
+              }
             </div>
-          ))}
+            <div style={sigLineStyle} />
+            <p style={sigLabelStyle}>Signature &amp; Date</p>
+          </div>
+
+          {/* UIL Directorate */}
+          <div style={sigBoxStyle}>
+            <p style={{ fontWeight: 600, color: '#1e3a5f', marginBottom: '6px' }}>For and on behalf UIL and TT Directorate</p>
+            <div style={sigImgBox}>
+              {uilSignature
+                ? <img src={uilSignature} alt="UIL signature" style={{ maxHeight: '50px', maxWidth: '100%', objectFit: 'contain' }} />
+                : <span style={pendingStyle}>Pending</span>
+              }
+            </div>
+            <div style={sigLineStyle} />
+            <p style={sigLabelStyle}>Signature &amp; Date</p>
+          </div>
+
+          {/* Advisor / Project Mentor-Coach */}
+          <div style={sigBoxStyle}>
+            <p style={{ fontWeight: 600, color: '#1e3a5f', marginBottom: '6px' }}>Project Mentor / Coach (Advisor)</p>
+            <div style={sigImgBox}>
+              {advisorSignature
+                ? <img src={advisorSignature} alt="Advisor signature" style={{ maxHeight: '50px', maxWidth: '100%', objectFit: 'contain' }} />
+                : <span style={pendingStyle}>Pending</span>
+              }
+            </div>
+            <div style={sigLineStyle} />
+            <p style={sigLabelStyle}>Signature &amp; Date</p>
+          </div>
         </div>
 
-        {/* Innovator signature rows */}
-        <div style={{ fontSize: '11px' }}>
+        {/* Row 2: Innovator(s) */}
+        <div>
           <p style={{ fontWeight: 600, color: '#1e3a5f', marginBottom: '8px' }}>Innovator(s)</p>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-            {[
-              `Innovator-1 (Lead): ${val(d.innovator_lead, '')}`,
-              ...coInnovators.map((n, i) => `Innovator-${i + 2}: ${n || ''}`),
-            ].map((label, i) => (
-              <div key={i} style={{ border: '1px solid #e5e7eb', borderRadius: '4px', padding: '8px' }}>
-                <p style={{ fontWeight: 600, marginBottom: '20px' }}>{label}</p>
-                <p>Signature: _______________</p>
-                <p style={{ marginTop: '6px' }}>Date: ____________________</p>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            {/* Lead innovator — digital signature */}
+            <div style={sigBoxStyle}>
+              <p style={{ fontWeight: 600, marginBottom: '6px' }}>
+                Innovator-1 (Lead): {val(d.innovator_lead, '')}
+              </p>
+              <div style={sigImgBox}>
+                {innovatorSignature
+                  ? <img src={innovatorSignature} alt="Innovator signature" style={{ maxHeight: '50px', maxWidth: '100%', objectFit: 'contain' }} />
+                  : <span style={pendingStyle}>Pending</span>
+                }
+              </div>
+              <div style={sigLineStyle} />
+              <p style={sigLabelStyle}>Signature &amp; Date</p>
+            </div>
+            {/* Co-innovators — blank physical-sign rows */}
+            {coInnovators.map((n, i) => (
+              <div key={i} style={sigBoxStyle}>
+                <p style={{ fontWeight: 600, marginBottom: '6px' }}>
+                  Innovator-{i + 2}: {n || '___________'}
+                </p>
+                <div style={{ ...sigImgBox, background: 'transparent', border: 'none' }}>
+                  <span style={pendingStyle}>Physical signature</span>
+                </div>
+                <div style={sigLineStyle} />
+                <p style={sigLabelStyle}>Signature &amp; Date</p>
               </div>
             ))}
           </div>
         </div>
 
         {/* Witnesses */}
-        <div style={{ marginTop: '14px', fontSize: '11px' }}>
+        <div style={{ marginTop: '14px' }}>
           <p style={{ fontWeight: 600, color: '#1e3a5f', marginBottom: '6px' }}>Witnesses</p>
           <table style={tableStyle}>
             <thead>
