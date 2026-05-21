@@ -186,6 +186,39 @@ export interface MentorStartup {
 export const getMyStartups = (): Promise<{ data: MentorStartup[] }> =>
   api.get('/evaluation/my-startups').then(r => r.data);
 
+export interface MentorStartupActionSummary {
+  id: string;
+  name: string;
+  founder_name: string;
+  department: string;
+  pipeline_stage: number;
+  pipeline_status: string;
+  actions: {
+    evaluations: number;
+    documents: number;
+    grants: number;
+    resources: number;
+    award_letters: number;
+  };
+  total: number;
+}
+
+export interface MentorActionSummaryResponse {
+  applications_pending: number;
+  startups: MentorStartupActionSummary[];
+  totals: {
+    evaluations: number;
+    documents: number;
+    grants: number;
+    resources: number;
+    award_letters: number;
+    startups: number;
+  };
+}
+
+export const getMentorActionSummary = (): Promise<{ data: MentorActionSummaryResponse }> =>
+  api.get('/evaluation/mentor-action-summary').then(r => r.data);
+
 export const getAssessments = (startupId: string): Promise<{ data: RubricAssessment[] }> =>
   api.get(`/evaluation/startups/${startupId}/assessments`).then(r => r.data);
 

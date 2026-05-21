@@ -2,9 +2,7 @@ import { useState, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { applicationService } from '@/services/applicationService';
-import { getMentorReviewQueue } from '@/services/incubationDocService';
-import { getMentorEvidenceQueue } from '@/services/grantService';
-import { listPeriods, getPeriodPendingEvaluations } from '@/services/evaluationService';
+import { getMentorActionSummary } from '@/services/evaluationService';
 import {
   GraduationCap, Users, LayoutDashboard, UserCheck, Briefcase,
   BarChart3, Crown, ChevronLeft, ChevronRight, X,
@@ -13,6 +11,7 @@ import {
   Building2, Handshake
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useNotifications } from '@/context/NotificationContext';
 
 // Nav item types — discriminated union so dividers and links are both first-class
 type LinkItem    = { type?: never; label: string; path: string; icon: React.ElementType; urgent?: boolean };
@@ -31,30 +30,14 @@ const roleNavItems: Record<string, NavItem[]> = {
     { label: 'Resources',    path: '/dashboard/innovator?tab=resources',     icon: Package },
     { label: 'Notifications', path: '/notifications',                        icon: Bell },
   ],
-  // ── Mentor — grouped by workflow area ─────────────────────────────────────
+  // ── Mentor — startup hub + global queues ───────────────────────────────────
   mentor: [
-    { label: 'Dashboard',     path: '/dashboard/mentor',                        icon: LayoutDashboard },
-
-    { type: 'divider', label: 'Review & Assessment' },
-    { label: 'Assessments',   path: '/dashboard/mentor?tab=assessments',        icon: UserCheck },
-    { label: 'Evaluations',   path: '/dashboard/mentor?tab=evaluations',        icon: Star },
-
-    { type: 'divider', label: 'Incubation' },
-    { label: 'Doc Reviews',   path: '/dashboard/mentor?tab=documents',          icon: FileText },
-    { label: 'Award Letters', path: '/dashboard/mentor?tab=award-letters',      icon: Trophy },
-    { label: 'Grant Evidence', path: '/dashboard/mentor?tab=grants',            icon: DollarSign },
-
-    { type: 'divider', label: 'Startups' },
-    { label: 'My Startups',   path: '/dashboard/mentor?tab=startups',           icon: Users },
-    { label: 'Calendar',      path: '/dashboard/mentor?tab=calendar',           icon: Calendar },
-
-    { type: 'divider', label: 'Resources' },
-    { label: 'Requests',      path: '/dashboard/mentor?tab=resources',          icon: Package },
-    { label: 'My Listings',   path: '/dashboard/mentor?tab=resource-listings',  icon: Briefcase },
-
-    { type: 'divider', label: 'Communication' },
-    { label: 'Events',        path: '/dashboard/mentor?tab=events',             icon: Calendar },
-    { label: 'Notifications', path: '/notifications',                           icon: Bell },
+    { label: 'Dashboard',       path: '/dashboard/mentor',                           icon: LayoutDashboard },
+    { label: 'Assessments',     path: '/dashboard/mentor?tab=assessments',           icon: UserCheck },
+    { label: 'My Startups',     path: '/dashboard/mentor?tab=startups',              icon: Users },
+    { label: 'Events',          path: '/dashboard/mentor?tab=events',                icon: Calendar },
+    { label: 'Resource Listings', path: '/dashboard/mentor?tab=resource-listings', icon: Briefcase },
+    { label: 'Notifications',   path: '/notifications',                              icon: Bell },
   ],
 
   // ── Coordinator — grouped by workflow stage ─────────────────────────────────
@@ -154,9 +137,12 @@ const roleColors: Record<string, string> = {
 const INCUBATION_ONLY_LABELS = new Set(['Incubation', 'Advisors']);
 const PROTOTYPE_ONLY_LABELS  = new Set(['Resources']);
 
+const NOTIFICATIONS_PATH = '/notifications';
+
 export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; onMobileClose: () => void }) {
   const { user, logout } = useAuth();
   const location = useLocation();
+  const { unreadCount } = useNotifications();
   const [collapsed, setCollapsed] = useState(false);
   const [innovatorStage, setInnovatorStage] = useState<number | null>(null);
   const [applyNavStatus, setApplyNavStatus] = useState<string | null>(null);
@@ -165,11 +151,9 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
   useEffect(() => {
     if (!user || user.role !== 'mentor') return;
     (async () => {
-      const [statsRes, docsRes, grantsRes, periodsRes] = await Promise.allSettled([
+      const [statsRes, summaryRes] = await Promise.allSettled([
         applicationService.getMentorDashboardStats(),
-        getMentorReviewQueue(),
-        getMentorEvidenceQueue(),
-        listPeriods(),
+        getMentorActionSummary(),
       ]);
       const badges: Record<string, number> = {};
       if (statsRes.status === 'fulfilled') {
@@ -177,17 +161,9 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
         const n = parseInt(s.pending) + parseInt(s.under_review);
         if (n > 0) badges['Assessments'] = n;
       }
-      if (docsRes.status === 'fulfilled' && docsRes.value.length > 0)
-        badges['Doc Reviews'] = docsRes.value.length;
-      if (grantsRes.status === 'fulfilled' && grantsRes.value.length > 0)
-        badges['Grant Evidence'] = grantsRes.value.length;
-      if (periodsRes.status === 'fulfilled') {
-        const active = periodsRes.value.data.find(p => p.is_active);
-        if (active) {
-          const pendingRes = await getPeriodPendingEvaluations(active.id).catch(() => null);
-          if (pendingRes && pendingRes.data.length > 0)
-            badges['Evaluations'] = pendingRes.data.length;
-        }
+      if (summaryRes.status === 'fulfilled') {
+        const t = summaryRes.value.data.totals.startups;
+        if (t > 0) badges['My Startups'] = t;
       }
       setMentorBadges(badges);
     })();
@@ -283,27 +259,30 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
 
           let isActive = false;
           if (itemSearch) {
-            isActive = currentPath === itemPath && currentSearch === `?${itemSearch}`;
+            const itemTab = new URLSearchParams(itemSearch).get('tab');
+            const currentTab = new URLSearchParams(currentSearch.replace(/^\?/, '')).get('tab');
+            if (itemTab === 'startups') {
+              isActive = currentPath === itemPath && currentTab === 'startups';
+            } else {
+              isActive = currentPath === itemPath && currentSearch === `?${itemSearch}`;
+            }
           } else {
             isActive = currentPath === itemPath && !currentSearch;
           }
 
-          const badgeCount = user.role === 'mentor' ? (mentorBadges[item.label] ?? 0) : 0;
+          const mentorBadge = user.role === 'mentor' ? (mentorBadges[item.label] ?? 0) : 0;
+          const notifBadge = item.path === NOTIFICATIONS_PATH ? unreadCount : 0;
+          const badgeCount = item.path === NOTIFICATIONS_PATH ? notifBadge : mentorBadge;
+          const linkClass = cn(
+            'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 w-full',
+            isActive
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:bg-primary/10 hover:text-primary',
+            collapsed && 'justify-center px-2'
+          );
 
-          return (
-            <NavLink
-              key={item.path}
-              to={item.path}
-              onClick={onMobileClose}
-              className={cn(
-                'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150',
-                isActive
-                  ? 'bg-primary text-primary-foreground shadow-sm'
-                  : 'text-muted-foreground hover:bg-primary/10 hover:text-primary',
-                collapsed && 'justify-center px-2'
-              )}
-            >
-              {/* Icon — with a dot overlay when collapsed and badge > 0 */}
+          const inner = (
+            <>
               <span className="relative shrink-0">
                 <item.icon className={cn('w-5 h-5', isActive && 'text-primary-foreground')} />
                 {collapsed && badgeCount > 0 && (
@@ -317,13 +296,26 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
                 <span className="ml-auto w-2 h-2 rounded-full bg-orange-500 animate-pulse shrink-0" />
               )}
               {!collapsed && badgeCount > 0 && (
-                <span className={cn(
-                  'ml-auto min-w-[20px] h-5 flex items-center justify-center rounded-full text-[10px] font-black px-1 shrink-0',
-                  isActive ? 'bg-white/20 text-white' : 'bg-red-100 text-red-600'
-                )}>
+                <span
+                  className={cn(
+                    'ml-auto min-w-[20px] h-5 flex items-center justify-center rounded-full text-[10px] font-black px-1 shrink-0',
+                    isActive ? 'bg-white/20 text-white' : 'bg-red-100 text-red-600 dark:bg-red-500/20 dark:text-red-400'
+                  )}
+                >
                   {badgeCount > 99 ? '99+' : badgeCount}
                 </span>
               )}
+            </>
+          );
+
+          return (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              onClick={onMobileClose}
+              className={linkClass}
+            >
+              {inner}
             </NavLink>
           );
         })}

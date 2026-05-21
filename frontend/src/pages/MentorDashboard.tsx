@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ClipboardCheck, Users, Clock, CheckCircle2, XCircle,
-  AlertCircle, ChevronRight, Loader2, Eye, Search, Filter,
+  AlertCircle, ArrowLeft, ChevronRight, Loader2, Eye, Search, Filter,
   FileText, Calendar, RotateCcw, X, Building2, BookOpen,
   Send, RefreshCw, Download, BarChart2, Package, Star,
   Plus, Trash2, PenLine, Boxes, MapPin, Lock
@@ -13,12 +13,23 @@ import { InlineNotifications } from '@/components/InlineNotifications';
 import { applicationService } from '@/services/applicationService';
 import type { MentorStats, ApplicationListItem, ApplicationDetail } from '@/services/applicationService';
 import { cn } from '@/lib/utils';
+import { formatApplicationAreasDisplay } from '@/lib/applicationAreas';
 import {
   listRubrics, getAssessments, getMyStartups, listPeriods, getPeriodPendingEvaluations,
+  getMentorActionSummary,
   type EvaluationRubric, type RubricAssessment, type EvaluationPeriod, type PendingEval,
+  type MentorStartupActionSummary,
 } from '@/services/evaluationService';
+import {
+  MENTOR_PANELS,
+  actionCountForPanel,
+  mentorStartupsListPath,
+  mentorStartupPath,
+  type MentorStartupPanel,
+} from '@/lib/mentorWorkspace';
 import { RubricAssessmentForm } from '@/components/RubricAssessmentForm';
 import { listEvents, registerForEvent, cancelRegistration, type EventItem } from '@/services/eventService';
+import { EventAttendancePanel } from '@/components/EventAttendancePanel';
 import {
   getIncomingRequests, reviewRequest, type ResourceRequest,
   getMyListings, createListing, updateListing, deleteListing,
@@ -36,6 +47,7 @@ import { getMentorEvidenceQueue, getMentorCompletedEvidence, verifyEvidence } fr
 import { DocStatusBadge } from '@/components/ScrollToSign';
 import { AwardLetterTemplate } from '@/components/DocumentTemplates';
 import type { IncubationDocument, GrantEvidence } from '@/types';
+import { MentorAIReviewSidebar } from '@/components/MentorAIReviewSidebar';
 
 const statusConfig: Record<string, { label: string; color: string; icon: React.ElementType }> = {
   submitted: { label: 'Pending Review', color: 'bg-blue-100 text-blue-700', icon: Clock },
@@ -122,8 +134,13 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
           <p className="font-bold">{error || 'Application not found.'}</p>
         </div>
       ) : (
+        <>
+        <MentorAIReviewSidebar
+          applicationId={appId}
+          onUseSuggestedNotes={(text) => setNotes(text)}
+        />
         <div className="grid lg:grid-cols-3 gap-6 items-start">
-          {/* Left: full application content */}
+          {/* Application content */}
           <div className="lg:col-span-2 space-y-5">
             {/* Applicant info */}
             <div className="bg-card border border-border rounded-2xl p-6">
@@ -148,7 +165,7 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
               { title: 'Background & Justification', content: detail.background_justification },
               { title: 'General Objective', content: detail.general_objective },
               { title: 'Specific Objectives', content: detail.specific_objectives },
-              { title: 'Application Area', content: detail.application_area },
+              { title: 'Application Area', content: formatApplicationAreasDisplay(detail.application_area) || '—' },
               { title: 'Methodology', content: detail.methodology },
               { title: 'Expected Output', content: detail.expected_output },
               { title: 'Timeline / Work Plan', content: detail.timeline_workplan },
@@ -186,8 +203,8 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
             )}
           </div>
 
-          {/* Right: sticky decision panel */}
-          <div className="lg:sticky lg:top-6 space-y-4">
+          {/* Decision panel */}
+          <div className="lg:sticky lg:top-6">
             <div className="bg-card border border-border rounded-2xl p-5 space-y-4">
               <h3 className="text-sm font-black uppercase tracking-widest text-muted-foreground">Your Decision</h3>
 
@@ -249,6 +266,7 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
             </div>
           </div>
         </div>
+        </>
       )}
 
       {/* Approve confirmation dialog */}
@@ -608,7 +626,13 @@ function AssessmentsView({ onReview }: { onReview: (id: string) => void }) {
 
 // ─── Evaluations Tab ─────────────────────────────────────────────────────────
 
-function EvaluationsTab() {
+function EvaluationsTab({
+  startupId,
+  onWorkDone,
+}: {
+  startupId?: string;
+  onWorkDone?: () => void;
+} = {}) {
   const [periods, setPeriods] = useState<EvaluationPeriod[]>([]);
   const [rubrics, setRubrics] = useState<EvaluationRubric[]>([]);
   const [loading, setLoading] = useState(true);
@@ -733,7 +757,10 @@ function EvaluationsTab() {
                 evaluationPeriodId={selectedPeriod.id}
                 progressReportId={assessingEval.progress_report_id}
                 periodLabel={selectedPeriod.label}
-                onSubmitted={() => setSubmittedOk(true)}
+                onSubmitted={() => {
+                  setSubmittedOk(true);
+                  onWorkDone?.();
+                }}
                 onCancel={() => setAssessingEval(null)}
               />
             </div>
@@ -743,12 +770,25 @@ function EvaluationsTab() {
     );
   }
 
+  const scopedPending = startupId
+    ? pendingEvals.filter(e => e.startup_id === startupId)
+    : pendingEvals;
+  const scopedCompleted = startupId
+    ? completedAssessments.filter(a => a.startup_id === startupId)
+    : completedAssessments;
+
   // ── Period list view ──────────────────────────────────────────────────────────
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
       <div>
-        <h2 className="text-xl font-black text-foreground">Startup Evaluations</h2>
-        <p className="text-sm text-muted-foreground mt-0.5">Evaluate assigned startups within coordinator-defined periods.</p>
+        <h2 className="text-xl font-black text-foreground">
+          {startupId ? 'Evaluations' : 'Startup Evaluations'}
+        </h2>
+        <p className="text-sm text-muted-foreground mt-0.5">
+          {startupId
+            ? 'Review progress reports and submit rubric assessments for this startup.'
+            : 'Evaluate assigned startups within coordinator-defined periods.'}
+        </p>
       </div>
 
       {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
@@ -801,13 +841,13 @@ function EvaluationsTab() {
                   {/* Pending column */}
                   <div className="space-y-3">
                     <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
-                      <Clock size={12} /> Pending ({pendingEvals.length})
+                      <Clock size={12} /> Pending ({scopedPending.length})
                     </p>
-                    {pendingEvals.length === 0 ? (
+                    {scopedPending.length === 0 ? (
                       <p className="text-sm text-muted-foreground text-center py-8 border border-dashed border-border rounded-xl">
                         No pending evaluations — all done!
                       </p>
-                    ) : pendingEvals.map(ev => (
+                    ) : scopedPending.map(ev => (
                       <div key={ev.startup_id} className="bg-card border border-border rounded-2xl p-4 space-y-3">
                         <div>
                           <p className="font-bold text-foreground text-sm">{ev.startup_name}</p>
@@ -833,13 +873,13 @@ function EvaluationsTab() {
                   {/* Completed column */}
                   <div className="space-y-3">
                     <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
-                      <CheckCircle2 size={12} /> Completed ({completedAssessments.length})
+                      <CheckCircle2 size={12} /> Completed ({scopedCompleted.length})
                     </p>
-                    {completedAssessments.length === 0 ? (
+                    {scopedCompleted.length === 0 ? (
                       <p className="text-sm text-muted-foreground text-center py-8 border border-dashed border-border rounded-xl">
                         No assessments submitted yet.
                       </p>
-                    ) : completedAssessments.map(a => {
+                    ) : scopedCompleted.map(a => {
                       const score = parseFloat(String(a.weighted_score));
                       const scoreColor = score >= 3.5 ? 'text-green-700' : score >= 2.5 ? 'text-amber-700' : 'text-red-700';
                       const scoreBg = score >= 3.5 ? 'bg-green-100' : score >= 2.5 ? 'bg-amber-100' : 'bg-red-100';
@@ -883,6 +923,7 @@ function MentorEventsTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [registering, setRegistering] = useState<string | null>(null);
+  const [attendanceEventId, setAttendanceEventId] = useState<string | null>(null);
 
   useEffect(() => {
     listEvents().then(r => setEvents(r.data))
@@ -933,17 +974,36 @@ function MentorEventsTab() {
                 </p>
                 <p className="text-xs text-muted-foreground">{ev.registration_count} registered{ev.max_attendees ? ` / ${ev.max_attendees}` : ''}</p>
               </div>
-              <button
-                onClick={() => handleToggleReg(ev, false)}
-                disabled={registering === ev.id}
-                className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border border-primary text-primary rounded-xl hover:bg-primary/10 transition disabled:opacity-50"
-              >
-                {registering === ev.id ? <Loader2 size={12} className="animate-spin" /> : null}
-                Register
-              </button>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setAttendanceEventId(ev.id)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-secondary border border-border rounded-xl hover:bg-primary/10"
+                >
+                  <CheckCircle2 size={13} /> Roster
+                </button>
+                <button
+                  onClick={() => handleToggleReg(ev, false)}
+                  disabled={registering === ev.id}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border border-primary text-primary rounded-xl hover:bg-primary/10 transition disabled:opacity-50"
+                >
+                  {registering === ev.id ? <Loader2 size={12} className="animate-spin" /> : null}
+                  Register
+                </button>
+              </div>
             </div>
           ))}
         </div>
+      )}
+
+      {attendanceEventId && (
+        <EventAttendancePanel
+          eventId={attendanceEventId}
+          onClose={() => {
+            setAttendanceEventId(null);
+            listEvents().then((r) => setEvents(r.data));
+          }}
+        />
       )}
     </motion.div>
   );
@@ -951,7 +1011,13 @@ function MentorEventsTab() {
 
 // ─── Resource Requests Tab (Mentor) ──────────────────────────────────────────
 
-function ResourceRequestsTab() {
+function ResourceRequestsTab({
+  startupId,
+  onWorkDone,
+}: {
+  startupId?: string;
+  onWorkDone?: () => void;
+} = {}) {
   const [requests, setRequests] = useState<ResourceRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -978,15 +1044,17 @@ function ResourceRequestsTab() {
     setError('');
     try {
       await reviewRequest(id, { status, mentor_notes: notes[id] || undefined });
-      load();
+      await load();
+      onWorkDone?.();
     } catch { setError('Failed to submit review.'); }
     finally { setReviewing(null); }
   };
 
   if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-primary" size={28} /></div>;
 
-  const pending = requests.filter(r => r.status === 'pending');
-  const resolved = requests.filter(r => r.status === 'approved' || r.status === 'rejected');
+  const scoped = startupId ? requests.filter(r => r.startup_id === startupId) : requests;
+  const pending = scoped.filter(r => r.status === 'pending');
+  const resolved = scoped.filter(r => r.status === 'approved' || r.status === 'rejected');
 
   const statusBadge = (status: ResourceRequest['status']) => {
     if (status === 'approved') return 'bg-green-100 text-green-700';
@@ -999,7 +1067,11 @@ function ResourceRequestsTab() {
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
       <div>
         <h2 className="text-xl font-black text-foreground">Resource Requests</h2>
-        <p className="text-sm text-muted-foreground mt-0.5">Review, approve, reject, or request revisions on startup resource requests.</p>
+        <p className="text-sm text-muted-foreground mt-0.5">
+          {startupId
+            ? 'Review and respond to this startup’s resource requests.'
+            : 'Review, approve, reject, or request revisions on startup resource requests.'}
+        </p>
       </div>
 
       {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
@@ -1108,7 +1180,7 @@ const STAGE_DESCRIPTION: Record<number, string> = {
 
 type MentorStartup = import('@/services/evaluationService').MentorStartup;
 
-function StartupDetailPanel({ startup, onClose }: { startup: MentorStartup; onClose: () => void }) {
+function StartupOverview({ startup }: { startup: MentorStartup }) {
   const statusColor = cn(
     'text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest',
     startup.pipeline_status === 'approved' || startup.pipeline_status === 'incubating'
@@ -1119,6 +1191,67 @@ function StartupDetailPanel({ startup, onClose }: { startup: MentorStartup; onCl
   );
 
   return (
+    <div className="space-y-5">
+      <div className="bg-secondary/20 border border-border rounded-2xl p-5 space-y-4">
+        <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Current Status</p>
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <span className={statusColor}>{startup.pipeline_status.replace(/_/g, ' ')}</span>
+          <span className="text-xs text-muted-foreground font-medium">
+            Stage {startup.pipeline_stage} — {STAGE_LABEL[startup.pipeline_stage] ?? 'Unknown'}
+          </span>
+        </div>
+        <p className="text-sm text-foreground/80 leading-relaxed">
+          {STAGE_DESCRIPTION[startup.pipeline_stage] ?? 'This startup is progressing through the innovation pipeline.'}
+        </p>
+      </div>
+
+      <div className="space-y-3">
+        <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Details</p>
+        {[
+          { label: 'Startup Name', value: startup.name },
+          { label: 'Founder', value: startup.founder_name },
+          { label: 'Department', value: startup.department },
+          { label: 'Pipeline Stage', value: `${startup.pipeline_stage} — ${STAGE_LABEL[startup.pipeline_stage] ?? 'Unknown'}` },
+          { label: 'Pipeline Status', value: startup.pipeline_status.replace(/_/g, ' ') },
+        ].map(({ label, value }) => (
+          <div key={label} className="flex items-center justify-between gap-4 py-2 border-b border-border/50">
+            <span className="text-xs text-muted-foreground">{label}</span>
+            <span className="text-xs font-semibold text-foreground text-right">{value}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-3">
+        <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Pipeline Progress</p>
+        <div className="space-y-2">
+          {Object.entries(STAGE_LABEL).map(([stageNum, label]) => {
+            const stage = Number(stageNum);
+            const isPast = stage < startup.pipeline_stage;
+            const isCurrent = stage === startup.pipeline_stage;
+            return (
+              <div key={stage} className={cn(
+                'flex items-center gap-3 px-3 py-2 rounded-xl text-xs',
+                isCurrent ? 'bg-primary/10 border border-primary/20' : isPast ? 'opacity-50' : 'opacity-30'
+              )}>
+                <div className={cn(
+                  'w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0',
+                  isCurrent ? 'bg-primary text-primary-foreground' : isPast ? 'bg-green-500 text-white' : 'bg-border text-muted-foreground'
+                )}>
+                  {isPast ? <CheckCircle2 size={12} /> : isCurrent ? <span className="text-[9px] font-black">{stage}</span> : <span className="text-[9px]">{stage}</span>}
+                </div>
+                <span className={cn('font-medium', isCurrent && 'font-bold text-primary')}>{label}</span>
+                {isCurrent && <span className="ml-auto text-[9px] font-black text-primary uppercase tracking-wider">Current</span>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StartupDetailPanel({ startup, onClose }: { startup: MentorStartup; onClose: () => void }) {
+  return (
     <div className="fixed inset-0 z-50 flex items-start justify-end">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
       <motion.div
@@ -1128,7 +1261,6 @@ function StartupDetailPanel({ startup, onClose }: { startup: MentorStartup; onCl
         transition={{ type: 'spring', damping: 30, stiffness: 300 }}
         className="relative z-10 w-full max-w-md h-screen bg-card border-l border-border shadow-2xl flex flex-col overflow-hidden"
       >
-        {/* Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-border flex-shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center font-black text-primary">
@@ -1143,66 +1275,8 @@ function StartupDetailPanel({ startup, onClose }: { startup: MentorStartup; onCl
             <X className="w-5 h-5 text-muted-foreground" />
           </button>
         </div>
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          {/* Status overview */}
-          <div className="bg-secondary/20 border border-border rounded-2xl p-5 space-y-4">
-            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Current Status</p>
-            <div className="flex items-center justify-between">
-              <span className={statusColor}>{startup.pipeline_status.replace(/_/g, ' ')}</span>
-              <span className="text-xs text-muted-foreground font-medium">
-                Stage {startup.pipeline_stage} — {STAGE_LABEL[startup.pipeline_stage] ?? 'Unknown'}
-              </span>
-            </div>
-            <p className="text-sm text-foreground/80 leading-relaxed">
-              {STAGE_DESCRIPTION[startup.pipeline_stage] ?? 'This startup is progressing through the innovation pipeline.'}
-            </p>
-          </div>
-
-          {/* Details */}
-          <div className="space-y-3">
-            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Details</p>
-            {[
-              { label: 'Startup Name', value: startup.name },
-              { label: 'Founder', value: startup.founder_name },
-              { label: 'Department', value: startup.department },
-              { label: 'Pipeline Stage', value: `${startup.pipeline_stage} — ${STAGE_LABEL[startup.pipeline_stage] ?? 'Unknown'}` },
-              { label: 'Pipeline Status', value: startup.pipeline_status.replace(/_/g, ' ') },
-            ].map(({ label, value }) => (
-              <div key={label} className="flex items-center justify-between gap-4 py-2 border-b border-border/50">
-                <span className="text-xs text-muted-foreground">{label}</span>
-                <span className="text-xs font-semibold text-foreground text-right">{value}</span>
-              </div>
-            ))}
-          </div>
-
-          {/* Pipeline progress */}
-          <div className="space-y-3">
-            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Pipeline Progress</p>
-            <div className="space-y-2">
-              {Object.entries(STAGE_LABEL).map(([stageNum, label]) => {
-                const stage = Number(stageNum);
-                const isPast = stage < startup.pipeline_stage;
-                const isCurrent = stage === startup.pipeline_stage;
-                return (
-                  <div key={stage} className={cn(
-                    'flex items-center gap-3 px-3 py-2 rounded-xl text-xs',
-                    isCurrent ? 'bg-primary/10 border border-primary/20' : isPast ? 'opacity-50' : 'opacity-30'
-                  )}>
-                    <div className={cn(
-                      'w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0',
-                      isCurrent ? 'bg-primary text-primary-foreground' : isPast ? 'bg-green-500 text-white' : 'bg-border text-muted-foreground'
-                    )}>
-                      {isPast ? <CheckCircle2 size={12} /> : isCurrent ? <span className="text-[9px] font-black">{stage}</span> : <span className="text-[9px]">{stage}</span>}
-                    </div>
-                    <span className={cn('font-medium', isCurrent && 'font-bold text-primary')}>{label}</span>
-                    {isCurrent && <span className="ml-auto text-[9px] font-black text-primary uppercase tracking-wider">Current</span>}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+        <div className="flex-1 overflow-y-auto p-6">
+          <StartupOverview startup={startup} />
         </div>
       </motion.div>
     </div>
@@ -2143,7 +2217,15 @@ function MentorAgreementCard({ startup, onDone }: { startup: MentorAgreementStar
   );
 }
 
-function IncubationDocsTab() {
+function IncubationDocsTab({
+  startupId,
+  variant = 'all',
+  onWorkDone,
+}: {
+  startupId?: string;
+  variant?: 'all' | 'documents' | 'award-letters';
+  onWorkDone?: () => void;
+} = {}) {
   const [queue, setQueue] = useState<DocWithMeta[]>([]);
   const [completed, setCompleted] = useState<DocWithMeta[]>([]);
   const [agreementStartups, setAgreementStartups] = useState<MentorAgreementStartup[]>([]);
@@ -2182,6 +2264,7 @@ function IncubationDocsTab() {
       setReviewing(null);
       setComment('');
       await load();
+      onWorkDone?.();
     } catch (err: any) {
       setReviewError(err?.response?.data?.error?.message || 'Failed to submit review. Please try again.');
     } finally { setSubmitting(false); }
@@ -2189,12 +2272,21 @@ function IncubationDocsTab() {
 
   if (loading) return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
 
+  const scopedQueue = startupId ? queue.filter(d => d.startup_id === startupId) : queue;
+  const scopedCompleted = startupId ? completed.filter(d => d.startup_id === startupId) : completed;
+  const scopedAgreements = startupId
+    ? agreementStartups.filter(s => s.startup_id === startupId)
+    : agreementStartups;
+
+  const showAgreements = variant === 'all' || variant === 'award-letters';
+  const showDocQueue = variant === 'all' || variant === 'documents';
+
   const sharedProps = { expanded, setExpanded, reviewing, setReviewing, comment, setComment, submitting, reviewError, setReviewError, onReview: handleReview };
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
 
-      {/* ── Agreement Letter Generation ── */}
+      {showAgreements && (
       <div className="space-y-3">
         <div>
           <h3 className="text-base font-black text-foreground flex items-center gap-2">
@@ -2204,42 +2296,45 @@ function IncubationDocsTab() {
             Generate and send agreement letters to innovators. Unlocks when both Proposal and Budget are approved.
           </p>
         </div>
-        {agreementStartups.length === 0 ? (
+        {scopedAgreements.length === 0 ? (
           <div className="text-center py-10 bg-card border border-dashed border-border rounded-2xl">
             <FileText className="w-8 h-8 text-muted-foreground/20 mx-auto mb-2" />
-            <p className="text-sm text-muted-foreground font-medium">No assigned startups found.</p>
+            <p className="text-sm text-muted-foreground font-medium">
+              {startupId ? 'No agreement letter action needed for this startup.' : 'No assigned startups found.'}
+            </p>
           </div>
         ) : (
           <div className="space-y-3">
-            {agreementStartups.map(s => (
-              <MentorAgreementCard key={s.startup_id} startup={s} onDone={load} />
+            {scopedAgreements.map(s => (
+              <MentorAgreementCard key={s.startup_id} startup={s} onDone={() => { load(); onWorkDone?.(); }} />
             ))}
           </div>
         )}
       </div>
+      )}
 
-      {/* ── Document Review Queue ── */}
+      {showDocQueue && (
       <div className="space-y-3">
         <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
-          <Clock size={12} /> Pending Review ({queue.length})
+          <Clock size={12} /> Pending Review ({scopedQueue.length})
         </p>
-        {queue.length === 0 ? (
+        {scopedQueue.length === 0 ? (
           <div className="text-center py-12 bg-card border border-dashed border-border rounded-2xl">
             <FileText className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
             <p className="text-muted-foreground font-medium text-sm">No documents pending review.</p>
           </div>
-        ) : queue.map((doc, i) => (
+        ) : scopedQueue.map((doc, i) => (
           <DocCard key={doc.id} doc={doc} i={i} {...sharedProps} />
         ))}
       </div>
+      )}
 
-      {/* Completed */}
-      {completed.length > 0 && (
+      {showDocQueue && scopedCompleted.length > 0 && (
         <div className="space-y-3">
           <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
-            <CheckCircle2 size={12} /> Completed Reviews ({completed.length})
+            <CheckCircle2 size={12} /> Completed Reviews ({scopedCompleted.length})
           </p>
-          {completed.map((doc, i) => (
+          {scopedCompleted.map((doc, i) => (
             <DocCard key={doc.id} doc={doc} i={i} {...sharedProps} readOnly />
           ))}
         </div>
@@ -2614,17 +2709,26 @@ function AwardLetterCard({ item, onIssued }: { item: CompletedAgreement; onIssue
 
 // ── AwardLettersTab ───────────────────────────────────────────────────────────
 
-function AwardLettersTab() {
+function AwardLettersTab({
+  startupId,
+  onWorkDone,
+}: {
+  startupId?: string;
+  onWorkDone?: () => void;
+} = {}) {
   const [agreements, setAgreements] = useState<CompletedAgreement[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
   const load = useCallback(async () => {
     setLoadError('');
-    try { setAgreements(await getMentorCompletedAgreements()); }
+    try {
+      const all = await getMentorCompletedAgreements();
+      setAgreements(startupId ? all.filter(a => a.startup_id === startupId) : all);
+    }
     catch { setLoadError('Failed to load startups. Please try again.'); }
     finally { setLoading(false); }
-  }, []);
+  }, [startupId]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -2662,7 +2766,7 @@ function AwardLettersTab() {
         <div className="space-y-6">
           {agreements.map((item, i) => (
             <motion.div key={item.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <AwardLetterCard item={item} onIssued={load} />
+              <AwardLetterCard item={item} onIssued={() => { load(); onWorkDone?.(); }} />
             </motion.div>
           ))}
         </div>
@@ -2729,7 +2833,13 @@ function EvidenceRow({ ev, verifying, onVerify, readOnly }: {
   );
 }
 
-function GrantEvidenceTab() {
+function GrantEvidenceTab({
+  startupId,
+  onWorkDone,
+}: {
+  startupId?: string;
+  onWorkDone?: () => void;
+} = {}) {
   const [pending, setPending] = useState<GrantEvidence[]>([]);
   const [done, setDone] = useState<GrantEvidence[]>([]);
   const [loading, setLoading] = useState(true);
@@ -2738,11 +2848,13 @@ function GrantEvidenceTab() {
   const load = useCallback(async () => {
     try {
       const [q, c] = await Promise.all([getMentorEvidenceQueue(), getMentorCompletedEvidence()]);
-      setPending(q);
-      setDone(c);
+      const filter = (list: GrantEvidence[]) =>
+        startupId ? list.filter(e => e.startup_id === startupId) : list;
+      setPending(filter(q));
+      setDone(filter(c));
     } catch { /* silent */ }
     finally { setLoading(false); }
-  }, []);
+  }, [startupId]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -2751,6 +2863,7 @@ function GrantEvidenceTab() {
     try {
       await verifyEvidence(id, status);
       await load();
+      onWorkDone?.();
     } catch { /* silent */ }
     finally { setVerifying(null); }
   };
@@ -2759,7 +2872,6 @@ function GrantEvidenceTab() {
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-      {/* Pending */}
       <div className="space-y-3">
         <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
           <Clock size={12} /> Pending Verification ({pending.length})
@@ -2787,6 +2899,298 @@ function GrantEvidenceTab() {
       )}
     </motion.div>
   );
+}
+
+// ─── Mentor startup hub ───────────────────────────────────────────────────────
+
+function HubActionBadge({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      className={cn(
+        'min-w-[18px] h-[18px] flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-black px-1',
+        className
+      )}
+      title="Action needed"
+    >
+      {count > 99 ? '99+' : count}
+    </span>
+  );
+}
+
+function hubFirstPanelWithAction(
+  actions: MentorStartupActionSummary['actions']
+): MentorStartupPanel {
+  const order: MentorStartupPanel[] = ['evaluations', 'documents', 'resources', 'grants', 'award-letters'];
+  for (const p of order) {
+    if (actionCountForPanel(actions, p) > 0) return p;
+  }
+  return 'overview';
+}
+
+function MentorStartupsListHub() {
+  const [startups, setStartups] = useState<MentorStartupActionSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await getMentorActionSummary();
+      setStartups(data.startups);
+    } catch {
+      try {
+        const { data } = await getMyStartups();
+        setStartups(
+          data.map(s => ({
+            ...s,
+            actions: { evaluations: 0, documents: 0, grants: 0, resources: 0, award_letters: 0 },
+            total: 0,
+          }))
+        );
+      } catch {
+        setError('Failed to load your startups.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  if (loading) {
+    return (
+      <div className="flex justify-center py-20">
+        <Loader2 className="animate-spin text-primary" size={28} />
+      </div>
+    );
+  }
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+      <div>
+        <h2 className="text-xl font-black text-foreground">My Startups</h2>
+        <p className="text-sm text-muted-foreground mt-0.5">
+          Open a startup workspace to review evaluations, documents, grants, and resource requests in one place.
+        </p>
+      </div>
+      {error && (
+        <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>
+      )}
+      {startups.length === 0 ? (
+        <div className="bg-card border border-dashed border-border rounded-2xl p-14 text-center">
+          <Building2 className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
+          <p className="font-bold text-foreground mb-1">No startups assigned yet</p>
+          <p className="text-sm text-muted-foreground">The coordinator will assign startups to you.</p>
+        </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {startups.map(s => (
+            <Link
+              key={s.id}
+              to={mentorStartupPath(s.id, s.total > 0 ? hubFirstPanelWithAction(s.actions) : 'overview')}
+              className="text-left bg-card border border-border rounded-2xl p-5 space-y-3 hover:border-primary/50 hover:shadow-md transition-all group relative"
+            >
+              {s.total > 0 && (
+                <span className="absolute top-3 right-3 flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-red-600 bg-red-50 border border-red-200 rounded-full px-2 py-0.5">
+                  <AlertCircle size={10} /> Action needed
+                </span>
+              )}
+              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center font-black text-primary text-sm">
+                {s.name.slice(0, 2).toUpperCase()}
+              </div>
+              <div>
+                <p className="font-black text-foreground group-hover:text-primary transition-colors pr-16">{s.name}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{s.founder_name}</p>
+                <p className="text-xs text-muted-foreground">{s.department}</p>
+              </div>
+              <div className="pt-1 border-t border-border flex items-center justify-between">
+                <span className="text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest bg-secondary/50 text-muted-foreground">
+                  Stage {s.pipeline_stage}
+                </span>
+                <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
+              </div>
+            </Link>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+function MentorStartupWorkspaceHub({ startupId, panel }: { startupId: string; panel: MentorStartupPanel }) {
+  const navigate = useNavigate();
+  const [, setSearchParams] = useSearchParams();
+  const [startup, setStartup] = useState<MentorStartup | null>(null);
+  const [actions, setActions] = useState<MentorStartupActionSummary['actions'] | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const refreshSummary = useCallback(async () => {
+    try {
+      const { data } = await getMentorActionSummary();
+      const row = data.startups.find(s => s.id === startupId);
+      if (row) {
+        setActions(row.actions);
+        setStartup({
+          id: row.id,
+          name: row.name,
+          founder_name: row.founder_name,
+          department: row.department,
+          pipeline_stage: row.pipeline_stage,
+          pipeline_status: row.pipeline_status,
+        });
+      }
+    } catch { /* keep previous */ }
+  }, [startupId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const { data } = await getMentorActionSummary();
+        const row = data.startups.find(s => s.id === startupId);
+        if (row && !cancelled) {
+          setStartup({
+            id: row.id,
+            name: row.name,
+            founder_name: row.founder_name,
+            department: row.department,
+            pipeline_stage: row.pipeline_stage,
+            pipeline_status: row.pipeline_status,
+          });
+          setActions(row.actions);
+        } else {
+          const { data: list } = await getMyStartups();
+          const s = list.find(x => x.id === startupId);
+          if (s && !cancelled) {
+            setStartup(s);
+            setActions({ evaluations: 0, documents: 0, grants: 0, resources: 0, award_letters: 0 });
+          }
+        }
+      } catch {
+        if (!cancelled) setStartup(null);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [startupId]);
+
+  const setPanel = (p: MentorStartupPanel) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', 'startups');
+      next.set('startup', startupId);
+      next.set('panel', p);
+      return next;
+    });
+  };
+
+  if (loading) {
+    return (
+      <div className="flex justify-center py-20">
+        <Loader2 className="animate-spin text-primary" size={28} />
+      </div>
+    );
+  }
+
+  if (!startup) {
+    return (
+      <div className="space-y-4">
+        <button
+          type="button"
+          onClick={() => navigate(mentorStartupsListPath())}
+          className="flex items-center gap-1.5 text-sm font-bold text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft size={16} /> All startups
+        </button>
+        <p className="text-sm text-red-600">Startup not found or you are not assigned to it.</p>
+      </div>
+    );
+  }
+
+  const workDone = () => { refreshSummary(); };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            to={mentorStartupsListPath()}
+            className="p-2 rounded-lg hover:bg-secondary text-muted-foreground hover:text-foreground shrink-0"
+            title="All startups"
+          >
+            <ArrowLeft size={18} />
+          </Link>
+          <div className="min-w-0">
+            <h2 className="text-xl font-black text-foreground truncate">{startup.name}</h2>
+            <p className="text-sm text-muted-foreground truncate">
+              {startup.founder_name} · Stage {startup.pipeline_stage}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <nav className="flex flex-wrap gap-1.5 p-1 bg-secondary/30 rounded-xl border border-border">
+        {MENTOR_PANELS.map(({ id, label }) => {
+          const count = actions ? actionCountForPanel(actions, id) : 0;
+          const active = panel === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setPanel(id)}
+              className={cn(
+                'relative flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition',
+                active
+                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  : 'text-muted-foreground hover:bg-card hover:text-foreground'
+              )}
+            >
+              {label}
+              <HubActionBadge count={count} className={active ? 'bg-primary-foreground text-primary' : undefined} />
+              {count > 0 && !active && (
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-red-500" aria-hidden />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {actions && Object.values(actions).some(n => n > 0) && (
+        <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2 flex items-center gap-2">
+          <AlertCircle size={14} className="shrink-0" />
+          This startup has pending items — check sections with a red badge.
+        </p>
+      )}
+
+      <div key={`${startupId}-${panel}`}>
+        {panel === 'overview' && <StartupOverview startup={startup} />}
+        {panel === 'evaluations' && <EvaluationsTab startupId={startupId} onWorkDone={workDone} />}
+        {panel === 'documents' && (
+          <IncubationDocsTab startupId={startupId} variant="documents" onWorkDone={workDone} />
+        )}
+        {panel === 'award-letters' && (
+          <div className="space-y-8">
+            <IncubationDocsTab startupId={startupId} variant="award-letters" onWorkDone={workDone} />
+            <AwardLettersTab startupId={startupId} onWorkDone={workDone} />
+          </div>
+        )}
+        {panel === 'grants' && <GrantEvidenceTab startupId={startupId} onWorkDone={workDone} />}
+        {panel === 'resources' && <ResourceRequestsTab startupId={startupId} onWorkDone={workDone} />}
+      </div>
+    </div>
+  );
+}
+
+function MentorHub() {
+  const [searchParams] = useSearchParams();
+  const startupId = searchParams.get('startup');
+  const panel = (searchParams.get('panel') || 'overview') as MentorStartupPanel;
+  if (startupId) return <MentorStartupWorkspaceHub startupId={startupId} panel={panel} />;
+  return <MentorStartupsListHub />;
 }
 
 // ─── Root ─────────────────────────────────────────────────────────────────────
@@ -2861,15 +3265,13 @@ export function MentorDashboard() {
     <div className="space-y-8 animate-in fade-in duration-500">
       {activeTab === 'overview' && mentorData && <OverviewView data={mentorData} user={user} onReview={setReviewingId} />}
       {activeTab === 'assessments' && <AssessmentsView onReview={setReviewingId} />}
-      {activeTab === 'evaluations' && <EvaluationsTab />}
       {activeTab === 'events' && <MentorEventsTab />}
-      {activeTab === 'resources' && <ResourceRequestsTab />}
       {activeTab === 'resource-listings' && <MentorResourceListingsTab />}
-      {activeTab === 'startups' && <StartupsTab />}
+      {activeTab === 'startups' && <MentorHub />}
       {activeTab === 'calendar' && <CalendarTab />}
-      {activeTab === 'documents' && <IncubationDocsTab />}
-      {activeTab === 'award-letters' && <AwardLettersTab />}
-      {activeTab === 'grants' && <GrantEvidenceTab />}
+      {['evaluations', 'documents', 'award-letters', 'grants', 'resources'].includes(activeTab) && (
+        <Navigate to="/dashboard/mentor?tab=startups" replace />
+      )}
       {!['overview', 'assessments', 'evaluations', 'events', 'resources', 'resource-listings', 'startups', 'calendar', 'documents', 'award-letters', 'grants'].includes(activeTab) && mentorData && (
         <OverviewView data={mentorData} user={user} onReview={setReviewingId} />
       )}
