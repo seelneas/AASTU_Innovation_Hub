@@ -4,7 +4,10 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const cookieParser = require('cookie-parser');
 const logger = require('./utils/logger');
+const { ensureUploadDirs } = require('./utils/uploadPaths');
 require('dotenv').config();
+
+ensureUploadDirs();
 
 const app = express();
 
@@ -74,6 +77,7 @@ app.use('/api/v1/uil', require('./routes/uilRoutes'));
 app.use('/api/v1/investor', require('./routes/investorRoutes'));
 app.use('/api/v1/admin', require('./routes/adminRoutes'));
 app.use('/api/v1/projects', require('./routes/projectRoutes'));
+app.use('/api/v1/ai', require('./routes/aiRoutes'));
 
 // 404 Handler
 app.use((req, res) => {

@@ -1,5 +1,8 @@
+require('dotenv').config();
 const app = require('./app');
 const http = require('http');
+const { verifySmtpConnection } = require('./services/emailService');
+const { initEmailTransport } = require('./services/emailService');
 const { startWindowAutomationJob } = require('./jobs/windowAutomationJob');
 const { startEvaluationAutoCloseJob } = require('./jobs/evaluationAutoClose');
 const { startCompetitionStatusJob } = require('./jobs/competitionStatusJob');
@@ -12,8 +15,14 @@ const PORT = process.env.PORT || 3000;
 
 const server = http.createServer(app);
 
-server.listen(PORT, () => {
+server.listen(PORT, async () => {
   console.log(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
+  await verifySmtpConnection();
+  if (process.env.GOOGLE_CLIENT_ID && process.env.NODE_ENV !== 'production') {
+    console.log(
+      `Google OAuth callback (register this exact URI in Google Cloud Console): ${process.env.GOOGLE_CALLBACK_URL || `http://localhost:${PORT}/api/v1/auth/google/callback`}`
+    );
+  }
   startWindowAutomationJob();
   startEvaluationAutoCloseJob();
   startCompetitionStatusJob();
