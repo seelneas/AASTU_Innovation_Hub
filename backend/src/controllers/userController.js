@@ -4,7 +4,10 @@ const { createNotificationInternal } = require('./notificationController');
 exports.getMe = async (req, res, next) => {
   try {
     const result = await db.query(
-      'SELECT id, email, full_name, role, is_verified, must_change_password, college, department, phone, created_at FROM users WHERE id = $1',
+      `SELECT id, email, full_name, role, is_verified, must_change_password,
+              college, department, phone, created_at,
+              (password_hash IS NOT NULL) AS has_password
+       FROM users WHERE id = $1`,
       [req.user.user_id]
     );
 
@@ -26,12 +29,52 @@ exports.getMe = async (req, res, next) => {
 };
 
 exports.updateMe = async (req, res, next) => {
-  const { full_name, phone } = req.body;
+  const { full_name, phone, college, department } = req.body;
   try {
+    const roleResult = await db.query('SELECT role FROM users WHERE id = $1', [req.user.user_id]);
+    if (roleResult.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'AUTH_007', message: 'User not found' }
+      });
+    }
+    const role = roleResult.rows[0].role;
+    const isInnovator = role === 'STU';
+
     const result = await db.query(
-      'UPDATE users SET full_name = COALESCE($1, full_name), phone = COALESCE($2, phone), updated_at = NOW() WHERE id = $3 RETURNING id, full_name, email, role, phone',
-      [full_name, phone, req.user.user_id]
+      `UPDATE users SET
+        full_name = COALESCE($1, full_name),
+        phone = COALESCE($2, phone),
+        college = CASE WHEN $6 THEN COALESCE($3, college) ELSE college END,
+        department = CASE WHEN $6 THEN COALESCE($4, department) ELSE department END,
+        updated_at = NOW()
+       WHERE id = $5
+       RETURNING id, full_name, email, role, phone, college, department, is_verified, must_change_password`,
+      [
+        full_name ?? null,
+        phone ?? null,
+        isInnovator ? (college ?? null) : null,
+        isInnovator ? (department ?? null) : null,
+        req.user.user_id,
+        isInnovator
+      ]
     );
+
+    if (isInnovator) {
+      const phoneVal = phone != null && String(phone).trim() !== '' ? String(phone).trim() : null;
+      const collegeVal = college != null && String(college).trim() !== '' ? String(college).trim() : null;
+      const deptVal = department != null && String(department).trim() !== '' ? String(department).trim() : null;
+
+      await db.query(
+        `UPDATE innovation_applications SET
+          phone_number = COALESCE($1, phone_number),
+          school_college = COALESCE($2, school_college),
+          department = COALESCE($3, department),
+          updated_at = NOW()
+         WHERE user_id = $4 AND status IN ('draft', 'revision_requested')`,
+        [phoneVal, collegeVal, deptVal, req.user.user_id]
+      );
+    }
 
     res.status(200).json({
       success: true,

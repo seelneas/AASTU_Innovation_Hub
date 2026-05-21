@@ -36,6 +36,7 @@ export interface User {
   isVerified?: boolean;
   isActive?: boolean;
   mustChangePassword?: boolean;
+  hasPassword?: boolean;
   lastLoginAt?: string | null;
 }
 

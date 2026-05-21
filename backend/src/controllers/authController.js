@@ -5,6 +5,7 @@ const db = require('../config/db');
 const { generateAccessToken, generateRefreshToken, generateOTP } = require('../utils/tokens');
 const { blacklistToken } = require('../services/tokenBlacklist');
 const emailService = require('../services/emailService');
+const { validatePassword } = require('../utils/passwordPolicy');
 
 // Helper: store refresh token in DB
 async function storeRefreshToken(userId, refreshToken, req) {
@@ -52,7 +53,7 @@ exports.register = async (req, res, next) => {
     });
   }
 
-  const { full_name, college, email, password, department, phone } = req.body;
+  const { full_name, email, password, phone } = req.body;
 
   try {
     const existingUser = await db.query(
@@ -74,9 +75,9 @@ exports.register = async (req, res, next) => {
     const password_hash = await bcrypt.hash(password, saltRounds);
 
     const newUser = await db.query(
-      `INSERT INTO users (full_name, college, email, password_hash, role, department, phone) 
-       VALUES ($1, $2, $3, $4, 'STU', $5, $6) RETURNING id, email, full_name, role`,
-      [full_name, college, email, password_hash, department, phone]
+      `INSERT INTO users (full_name, email, password_hash, role, phone) 
+       VALUES ($1, $2, $3, 'STU', $4) RETURNING id, email, full_name, role`,
+      [full_name, email, password_hash, phone]
     );
 
     const user = newUser.rows[0];
@@ -90,20 +91,51 @@ exports.register = async (req, res, next) => {
       [user.id, otpHash, 'email_verification', otpExpiry]
     );
 
-    // Send verification OTP (don't await to avoid delaying response, but handle errors)
-    emailService.sendVerificationOTP(email, otp).catch(err => console.error('Failed to send verification OTP:', err));
+    try {
+      const mailResult = await emailService.sendVerificationOTP(email, otp);
+      const devOnly =
+        mailResult?.channel === 'ethereal' && process.env.NODE_ENV !== 'production';
 
-    res.status(201).json({
-      success: true,
-      message: 'Registration successful. Please check your email for the verification code.',
-      data: {
-        user_id: user.id,
-        email: user.email,
-        full_name: user.full_name,
-        role: user.role,
-        requires_verification: true
+      if (devOnly) {
+        console.warn(
+          `[EMAIL] Registration for ${email}: no real email sent. Fix SMTP_PASS (Gmail App Password).` +
+            (mailResult.previewUrl ? ` Preview: ${mailResult.previewUrl}` : '')
+        );
       }
-    });
+
+      res.status(201).json({
+        success: true,
+        message: devOnly
+          ? 'Account created. Real email was not sent (SMTP login failed). Use the dev preview link or fix SMTP_PASS.'
+          : 'Registration successful. Please check your email for the verification code.',
+        data: {
+          user_id: user.id,
+          email: user.email,
+          full_name: user.full_name,
+          role: user.role,
+          requires_verification: true,
+          ...(devOnly && {
+            email_delivery: 'dev_preview_only',
+            dev_preview_url: mailResult.previewUrl,
+          }),
+        },
+      });
+      return;
+    } catch (mailErr) {
+      console.error('Failed to send verification OTP:', mailErr.message);
+      await db.query('DELETE FROM email_otps WHERE user_id = $1', [user.id]);
+      await db.query('DELETE FROM users WHERE id = $1', [user.id]);
+      return res.status(503).json({
+        success: false,
+        error: {
+          code: 'EMAIL_SEND_FAILED',
+          message:
+            process.env.NODE_ENV === 'development'
+              ? 'Could not send verification email. Check backend logs (SMTP or Ethereal preview URL). For Gmail, use an App Password in SMTP_PASS.'
+              : 'Could not send verification email. Please try again later or contact support.',
+        },
+      });
+    }
 
   } catch (err) {
     next(err);
@@ -620,6 +652,14 @@ exports.resetPassword = async (req, res, next) => {
     });
   }
 
+  const pwCheck = validatePassword(new_password);
+  if (!pwCheck.valid) {
+    return res.status(422).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: pwCheck.message },
+    });
+  }
+
   try {
     // 1. Get user by email
     const userResult = await db.query('SELECT id FROM users WHERE email = $1', [email]);
@@ -729,6 +769,13 @@ exports.resetPassword = async (req, res, next) => {
 exports.changePassword = async (req, res, next) => {
   const { current_password, new_password, confirm_password } = req.body;
 
+  if (!new_password || !confirm_password) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'New password and confirmation are required.' }
+    });
+  }
+
   if (new_password !== confirm_password) {
     return res.status(400).json({
       success: false,
@@ -736,23 +783,47 @@ exports.changePassword = async (req, res, next) => {
     });
   }
 
+  const pwCheck = validatePassword(new_password);
+  if (!pwCheck.valid) {
+    return res.status(422).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: pwCheck.message },
+    });
+  }
+
   try {
     const userResult = await db.query('SELECT password_hash FROM users WHERE id = $1', [req.user.user_id]);
-    const user = userResult.rows[0];
-
-    const isMatch = await bcrypt.compare(current_password, user.password_hash);
-    if (!isMatch) {
-      return res.status(400).json({
+    if (!userResult.rows.length) {
+      return res.status(404).json({
         success: false,
-        error: { code: 'AUTH_001', message: 'Current password is incorrect' }
+        error: { code: 'AUTH_007', message: 'User not found' }
       });
     }
+    const user = userResult.rows[0];
+    const hasPassword = Boolean(user.password_hash);
 
-    if (current_password === new_password) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'AUTH_008', message: 'New password must be different from current password' }
-      });
+    if (hasPassword) {
+      if (!current_password || typeof current_password !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Current password is required.' }
+        });
+      }
+
+      const isMatch = await bcrypt.compare(current_password, user.password_hash);
+      if (!isMatch) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'AUTH_001', message: 'Current password is incorrect' }
+        });
+      }
+
+      if (current_password === new_password) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'AUTH_008', message: 'New password must be different from current password' }
+        });
+      }
     }
 
     const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 10;
@@ -772,11 +843,17 @@ exports.changePassword = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      message: 'Password changed successfully. Please login again with your new password.'
+      message: hasPassword
+        ? 'Password changed successfully. Please login again with your new password.'
+        : 'Password set successfully. You can now sign in with email and password.'
     });
 
   } catch (err) {
-    await db.query('ROLLBACK');
+    try {
+      await db.query('ROLLBACK');
+    } catch {
+      /* ignore */
+    }
     next(err);
   }
 };
