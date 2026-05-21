@@ -13,6 +13,7 @@ import {
 import { UserManagement } from '@/components/UserManagement';
 import { RubricBuilder } from '@/components/RubricBuilder';
 import { cn } from '@/lib/utils';
+import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
 import {
   coordinatorService,
   type PipelineItem,
@@ -35,7 +36,12 @@ import {
 } from '@/services/evaluationService';
 import { EvaluationPeriodForm } from '@/components/EvaluationPeriodForm';
 import { ComplianceTable } from '@/components/ComplianceTable';
-import { listEvents, createEvent, getDemoResults, submitDemoResults, type EventItem, type CreateEventPayload } from '@/services/eventService';
+import {
+  listEvents, createEvent, getDemoResults, submitDemoResults,
+  PIPELINE_STAGE_OPTIONS,
+  type EventItem, type CreateEventPayload, type EventAudienceMode,
+} from '@/services/eventService';
+import { EventAttendancePanel } from '@/components/EventAttendancePanel';
 import { generateInvite, listInvites } from '@/services/advisorService';
 import { getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
 import { getAllGrants, forwardGrant } from '@/services/grantService';
@@ -353,7 +359,7 @@ function PipelineTab() {
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div><p className="text-xs text-muted-foreground">Stage</p><p className="font-medium">Stage {viewItem.pipeline_stage} – {STAGE_LABELS[viewItem.pipeline_stage]}</p></div>
                 <div><p className="text-xs text-muted-foreground">Status</p><p className="font-medium">{STATUS_LABELS[viewItem.pipeline_status] ?? viewItem.pipeline_status}</p></div>
-                <div><p className="text-xs text-muted-foreground">Application Area</p><p className="font-medium">{viewItem.application_area || viewItem.department || '—'}</p></div>
+                <div className="col-span-2"><p className="text-xs text-muted-foreground mb-1">Application Area</p><ApplicationAreasDisplay value={viewItem.application_area} empty={viewItem.department || '—'} /></div>
                 <div><p className="text-xs text-muted-foreground">Email</p><p className="font-medium text-xs break-all">{viewItem.email || '—'}</p></div>
                 {viewItem.budget_requested != null && (
                   <div><p className="text-xs text-muted-foreground">Budget Requested</p><p className="font-medium">{fmt(viewItem.budget_requested)} ETB</p></div>
@@ -2121,8 +2127,15 @@ function EventsTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState<Partial<CreateEventPayload>>({ phase: 'prototyping', event_type: 'training' });
+  const [form, setForm] = useState<Partial<CreateEventPayload>>({
+    phase: 'prototyping',
+    event_type: 'training',
+    audience_mode: 'optional',
+    pipeline_stages: [2, 3],
+    requires_bus: false,
+  });
   const [saving, setSaving] = useState(false);
+  const [attendanceEventId, setAttendanceEventId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -2161,7 +2174,7 @@ function EventsTab() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-black text-foreground">Events & Trainings</h2>
-          <p className="text-sm text-muted-foreground mt-0.5">Manage workshops, trainings, and demo days for the prototyping phase.</p>
+          <p className="text-sm text-muted-foreground mt-0.5">Mandatory events by pipeline stage, optional RSVP, and day-of attendance.</p>
         </div>
         <button
           onClick={() => setCreating(v => !v)}
@@ -2245,6 +2258,55 @@ function EventsTab() {
                   onChange={e => setForm(f => ({ ...f, max_attendees: parseInt(e.target.value) || undefined }))}
                 />
               </div>
+              <div>
+                <label className="block text-xs font-bold text-muted-foreground uppercase tracking-widest mb-1.5">Attendance</label>
+                <select
+                  className="w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  value={form.audience_mode || 'optional'}
+                  onChange={e => setForm(f => ({ ...f, audience_mode: e.target.value as EventAudienceMode }))}
+                >
+                  <option value="optional">Optional (RSVP)</option>
+                  <option value="mandatory">Mandatory (by stage)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-muted-foreground uppercase tracking-widest mb-1.5">Bus logistics</label>
+                <label className="flex items-center gap-2 text-sm mt-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.requires_bus)}
+                    onChange={e => setForm(f => ({ ...f, requires_bus: e.target.checked }))}
+                  />
+                  Ask RSVP for bus pickup
+                </label>
+              </div>
+              {form.audience_mode === 'mandatory' && (
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-muted-foreground uppercase tracking-widest mb-1.5">Required pipeline stages</label>
+                  <div className="flex flex-wrap gap-2">
+                    {PIPELINE_STAGE_OPTIONS.map((opt) => {
+                      const selected = (form.pipeline_stages || []).includes(opt.value);
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setForm(f => {
+                            const cur = f.pipeline_stages || [];
+                            const next = selected ? cur.filter(s => s !== opt.value) : [...cur, opt.value];
+                            return { ...f, pipeline_stages: next };
+                          })}
+                          className={cn(
+                            'text-xs font-bold px-3 py-1.5 rounded-lg border transition',
+                            selected ? 'bg-primary text-primary-foreground border-primary' : 'border-border text-muted-foreground'
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-muted-foreground uppercase tracking-widest mb-1.5">Description</label>
                 <textarea
@@ -2294,17 +2356,33 @@ function EventsTab() {
                     'text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest shrink-0',
                     ev.phase === 'prototyping' ? 'bg-purple-100 text-purple-700' : 'bg-teal-100 text-teal-700'
                   )}>{ev.event_type.replace('_', ' ')}</span>
+                  <span className={cn(
+                    'text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest shrink-0',
+                    ev.audience_mode === 'mandatory' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
+                  )}>{ev.audience_mode === 'mandatory' ? 'Required' : 'RSVP'}</span>
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {new Date(ev.date).toLocaleString()} {ev.location ? `· ${ev.location}` : ''}
                 </p>
+                {(ev.present_count ?? 0) > 0 && (
+                  <p className="text-xs text-green-600 mt-0.5">{ev.present_count} marked present</p>
+                )}
               </div>
               <div className="text-right shrink-0">
                 <p className="text-lg font-black text-foreground">{ev.registration_count}</p>
                 <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">
-                  {ev.max_attendees ? `/ ${ev.max_attendees}` : ''} registered
+                  {ev.audience_mode === 'mandatory' && ev.mandatory_count
+                    ? `${ev.mandatory_count} required`
+                    : `${ev.max_attendees ? `/ ${ev.max_attendees}` : ''} registered`}
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setAttendanceEventId(ev.id)}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-secondary border border-border rounded-lg hover:bg-primary/10 shrink-0"
+              >
+                <CheckCircle2 size={13} /> Roster &amp; bus
+              </button>
               {ev.is_demo_day && (
                 <Link
                   to={`/dashboard/coordinator?tab=demoday&event=${ev.id}`}
@@ -2316,6 +2394,10 @@ function EventsTab() {
             </div>
           ))}
         </div>
+      )}
+
+      {attendanceEventId && (
+        <EventAttendancePanel eventId={attendanceEventId} onClose={() => { setAttendanceEventId(null); load(); }} />
       )}
     </motion.div>
   );

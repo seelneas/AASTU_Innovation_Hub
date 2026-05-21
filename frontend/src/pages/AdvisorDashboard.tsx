@@ -15,6 +15,8 @@ import { applicationService } from '@/services/applicationService';
 import type { ApplicationDetail } from '@/services/applicationService';
 import type { AdvisorConnection, IncubationDocument, AwardLetter, IncubationProject } from '@/types';
 import { cn } from '@/lib/utils';
+import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
+import { hasApplicationAreas } from '@/lib/applicationAreas';
 
 const connStatusConfig = {
   pending: { label: 'Pending', color: 'bg-amber-100 text-amber-700', icon: Clock },
@@ -308,6 +310,15 @@ function BrowseProjectsView() {
                   {/* Application content sections — identical to mentor review */}
                   {APP_SECTIONS.map(({ title, key }) => {
                     const content = appDetail[key as keyof ApplicationDetail] as string | undefined;
+                    if (key === 'application_area') {
+                      if (!hasApplicationAreas(content)) return null;
+                      return (
+                        <div key={key} className="bg-card border border-border rounded-2xl p-5 space-y-2">
+                          <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-primary">{title}</h4>
+                          <ApplicationAreasDisplay value={content} />
+                        </div>
+                      );
+                    }
                     if (!content) return null;
                     return (
                       <div key={key} className="bg-card border border-border rounded-2xl p-5 space-y-2">
@@ -435,8 +446,11 @@ function ConnectionsView() {
                   {conn.startup_description && (
                     <p className="mt-1 text-xs text-muted-foreground leading-relaxed line-clamp-3">{conn.startup_description}</p>
                   )}
-                  {conn.application_area && (
-                    <p className="mt-1.5 text-[10px] font-semibold text-primary/70 uppercase tracking-wide">Area: {conn.application_area}</p>
+                  {hasApplicationAreas(conn.application_area) && (
+                    <div className="mt-2 space-y-1">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Application Area</p>
+                      <ApplicationAreasDisplay value={conn.application_area} />
+                    </div>
                   )}
                   {conn.general_objective && (
                     <div className="mt-2.5 space-y-0.5">

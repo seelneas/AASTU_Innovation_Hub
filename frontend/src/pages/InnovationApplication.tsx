@@ -18,6 +18,19 @@ import {
   GraduationCap, Briefcase,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import {
+  AASTU_COLLEGES,
+  getDepartmentsForCollege,
+  inferCollegeFromDepartment,
+  isAastuCollege,
+} from '@/lib/aastuAcademics';
+import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
+import {
+  parseApplicationAreas,
+  serializeApplicationAreas,
+  formatApplicationAreasDisplay,
+  hasApplicationAreas,
+} from '@/lib/applicationAreas';
 
 const SECTIONS = [
   { id: 1, title: 'Applicant Details', icon: User, desc: 'Personal & Academic' },
@@ -43,7 +56,16 @@ function Label({ children, required }: { children: React.ReactNode; required?: b
   return <label className="block text-sm font-medium text-foreground mb-1.5">{children} {required && <span className="text-red-400">*</span>}</label>;
 }
 function HelpText({ children }: { children: React.ReactNode }) {
-  return <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{children}</p>;
+  return <p className="text-sm text-muted-foreground mt-2 leading-relaxed">{children}</p>;
+}
+
+function SectionIntro({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl bg-muted/30 px-5 py-4 sm:px-6 sm:py-5 mb-2">
+      <p className="text-sm font-semibold text-foreground mb-1">{title}</p>
+      <p className="text-sm text-muted-foreground leading-relaxed">{children}</p>
+    </div>
+  );
 }
 function FieldError({ msg }: { msg?: string }) {
   if (!msg) return null;
@@ -66,6 +88,7 @@ export function InnovationApplication() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [autoSaving, setAutoSaving] = useState(false);
   const [success, setSuccess] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
   const [isRevision, setIsRevision] = useState(false);
@@ -87,6 +110,24 @@ export function InnovationApplication() {
   });
   const ganttRef = useRef<HTMLInputElement>(null);
   const budgetRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef(form);
+  const stepRef = useRef(step);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const persistDraftRef = useRef<(opts?: { showBanner?: boolean }) => Promise<void>>(async () => {});
+
+  useEffect(() => {
+    formRef.current = form;
+  }, [form]);
+
+  useEffect(() => {
+    stepRef.current = step;
+  }, [step]);
+
+  useEffect(() => {
+    return () => {
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    };
+  }, []);
 
   // Load existing draft or pending revision on mount
   useEffect(() => {
@@ -121,9 +162,11 @@ export function InnovationApplication() {
               setWindowClosed(true);
               setWindowReason(winRes.data.reason || 'The application window is not currently open.');
             } else {
+              const stripUniversity = (fields: FieldConfig[]) =>
+                fields.filter(f => f.key !== 'university_name');
               setFormConfig({
-                student: winRes.data.student_form_config ?? DEFAULT_STUDENT_FIELDS,
-                staff: winRes.data.staff_form_config ?? DEFAULT_STAFF_FIELDS,
+                student: stripUniversity(winRes.data.student_form_config ?? DEFAULT_STUDENT_FIELDS),
+                staff: stripUniversity(winRes.data.staff_form_config ?? DEFAULT_STAFF_FIELDS),
               });
             }
           } catch { /* window API unavailable — allow submission */ }
@@ -137,10 +180,15 @@ export function InnovationApplication() {
         if (savedApplicantType === 'student' || savedApplicantType === 'staff') {
           setApplicantType(savedApplicantType);
         }
+        const loadedCollege =
+          source.school_college ||
+          (savedApplicantType === 'student' && source.department
+            ? inferCollegeFromDepartment(source.department)
+            : '');
         setForm({
           applicant_type: (source as any).applicant_type || '',
           full_name: source.full_name || user?.name || '',
-          school_college: source.school_college || '',
+          school_college: loadedCollege,
           department: source.department || user?.department || '',
           phone_number: source.phone_number || '',
           email_address: source.email_address || user?.email || '',
@@ -169,6 +217,60 @@ export function InnovationApplication() {
   const set = (field: keyof ApplicationFormData, value: any) => {
     setForm(p => ({ ...p, [field]: value }));
     if (errors[field]) setErrors(p => { const n = { ...p }; delete n[field]; return n; });
+  };
+
+  const handleStudentCollegeChange = (college: string) => {
+    set('school_college', college);
+    const depts = getDepartmentsForCollege(college);
+    if (form.department && !depts.includes(form.department)) {
+      set('department', '');
+    }
+  };
+
+  const renderStudentCollegeDepartment = () => {
+    const college = form.school_college;
+    const departments = getDepartmentsForCollege(college);
+    const collegeLabel = getActiveFields().find(f => f.key === 'school_college')?.label ?? 'College';
+    const deptLabel = getActiveFields().find(f => f.key === 'department')?.label ?? 'Department';
+
+    return (
+      <>
+        {isEnabled('school_college') && (
+          <div>
+            <Label required={isRequired('school_college')}>{collegeLabel}</Label>
+            <select
+              className={inputCls}
+              value={isAastuCollege(college) ? college : ''}
+              onChange={e => handleStudentCollegeChange(e.target.value)}
+            >
+              <option value="">Select college…</option>
+              {AASTU_COLLEGES.map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <HelpText>Choose your college at AASTU. Your department list will update based on this selection.</HelpText>
+            <FieldError msg={errors.school_college} />
+          </div>
+        )}
+        {isEnabled('department') && (
+          <div>
+            <Label required={isRequired('department')}>{deptLabel}</Label>
+            <select
+              className={inputCls}
+              value={departments.includes(form.department) ? form.department : ''}
+              disabled={!isAastuCollege(college)}
+              onChange={e => set('department', e.target.value)}
+            >
+              <option value="">{isAastuCollege(college) ? 'Select department…' : 'Select a college first'}</option>
+              {departments.map(d => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+            <FieldError msg={errors.department} />
+          </div>
+        )}
+      </>
+    );
   };
 
   const getActiveFields = (): FieldConfig[] =>
@@ -227,40 +329,124 @@ export function InnovationApplication() {
     };
     if (s === 1) {
       req('full_name', 'Full name');
-      req('school_college', 'School / College'); req('department', 'Department');
-      req('phone_number', 'Phone'); req('email_address', 'Email');
-      req('year_of_study', 'Year of study'); req('project_title', 'Project title');
+      if (applicantType === 'student') {
+        req('school_college', 'College');
+        req('department', 'Department');
+        if (isRequired('department') && form.school_college && form.department) {
+          const depts = getDepartmentsForCollege(form.school_college);
+          if (!depts.includes(form.department)) {
+            e.department = 'Select a valid department for your college';
+          }
+        }
+      } else if (applicantType === 'staff') {
+        req('school_college', 'School / College');
+        req('department', 'Department');
+      }
+      req('phone_number', 'Phone');
+      req('email_address', 'Email');
+      req('year_of_study', 'Year of study');
+      req('project_title', 'Project title');
       if (form.email_address && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email_address)) e.email_address = 'Invalid email';
     }
     if (s === 2) { req('short_summary', 'Summary'); req('background_justification', 'Background'); }
     if (s === 3) { req('general_objective', 'General objective'); req('specific_objectives', 'Specific objectives'); }
-    if (s === 4) { req('application_area', 'Application area'); req('methodology', 'Methodology'); req('expected_output', 'Expected output'); }
+    if (s === 4) {
+      if (isRequired('application_area') && !hasApplicationAreas(form.application_area)) {
+        e.application_area = 'Select at least one application area';
+      }
+      req('methodology', 'Methodology');
+      req('expected_output', 'Expected output');
+    }
     if (s === 5) { req('timeline_workplan', 'Timeline'); req('budget_materials', 'Budget'); }
     if (s === 6 && !form.confirmation_checked) e.confirmation_checked = 'You must confirm';
     setErrors(e);
     return Object.keys(e).length === 0;
   };
 
-  const next = () => { if (validateStep(step) && step < 6) setStep(step + 1); };
-  const prev = () => { if (step > 1) setStep(step - 1); };
+  const persistDraft = useCallback(async (opts?: { showBanner?: boolean }) => {
+    if (blockedByStatus) return;
+    if (windowClosed && !isRevision) return;
+    if (!applicantType && !isRevision) return;
 
-  const handleSaveDraft = useCallback(async () => {
-    setSaving(true);
+    const payload = formRef.current;
+    const currentStep = stepRef.current;
+
+    if (opts?.showBanner) {
+      setSaving(true);
+    } else {
+      setAutoSaving(true);
+    }
+
     try {
       if (draftId) {
-        await applicationService.updateDraft(draftId, form, step);
+        await applicationService.updateDraft(draftId, payload, currentStep);
       } else {
-        const res = await applicationService.saveDraft(form, step);
+        const res = await applicationService.saveDraft(payload, currentStep);
         setDraftId(res.data.id);
       }
       setLastSaved(new Date().toISOString());
-      setSavedBanner(true);
-      setTimeout(() => setSavedBanner(false), 3000);
+      if (opts?.showBanner) {
+        setSavedBanner(true);
+        setTimeout(() => setSavedBanner(false), 3000);
+      }
     } catch (err: any) {
-      const msg = err?.response?.data?.error?.message || 'Failed to save draft.';
-      setErrors({ _global: msg });
-    } finally { setSaving(false); }
-  }, [draftId, form, step]);
+      if (opts?.showBanner) {
+        const msg = err?.response?.data?.error?.message || 'Failed to save draft.';
+        setErrors({ _global: msg });
+      }
+    } finally {
+      setSaving(false);
+      setAutoSaving(false);
+    }
+  }, [draftId, blockedByStatus, windowClosed, isRevision, applicantType]);
+
+  useEffect(() => {
+    persistDraftRef.current = persistDraft;
+  }, [persistDraft]);
+
+  const flushAutoSave = useCallback(() => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    void persistDraftRef.current({ showBanner: false });
+  }, []);
+
+  const handleFieldBlur = useCallback(() => {
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = setTimeout(() => flushAutoSave(), 400);
+  }, [flushAutoSave]);
+
+  const next = async () => {
+    if (!validateStep(step)) return;
+    await persistDraft({ showBanner: false });
+    if (step < 6) setStep(step + 1);
+  };
+  const prev = () => { if (step > 1) setStep(step - 1); };
+
+  const handleSaveDraft = () => persistDraft({ showBanner: true });
+
+  const selectedApplicationAreas = parseApplicationAreas(form.application_area);
+
+  const toggleApplicationArea = (area: string) => {
+    setForm((p) => {
+      const current = parseApplicationAreas(p.application_area);
+      const nextAreas = current.includes(area)
+        ? current.filter((a) => a !== area)
+        : [...current, area];
+      const updated = { ...p, application_area: serializeApplicationAreas(nextAreas) };
+      formRef.current = updated;
+      return updated;
+    });
+    if (errors.application_area) {
+      setErrors((prev) => {
+        const n = { ...prev };
+        delete n.application_area;
+        return n;
+      });
+    }
+    queueMicrotask(() => void persistDraftRef.current({ showBanner: false }));
+  };
 
   const handleSubmit = async () => {
     if (!validateStep(step)) return;
@@ -393,10 +579,33 @@ export function InnovationApplication() {
     const fade = { initial: { opacity: 0, x: 20 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -20 }, transition: { duration: 0.25 } };
     switch (step) {
       case 1: return (
-        <motion.div key="s1" {...fade} className="space-y-5"><div className="grid md:grid-cols-2 gap-5">
+        <motion.div key="s1" {...fade} className="space-y-8">
+          <SectionIntro title="About this section">
+            Provide your identity and project identity so coordinators and mentors can reach you and understand who is
+            leading the innovation. Fields marked with * are required for your applicant type.
+          </SectionIntro>
+          <div className="grid md:grid-cols-2 gap-6">
           {isEnabled('full_name') && <div><Label required={isRequired('full_name')}>Full Name</Label><input className={inputCls} value={form.full_name} onChange={e => set('full_name', e.target.value)} placeholder="Enter your legal name" /><FieldError msg={errors.full_name} /></div>}
-          {isEnabled('school_college') && <div><Label required={isRequired('school_college')}>School / College</Label><input className={inputCls} value={form.school_college} onChange={e => set('school_college', e.target.value)} placeholder="e.g. School of Engineering" /><FieldError msg={errors.school_college} /></div>}
-          {isEnabled('department') && <div><Label required={isRequired('department')}>Department</Label><input className={inputCls} value={form.department} onChange={e => set('department', e.target.value)} placeholder="e.g. Software Engineering" /><FieldError msg={errors.department} /></div>}
+          {applicantType === 'student'
+            ? renderStudentCollegeDepartment()
+            : (
+              <>
+                {isEnabled('school_college') && (
+                  <div>
+                    <Label required={isRequired('school_college')}>School / College</Label>
+                    <input className={inputCls} value={form.school_college} onChange={e => set('school_college', e.target.value)} placeholder="e.g. School of Engineering" />
+                    <FieldError msg={errors.school_college} />
+                  </div>
+                )}
+                {isEnabled('department') && (
+                  <div>
+                    <Label required={isRequired('department')}>Department</Label>
+                    <input className={inputCls} value={form.department} onChange={e => set('department', e.target.value)} placeholder="e.g. Software Engineering" />
+                    <FieldError msg={errors.department} />
+                  </div>
+                )}
+              </>
+            )}
           {isEnabled('phone_number') && <div><Label required={isRequired('phone_number')}>Phone Number</Label><input type="tel" className={inputCls} value={form.phone_number} onChange={e => set('phone_number', e.target.value)} placeholder="+251 9XX XXX XXX" /><FieldError msg={errors.phone_number} /></div>}
           {isEnabled('email_address') && <div><Label required={isRequired('email_address')}>Email Address</Label><input type="email" className={inputCls} value={form.email_address} onChange={e => set('email_address', e.target.value)} placeholder="you@example.com" /><FieldError msg={errors.email_address} /></div>}
           {isEnabled('submission_date') && <div><Label required={isRequired('submission_date')}>Submission Date</Label><input type="date" className={inputCls} value={form.submission_date} onChange={e => set('submission_date', e.target.value)} /><FieldError msg={errors.submission_date} /></div>}
@@ -440,15 +649,37 @@ export function InnovationApplication() {
         <motion.div key="s4" {...fade} className="space-y-5">
           {isEnabled('application_area') && <div>
             <Label required={isRequired('application_area')}>Application Area</Label>
-            <HelpText>Select the engineering / innovation area that best describes your project. This will be used to assign a suitable mentor.</HelpText>
-            <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {(getActiveFields().find(f => f.key === 'application_area')?.options ?? APPLICATION_AREAS).map(area => (
-                <label key={area} className={cn('flex items-center gap-2.5 px-3 py-2.5 rounded-lg border cursor-pointer transition-all text-sm font-medium', form.application_area === area ? 'bg-primary/10 border-primary text-primary' : 'bg-card border-border text-foreground hover:border-primary/50 hover:bg-primary/5')}>
-                  <input type="radio" name="application_area" value={area} checked={form.application_area === area} onChange={() => set('application_area', area)} className="accent-primary" />
-                  {area}
-                </label>
-              ))}
+            <HelpText>Select all areas that apply to your project (one or more). This helps assign suitable mentors.</HelpText>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {(getActiveFields().find(f => f.key === 'application_area')?.options ?? APPLICATION_AREAS).map(area => {
+                const checked = selectedApplicationAreas.includes(area);
+                return (
+                  <label
+                    key={area}
+                    className={cn(
+                      'flex items-start gap-2.5 px-3 py-2.5 rounded-lg border cursor-pointer transition-all text-sm font-medium min-h-[2.75rem]',
+                      checked
+                        ? 'bg-primary/10 border-primary text-primary'
+                        : 'bg-card border-border text-foreground hover:border-primary/50 hover:bg-primary/5'
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleApplicationArea(area)}
+                      className="accent-primary rounded mt-0.5 shrink-0"
+                    />
+                    <span className="leading-snug">{area}</span>
+                  </label>
+                );
+              })}
             </div>
+            {selectedApplicationAreas.length > 0 && (
+              <div className="mt-3 p-3 rounded-lg bg-secondary/40 border border-border">
+                <p className="text-xs font-medium text-muted-foreground mb-2">Selected ({selectedApplicationAreas.length})</p>
+                <ApplicationAreasDisplay value={form.application_area} />
+              </div>
+            )}
             <FieldError msg={errors.application_area} />
           </div>}
           {isEnabled('methodology') && <div><Label required={isRequired('methodology')}>Methodology / Proposed Solution</Label><textarea className={textareaCls} rows={5} value={form.methodology} onChange={e => set('methodology', e.target.value)} placeholder="Describe your approach..." /><FieldError msg={errors.methodology} /></div>}
@@ -579,7 +810,6 @@ export function InnovationApplication() {
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                 {rf('Applicant Type', applicantType === 'student' ? 'Student' : 'Staff')}
                 {rf('Full Name', form.full_name)}
-
                 {applicantType === 'student' && rf('School / College', form.school_college)}
                 {applicantType === 'student' && rf('Department', form.department)}
                 {rf('Phone', form.phone_number)}
@@ -615,7 +845,7 @@ export function InnovationApplication() {
             </>)}
 
             {block('Application Area', MapPin, 4, <>
-              {rf('Application Area', form.application_area)}
+              {rf('Application Area', formatApplicationAreasDisplay(form.application_area))}
               {rf('Methodology / Proposed Solution', form.methodology)}
               {rf('Expected Output', form.expected_output)}
             </>)}
@@ -687,8 +917,8 @@ export function InnovationApplication() {
         </div>
       </header>
 
-      <main className="flex-1 px-4 py-6">
-        <div className="max-w-4xl mx-auto space-y-6">
+      <main className="flex-1 px-6 sm:px-10 lg:px-16 py-8 sm:py-10">
+        <div className="max-w-3xl lg:max-w-4xl mx-auto space-y-8">
           {/* Header */}
           <div className={cn("rounded-xl p-6 text-primary-foreground", isRevision ? "bg-gradient-to-r from-orange-500 to-orange-400" : "bg-gradient-to-r from-primary to-primary/70")}>
             <div className="flex items-center justify-between">
@@ -723,33 +953,49 @@ export function InnovationApplication() {
           {/* Applicant type selector — shown before the form when type not yet chosen */}
           {!applicantType && !isRevision && (
             <motion.div
-              initial={{ opacity: 0, y: 16 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              className="bg-card border border-border rounded-2xl p-10 space-y-8"
+              className="min-h-[calc(100vh-8rem)] flex flex-col justify-center py-8 sm:py-12"
             >
-              <div className="text-center space-y-2">
-                <h2 className="text-2xl font-bold text-foreground">Who are you?</h2>
-                <p className="text-muted-foreground text-sm">Select your applicant type to continue. The form will adapt to your profile.</p>
-              </div>
-              <div className="grid sm:grid-cols-2 gap-5 max-w-xl mx-auto">
-                {([
-                  { type: 'student' as const, Icon: GraduationCap, label: 'Student', desc: 'Currently enrolled in a university degree programme' },
-                  { type: 'staff' as const, Icon: Briefcase, label: 'School Staff', desc: 'Faculty member, researcher, or university staff' },
-                ] as const).map(({ type, Icon, label, desc }) => (
-                  <button
-                    key={type}
-                    onClick={() => { setApplicantType(type); set('applicant_type', type); }}
-                    className="flex flex-col items-center gap-4 p-8 rounded-2xl border-2 border-border hover:border-primary hover:bg-primary/5 transition-all group text-center"
-                  >
-                    <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
-                      <Icon className="w-8 h-8 text-primary" />
-                    </div>
-                    <div>
-                      <p className="font-bold text-foreground text-lg">{label}</p>
-                      <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{desc}</p>
-                    </div>
-                  </button>
-                ))}
+              <div className="rounded-3xl bg-muted/25 px-6 py-10 sm:px-12 sm:py-14 space-y-10">
+                <div className="text-center space-y-4 max-w-2xl mx-auto">
+                  <p className="text-primary text-xs font-semibold uppercase tracking-[0.2em]">Step 0</p>
+                  <h2 className="text-2xl sm:text-3xl font-bold text-foreground">Who are you applying as?</h2>
+                  <p className="text-muted-foreground text-sm sm:text-base leading-relaxed">
+                    Choose the profile that matches you. The application form will show the right fields for students or
+                    university staff, and mentors will review your submission using this context.
+                  </p>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-6 sm:gap-8 max-w-2xl mx-auto w-full">
+                  {([
+                    {
+                      type: 'student' as const,
+                      Icon: GraduationCap,
+                      label: 'Student',
+                      desc: 'You are enrolled in an undergraduate or postgraduate programme at AASTU and submitting your own innovation idea.',
+                    },
+                    {
+                      type: 'staff' as const,
+                      Icon: Briefcase,
+                      label: 'School Staff',
+                      desc: 'You are faculty, a researcher, or university staff leading or supervising an innovation project.',
+                    },
+                  ] as const).map(({ type, Icon, label, desc }) => (
+                    <button
+                      key={type}
+                      onClick={() => { setApplicantType(type); set('applicant_type', type); }}
+                      className="flex flex-col items-start gap-4 p-6 sm:p-8 rounded-2xl bg-card/80 ring-1 ring-border/70 hover:ring-primary/50 hover:bg-primary/5 transition-all group text-left"
+                    >
+                      <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
+                        <Icon className="w-7 h-7 text-primary" />
+                      </div>
+                      <div>
+                        <p className="font-bold text-foreground text-lg">{label}</p>
+                        <p className="text-sm text-muted-foreground mt-2 leading-relaxed">{desc}</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
               </div>
             </motion.div>
           )}
@@ -793,19 +1039,46 @@ export function InnovationApplication() {
             </AnimatePresence>
 
             {/* Form Body */}
-            <div className="bg-card border border-border rounded-xl p-6">
-              <div className="flex items-center gap-3 mb-6 pb-4 border-b border-border">
+            <div className="bg-card/80 rounded-2xl p-6 sm:p-8 lg:p-10 ring-1 ring-border/60">
+              <div className="flex items-center gap-3 mb-8 pb-5 border-b border-border/60">
                 {(() => { const SectionIcon = SECTIONS[step - 1].icon; return <SectionIcon className="w-5 h-5 text-primary" />; })()}
                 <div><h2 className="text-lg font-semibold text-foreground">Section {step}: {SECTIONS[step - 1].title}</h2><p className="text-xs text-muted-foreground">{SECTIONS[step - 1].desc}</p></div>
               </div>
-              <AnimatePresence mode="wait">{renderSection()}</AnimatePresence>
+              <div
+                onBlur={(e) => {
+                  const next = e.relatedTarget as Node | null;
+                  if (next && e.currentTarget.contains(next)) return;
+                  handleFieldBlur();
+                }}
+              >
+                <AnimatePresence mode="wait">{renderSection()}</AnimatePresence>
+              </div>
             </div>
 
             {/* Navigation */}
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <button onClick={prev} disabled={step === 1} className={cn('flex items-center gap-2 px-5 py-2.5 rounded-lg font-medium text-sm transition', step === 1 ? 'opacity-30 cursor-not-allowed text-muted-foreground' : 'bg-card border border-border text-foreground hover:bg-secondary')}><ChevronLeft className="w-4 h-4" /> Previous</button>
-              <div className="flex items-center gap-3">
-                <button onClick={handleSaveDraft} disabled={saving} className="flex items-center gap-2 px-5 py-2.5 bg-card border border-border text-foreground rounded-lg font-medium text-sm hover:bg-secondary transition disabled:opacity-50">
+              <div className="flex flex-wrap items-center gap-3 sm:justify-end">
+                <div className="flex items-center gap-2 min-w-[140px] text-xs text-muted-foreground mr-auto sm:mr-0">
+                  {autoSaving && (
+                    <span className="flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+                      Auto-saving…
+                    </span>
+                  )}
+                  {!autoSaving && lastSaved && (
+                    <span className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-green-500" />
+                      Saved {new Date(lastSaved).toLocaleTimeString()}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveDraft}
+                  disabled={saving || autoSaving}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-card border border-border text-foreground rounded-lg font-medium text-sm hover:bg-secondary transition disabled:opacity-50"
+                >
                   {saving ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving...</> : <><Save className="w-4 h-4" /> Save Draft</>}
                 </button>
                 {step < 6 ? (

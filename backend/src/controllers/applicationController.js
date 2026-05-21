@@ -1,8 +1,105 @@
 const db = require('../config/db');
 const fs = require('fs');
+const { resolveUploadPath } = require('../utils/uploadPaths');
+const {
+  normalizeApplicationArea,
+  applicationAreaIsEmpty,
+} = require('../utils/applicationAreaStorage');
 const { createNotificationInternal } = require('./notificationController');
 
 const MAX_RESUBMISSIONS = 2;
+/** Single-institution platform — stored in DB but not collected from applicants */
+const DEFAULT_UNIVERSITY_NAME = 'Addis Ababa Science and Technology University';
+const VALID_YEARS_OF_STUDY = ['1st', '2nd', '3rd', '4th', '5th/MSc/PhD'];
+
+const isBlank = (value) =>
+  value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+
+async function resolveApplicantType(userId, draftId, bodyType) {
+  if (bodyType === 'staff' || bodyType === 'student') return bodyType;
+  if (draftId) {
+    const row = await db.query(
+      `SELECT applicant_type FROM innovation_applications WHERE id = $1 AND user_id = $2`,
+      [draftId, userId]
+    );
+    const t = row.rows[0]?.applicant_type;
+    if (t === 'staff' || t === 'student') return t;
+  }
+  return 'student';
+}
+
+function buildSubmitRequiredFields(payload, applicantType) {
+  const {
+    full_name,
+    school_college,
+    department,
+    phone_number,
+    email_address,
+    submission_date,
+    year_of_study,
+    project_title,
+    short_summary,
+    background_justification,
+    general_objective,
+    specific_objectives,
+    application_area,
+    methodology,
+    expected_output,
+    timeline_workplan,
+    budget_materials,
+  } = payload;
+
+  const required = {
+    full_name,
+    phone_number,
+    email_address,
+    submission_date,
+    project_title,
+    short_summary,
+    background_justification,
+    general_objective,
+    specific_objectives,
+    application_area,
+    methodology,
+    expected_output,
+    timeline_workplan,
+    budget_materials,
+  };
+
+  if (applicantType === 'student') {
+    required.school_college = school_college;
+    required.department = department;
+    required.year_of_study = year_of_study;
+  }
+
+  return required;
+}
+
+function normalizeYearOfStudy(yearOfStudy, applicantType) {
+  if (applicantType === 'staff') {
+    return isBlank(yearOfStudy) ? null : String(yearOfStudy).trim();
+  }
+  return isBlank(yearOfStudy) ? null : String(yearOfStudy).trim();
+}
+
+function validateYearOfStudy(yearOfStudy, applicantType) {
+  const normalized = normalizeYearOfStudy(yearOfStudy, applicantType);
+  if (applicantType === 'staff') {
+    if (normalized === null) return { ok: true, value: null };
+    if (VALID_YEARS_OF_STUDY.includes(normalized)) return { ok: true, value: normalized };
+    return {
+      ok: false,
+      message: 'Invalid year of study. Must be one of: ' + VALID_YEARS_OF_STUDY.join(', '),
+    };
+  }
+  if (!normalized || !VALID_YEARS_OF_STUDY.includes(normalized)) {
+    return {
+      ok: false,
+      message: 'Invalid year of study. Must be one of: ' + VALID_YEARS_OF_STUDY.join(', '),
+    };
+  }
+  return { ok: true, value: normalized };
+}
 
 /**
  * GET /api/v1/applications/window-status
@@ -83,7 +180,7 @@ const autoAssignMentor = async (applicationId, department, applicantUserId, proj
         c.id, 'warning',
         'Manual Mentor Assignment Required',
         `No mentor found for department "${department}". Please manually assign a mentor to "${projectTitle}".`,
-        '/dashboard/coordinator'
+        '/dashboard/coordinator?tab=assignments'
       )
     ));
     return null;
@@ -110,7 +207,7 @@ const autoAssignMentor = async (applicationId, department, applicantUserId, proj
     mentor.id, 'info',
     'New Application Assigned',
     `You have been assigned to review "${projectTitle}".`,
-    '/dashboard/mentor'
+    '/dashboard/mentor?tab=assessments'
   );
 
   // Notify the innovator who their mentor is
@@ -135,6 +232,7 @@ exports.submitApplication = async (req, res) => {
     const userId = req.user.id;
 
     const {
+      applicant_type: bodyApplicantType,
       full_name,
       university_name,
       school_college,
@@ -201,17 +299,41 @@ exports.submitApplication = async (req, res) => {
       }
     }
 
-    // Validate required fields
-    const requiredFields = {
-      full_name, university_name, school_college, department,
-      phone_number, email_address, submission_date, year_of_study,
-      project_title, short_summary, background_justification,
-      general_objective, specific_objectives, application_area,
-      methodology, expected_output, timeline_workplan, budget_materials
-    };
+    const resolvedUniversityName =
+      (typeof university_name === 'string' && university_name.trim()) || DEFAULT_UNIVERSITY_NAME;
+
+    const applicantType = await resolveApplicantType(userId, draftId, bodyApplicantType);
+
+    const requiredFields = buildSubmitRequiredFields(
+      {
+        full_name,
+        school_college,
+        department,
+        phone_number,
+        email_address,
+        submission_date,
+        year_of_study,
+        project_title,
+        short_summary,
+        background_justification,
+        general_objective,
+        specific_objectives,
+        application_area,
+        methodology,
+        expected_output,
+        timeline_workplan,
+        budget_materials,
+      },
+      applicantType
+    );
+
+    const normalizedApplicationArea = normalizeApplicationArea(application_area);
 
     const missingFields = Object.entries(requiredFields)
-      .filter(([, value]) => !value || (typeof value === 'string' && value.trim() === ''))
+      .filter(([key, value]) => {
+        if (key === 'application_area') return applicationAreaIsEmpty(value);
+        return isBlank(value);
+      })
       .map(([key]) => key);
 
     if (missingFields.length > 0) {
@@ -235,17 +357,20 @@ exports.submitApplication = async (req, res) => {
       });
     }
 
-    // Validate year of study
-    const validYears = ['1st', '2nd', '3rd', '4th', '5th/MSc/PhD'];
-    if (!validYears.includes(year_of_study)) {
+    const yearCheck = validateYearOfStudy(year_of_study, applicantType);
+    if (!yearCheck.ok) {
       return res.status(400).json({
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'Invalid year of study. Must be one of: ' + validYears.join(', ')
+          message: yearCheck.message
         }
       });
     }
+    const storedYearOfStudy = yearCheck.value;
+
+    const storedSchoolCollege = isBlank(school_college) ? null : String(school_college).trim();
+    const storedDepartment = isBlank(department) ? null : String(department).trim();
 
     // Handle file uploads
     let ganttChartPath = null;
@@ -276,27 +401,29 @@ exports.submitApplication = async (req, res) => {
       // Update existing draft or revision_requested app to submitted; clear prior review data
       result = await db.query(
         `UPDATE innovation_applications SET
-          full_name = $1, university_name = $2, school_college = $3, department = $4,
-          phone_number = $5, email_address = $6, submission_date = $7, year_of_study = $8,
-          project_title = $9, short_summary = $10, background_justification = $11,
-          general_objective = $12, specific_objectives = $13, application_area = $14,
-          methodology = $15, expected_output = $16, timeline_workplan = $17,
-          budget_materials = $18, confirmation_checked = $19, status = 'submitted',
+          applicant_type = COALESCE($1, applicant_type),
+          full_name = $2, university_name = $3, school_college = $4, department = $5,
+          phone_number = $6, email_address = $7, submission_date = $8, year_of_study = $9,
+          project_title = $10, short_summary = $11, background_justification = $12,
+          general_objective = $13, specific_objectives = $14, application_area = $15,
+          methodology = $16, expected_output = $17, timeline_workplan = $18,
+          budget_materials = $19, confirmation_checked = $20, status = 'submitted',
           last_completed_step = 6,
           reviewer_notes = NULL, reviewed_by = NULL, reviewed_at = NULL,
-          gantt_chart_path = COALESCE($20, gantt_chart_path),
-          gantt_chart_original_name = COALESCE($21, gantt_chart_original_name),
-          budget_table_path = COALESCE($22, budget_table_path),
-          budget_table_original_name = COALESCE($23, budget_table_original_name),
+          gantt_chart_path = COALESCE($21, gantt_chart_path),
+          gantt_chart_original_name = COALESCE($22, gantt_chart_original_name),
+          budget_table_path = COALESCE($23, budget_table_path),
+          budget_table_original_name = COALESCE($24, budget_table_original_name),
           updated_at = NOW()
-        WHERE id = $24 AND user_id = $25 AND status IN ('draft', 'revision_requested')
+        WHERE id = $25 AND user_id = $26 AND status IN ('draft', 'revision_requested')
         RETURNING *`,
         [
-          full_name, university_name, school_college, department,
+          applicantType,
+          full_name, resolvedUniversityName, storedSchoolCollege, storedDepartment,
           phone_number, email_address, submission_date || new Date().toISOString().split('T')[0],
-          year_of_study, project_title,
+          storedYearOfStudy, project_title,
           short_summary, background_justification, general_objective, specific_objectives,
-          application_area, methodology, expected_output, timeline_workplan,
+          normalizedApplicationArea, methodology, expected_output, timeline_workplan,
           budget_materials, true,
           ganttChartPath, ganttChartOriginalName,
           budgetTablePath, budgetTableOriginalName,
@@ -331,21 +458,21 @@ exports.submitApplication = async (req, res) => {
 
       result = await db.query(
         `INSERT INTO innovation_applications (
-          user_id, full_name, university_name, school_college, department,
+          user_id, applicant_type, full_name, university_name, school_college, department,
           phone_number, email_address, submission_date, year_of_study, project_title,
           short_summary, background_justification, general_objective, specific_objectives,
           application_area, methodology, expected_output, timeline_workplan,
           gantt_chart_path, gantt_chart_original_name,
           budget_materials, budget_table_path, budget_table_original_name,
           confirmation_checked, status, last_completed_step
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
         RETURNING *`,
         [
-          userId, full_name, university_name, school_college, department,
+          userId, applicantType, full_name, resolvedUniversityName, storedSchoolCollege, storedDepartment,
           phone_number, email_address, submission_date || new Date().toISOString().split('T')[0],
-          year_of_study, project_title,
+          storedYearOfStudy, project_title,
           short_summary, background_justification, general_objective, specific_objectives,
-          application_area, methodology, expected_output, timeline_workplan,
+          normalizedApplicationArea, methodology, expected_output, timeline_workplan,
           ganttChartPath, ganttChartOriginalName,
           budget_materials, budgetTablePath, budgetTableOriginalName,
           true, 'submitted', 6
@@ -391,7 +518,7 @@ exports.submitApplication = async (req, res) => {
                   coordRow.rows[0].id, 'info',
                   'Application Window Auto-Closed',
                   `The application window has been automatically closed: the maximum of ${win.max_projects} project(s) has been reached.`,
-                  '/dashboard/coordinator?tab=applications'
+                  '/dashboard/coordinator?tab=assignments'
                 );
               }
             }
@@ -455,6 +582,8 @@ exports.saveDraft = async (req, res) => {
       }
     }
 
+    const storedApplicationArea = normalizeApplicationArea(application_area);
+
     const result = await db.query(
       `INSERT INTO innovation_applications (
         user_id, applicant_type, full_name, university_name, school_college, department,
@@ -469,13 +598,15 @@ exports.saveDraft = async (req, res) => {
       [
         userId,
         applicant_type || null,
-        full_name || null, university_name || null, school_college || null, department || null,
+        full_name || null,
+        (typeof university_name === 'string' && university_name.trim()) || DEFAULT_UNIVERSITY_NAME,
+        school_college || null, department || null,
         phone_number || null, email_address || null,
         submission_date || new Date().toISOString().split('T')[0],
         year_of_study || null, project_title || null,
         short_summary || null, background_justification || null,
         general_objective || null, specific_objectives || null,
-        application_area || null, methodology || null,
+        storedApplicationArea, methodology || null,
         expected_output || null, timeline_workplan || null,
         ganttChartPath, ganttChartOriginalName,
         budget_materials || null, budgetTablePath, budgetTableOriginalName,
@@ -534,6 +665,8 @@ exports.updateDraft = async (req, res) => {
       }
     }
 
+    const storedApplicationArea = normalizeApplicationArea(application_area);
+
     const result = await db.query(
       `UPDATE innovation_applications SET
         applicant_type = COALESCE($1, applicant_type),
@@ -565,13 +698,15 @@ exports.updateDraft = async (req, res) => {
       RETURNING *`,
       [
         applicant_type || null,
-        full_name || null, university_name || null, school_college || null, department || null,
+        full_name || null,
+        (typeof university_name === 'string' && university_name.trim()) || DEFAULT_UNIVERSITY_NAME,
+        school_college || null, department || null,
         phone_number || null, email_address || null,
         submission_date || null,
         year_of_study || null, project_title || null,
         short_summary || null, background_justification || null,
         general_objective || null, specific_objectives || null,
-        application_area || null, methodology || null,
+        storedApplicationArea, methodology || null,
         expected_output || null, timeline_workplan || null,
         budget_materials || null,
         last_completed_step || null,
@@ -976,13 +1111,13 @@ exports.updateApplicationStatus = async (req, res) => {
       under_review: { type: 'info', title: 'Application Under Review', msg: `Your application "${app.project_title}" is now being reviewed.` },
       approved: { type: 'success', title: 'Application Approved!', msg: `Congratulations! Your application "${app.project_title}" has been approved.${notes}` },
       rejected: { type: 'error', title: 'Application Rejected', msg: `Your application "${app.project_title}" was not approved.${notes}` },
-      revision_requested: { type: 'warning', title: 'Revision Requested', msg: `Your application "${app.project_title}" requires revisions.${notes}` }
+      revision_requested: { type: 'warning', title: 'Revision Requested', msg: `Your application "${app.project_title}" requires revisions.${notes}`, link: '/dashboard/innovator/apply' }
     };
 
     const notif = notifTypes[status];
     if (notif) {
       await createNotificationInternal(
-        app.user_id, notif.type, notif.title, notif.msg, '/dashboard/innovator'
+        app.user_id, notif.type, notif.title, notif.msg, notif.link || '/dashboard/innovator'
       );
     }
 
@@ -1064,14 +1199,15 @@ exports.downloadApplicationFile = async (req, res) => {
       });
     }
 
-    if (!fs.existsSync(file_path)) {
+    const absPath = resolveUploadPath(file_path);
+    if (!absPath || !fs.existsSync(absPath)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'File not found on server.' }
       });
     }
 
-    res.download(file_path, original_name || `${fileType}.pdf`);
+    res.download(absPath, original_name || `${fileType}.pdf`);
   } catch (error) {
     console.error('Download application file error:', error);
     res.status(500).json({
