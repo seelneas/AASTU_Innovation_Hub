@@ -7,7 +7,7 @@ const db = require('../config/db');
 const logger = require('../utils/logger');
 const { createNotificationInternal } = require('../controllers/notificationController');
 
-const BACKEND_ROOT = path.join(__dirname, '../../');
+const { resolveUploadPath } = require('../utils/uploadPaths');
 const STALE_DAYS = 90;
 
 /**
@@ -17,7 +17,8 @@ const STALE_DAYS = 90;
 const deleteFileSafe = (relativePath) => {
   if (!relativePath) return;
   try {
-    const abs = path.join(BACKEND_ROOT, relativePath);
+    const abs = resolveUploadPath(relativePath);
+    if (!abs) return;
     if (fs.existsSync(abs)) fs.unlinkSync(abs);
   } catch (err) {
     logger.warn(`[DraftCleanup] Could not delete file "${relativePath}": ${err.message}`);

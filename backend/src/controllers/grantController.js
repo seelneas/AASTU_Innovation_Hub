@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { createNotificationInternal } = require('./notificationController');
+const { mentorWorkspaceLink } = require('../utils/mentorNotificationLinks');
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -423,9 +424,9 @@ exports.submitEvidence = async (req, res) => {
     if (mentorRow.rows.length > 0) {
       await createNotificationInternal(
         mentorRow.rows[0].mentor_id, 'info',
-        'Grant Evidence Submitted',
-        `"${grant.startup_name}" has submitted evidence for their approved grant of ${parseFloat(grant.amount).toLocaleString()} ETB. Please review and verify.`,
-        '/dashboard/mentor?tab=grants'
+        `Grant evidence — ${grant.startup_name}`,
+        `${grant.startup_name} submitted grant evidence (${parseFloat(grant.amount).toLocaleString()} ETB). Open Grants to verify or reject.`,
+        mentorWorkspaceLink(grant.startup_id, 'grants')
       );
     }
 
