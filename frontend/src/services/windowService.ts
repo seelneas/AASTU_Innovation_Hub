@@ -44,9 +44,8 @@ export const APPLICATION_AREAS = [
 export const DEFAULT_STUDENT_FIELDS: FieldConfig[] = [
   // ── Section 1: Applicant Details ─────────────────────────────────────────
   { key: 'full_name',          label: 'Full Name',           type: 'text',         section: 1, enabled: true, required: true,  locked_enabled: true,  locked_required: true,  placeholder: 'Enter your legal name' },
-  { key: 'university_name',    label: 'University Name',     type: 'text',         section: 1, enabled: true, required: true,  placeholder: 'e.g. Addis Ababa Science & Technology University' },
-  { key: 'school_college',     label: 'School / College',    type: 'text',         section: 1, enabled: true, required: true,  placeholder: 'e.g. School of Engineering' },
-  { key: 'department',         label: 'Department',          type: 'text',         section: 1, enabled: true, required: true,  placeholder: 'e.g. Software Engineering' },
+  { key: 'school_college',     label: 'College',             type: 'text',         section: 1, enabled: true, required: true,  placeholder: 'Select your college' },
+  { key: 'department',         label: 'Department',          type: 'text',         section: 1, enabled: true, required: true,  placeholder: 'Select your department' },
   { key: 'phone_number',       label: 'Phone Number',        type: 'tel',          section: 1, enabled: true, required: true,  locked_enabled: true,  locked_required: true,  placeholder: '+251 9XX XXX XXX' },
   { key: 'email_address',      label: 'Email Address',       type: 'email',        section: 1, enabled: true, required: true,  locked_enabled: true,  locked_required: true,  placeholder: 'you@example.com' },
   { key: 'submission_date',    label: 'Submission Date',     type: 'date',         section: 1, enabled: true, required: true },
@@ -60,7 +59,7 @@ export const DEFAULT_STUDENT_FIELDS: FieldConfig[] = [
   { key: 'general_objective',  label: 'General Objective',   type: 'text',     section: 3, enabled: true, required: true,  placeholder: "One sentence summarising the project's overall intention" },
   { key: 'specific_objectives',label: 'Specific Objectives', type: 'textarea', section: 3, enabled: true, required: true,  placeholder: '• Objective 1\n• Objective 2\n• Objective 3' },
   // ── Section 4: Application Area ───────────────────────────────────────────
-  { key: 'application_area',   label: 'Application Area',            type: 'radio',    section: 4, enabled: true, required: true,  locked_enabled: true, locked_required: true, options: APPLICATION_AREAS },
+  { key: 'application_area',   label: 'Application Area',            type: 'text',     section: 4, enabled: true, required: true,  locked_enabled: true, locked_required: true, options: APPLICATION_AREAS },
   { key: 'methodology',        label: 'Methodology / Proposed Solution', type: 'textarea', section: 4, enabled: true, required: true,  placeholder: 'Describe your approach...' },
   { key: 'expected_output',    label: 'Expected Output',              type: 'textarea', section: 4, enabled: true, required: true,  placeholder: 'Describe the final product...' },
   // ── Section 5: Timeline & Resources ──────────────────────────────────────

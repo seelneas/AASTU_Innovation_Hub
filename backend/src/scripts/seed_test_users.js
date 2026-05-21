@@ -17,6 +17,7 @@ async function seed() {
       { email: 'innovator@aastu.edu.et',  name: 'Abebe Girma',   role: 'STU', college: 'ELEC', department: 'Software Engineering',        phone: '+251911223344' },
       { email: 'innovator2@aastu.edu.et', name: 'Tigist Haile',  role: 'STU', college: 'ELEC', department: 'Electrical Engineering',          phone: '+251922334455' },
       { email: 'mentor@aastu.edu.et', name: 'Test Mentor', role: 'MTR', college: 'ELEC', department: 'Software Engineering', phone: '+251911556677' },
+      { email: 'mentor1@aastu.edu.et', name: 'Test Mentor 1', role: 'MTR', college: 'ELEC', department: 'Electrical Engineering', phone: '+251911556678' },
       { email: 'coordinator@aastu.edu.et', name: 'Test Coordinator', role: 'CRD', college: 'ADMIN', department: 'Management', phone: '+251911889900' },
       { email: 'advisor@aastu.edu.et', name: 'Test Advisor', role: 'ADV', college: 'ADMIN', department: 'Management', phone: '+251911889901' },
       { email: 'uil@aastu.edu.et', name: 'Test UIL', role: 'UIL', college: 'ADMIN', department: 'Management', phone: '+251911889902' },

@@ -18,7 +18,7 @@ const styles = {
 export function ToastItem({ toast, onRemove }: { toast: ToastType; onRemove: (id: string) => void }) {
   const Icon = icons[toast.type];
   return (
-    <div className={`flex items-center gap-3 px-4 py-3 rounded-lg border-l-4 animate-slide-up ${styles[toast.type]}`}>
+    <div className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border-l-4 shadow-lg animate-slide-up ${styles[toast.type]}`}>
       <Icon className={`w-5 h-5 flex-shrink-0 ${toast.type === 'success' ? 'text-green-500' : toast.type === 'error' ? 'text-red-500' : toast.type === 'warning' ? 'text-primary' : 'text-blue-500'}`} />
       <p className="text-sm text-foreground flex-1">{toast.message}</p>
       <button onClick={() => onRemove(toast.id)} className="p-1 hover:bg-secondary rounded">
@@ -31,7 +31,7 @@ export function ToastItem({ toast, onRemove }: { toast: ToastType; onRemove: (id
 export function ToastContainer({ toasts, removeToast }: { toasts: ToastType[]; removeToast: (id: string) => void }) {
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed bottom-6 right-6 z-[9999] flex flex-col gap-2 max-w-sm w-full">
+    <div className="fixed top-20 right-4 sm:right-6 z-[9999] flex flex-col gap-2 max-w-sm w-full pointer-events-none">
       {toasts.map(toast => (
         <ToastItem key={toast.id} toast={toast} onRemove={removeToast} />
       ))}

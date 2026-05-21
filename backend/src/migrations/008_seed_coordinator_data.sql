@@ -92,6 +92,7 @@ BEGIN
     -- These represent applications that the mentor has already approved.
     -- The coordinator will advance them into the startups pipeline.
 
+    -- App 2: Tigist – Smart Water Quality Monitor
     INSERT INTO innovation_applications (
         user_id, full_name, university_name, school_college, department,
         phone_number, email_address, submission_date, year_of_study,
@@ -100,72 +101,111 @@ BEGIN
         methodology, expected_output, timeline_workplan, budget_materials,
         confirmation_checked, status, last_completed_step,
         reviewed_by, reviewed_at, reviewer_notes
-    ) VALUES
-    -- App 1: Tigist – Smart Water Quality Monitor
-    (v_inv2_id, 'Tigist Haile', 'AASTU', 'Electrical & Computing', 'Electrical Engineering',
-     '0922334455', 'innovator2@aastu.edu.et', CURRENT_DATE - INTERVAL '60 days', '3rd',
-     'Smart Water Quality Monitor',
-     'Real-time IoT system for monitoring water quality parameters in rural Ethiopia.',
-     'Rural communities rely on unmonitored water sources, causing waterborne diseases.',
-     'Develop a low-cost, solar-powered water quality sensor network.',
-     '1. Design sensor nodes. 2. Build LoRa mesh. 3. Build web dashboard.',
-     'Environmental Technology', 'Iterative hardware-software co-design.',
-     'Deployed sensor network in 3 pilot sites.', '12 months.',
-     'Sensors: 15000 ETB, LoRa modules: 8000 ETB, Solar: 12000 ETB',
-     true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '55 days', 'Strong technical approach, approve for prototype.'),
+    ) VALUES (
+        v_inv2_id, 'Tigist Haile', 'AASTU', 'Electrical & Computing', 'Electrical Engineering',
+        '0922334455', 'innovator2@aastu.edu.et', CURRENT_DATE - INTERVAL '60 days', '3rd',
+        'Smart Water Quality Monitor',
+        'Real-time IoT system for monitoring water quality parameters in rural Ethiopia.',
+        'Rural communities rely on unmonitored water sources, causing waterborne diseases.',
+        'Develop a low-cost, solar-powered water quality sensor network.',
+        '1. Design sensor nodes. 2. Build LoRa mesh. 3. Build web dashboard.',
+        'Environmental Technology', 'Iterative hardware-software co-design.',
+        'Deployed sensor network in 3 pilot sites.', '12 months.',
+        'Sensors: 15000 ETB, LoRa modules: 8000 ETB, Solar: 12000 ETB',
+        true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '55 days', 'Strong technical approach, approve for prototype.'
+    ) RETURNING id INTO v_app2_id;
 
-    -- App 2: Dawit – Campus Navigation AR App
-    (v_inv3_id, 'Dawit Mekonen', 'AASTU', 'Civil & Environmental', 'Civil Engineering',
-     '0933445566', 'innovator3@aastu.edu.et', CURRENT_DATE - INTERVAL '90 days', '4th',
-     'Campus AR Navigation System',
-     'Augmented reality mobile app for navigating AASTU campus buildings.',
-     'New students struggle to navigate the large campus, wasting time.',
-     'Build an AR navigation app with indoor positioning.',
-     '1. Map campus. 2. Implement AR overlay. 3. Indoor positioning.',
-     'Educational Technology', 'Agile sprints with weekly user testing.',
-     'Mobile app for Android & iOS with 95% location accuracy.', '9 months.',
-     'Dev tools: 5000 ETB, Testing devices: 8000 ETB',
-     true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '85 days', 'Innovative concept, good market fit.'),
+    -- App 3: Dawit – Campus Navigation AR App
+    INSERT INTO innovation_applications (
+        user_id, full_name, university_name, school_college, department,
+        phone_number, email_address, submission_date, year_of_study,
+        project_title, short_summary, background_justification,
+        general_objective, specific_objectives, application_area,
+        methodology, expected_output, timeline_workplan, budget_materials,
+        confirmation_checked, status, last_completed_step,
+        reviewed_by, reviewed_at, reviewer_notes
+    ) VALUES (
+        v_inv3_id, 'Dawit Mekonen', 'AASTU', 'Civil & Environmental', 'Civil Engineering',
+        '0933445566', 'innovator3@aastu.edu.et', CURRENT_DATE - INTERVAL '90 days', '4th',
+        'Campus AR Navigation System',
+        'Augmented reality mobile app for navigating AASTU campus buildings.',
+        'New students struggle to navigate the large campus, wasting time.',
+        'Build an AR navigation app with indoor positioning.',
+        '1. Map campus. 2. Implement AR overlay. 3. Indoor positioning.',
+        'Educational Technology', 'Agile sprints with weekly user testing.',
+        'Mobile app for Android & iOS with 95% location accuracy.', '9 months.',
+        'Dev tools: 5000 ETB, Testing devices: 8000 ETB',
+        true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '85 days', 'Innovative concept, good market fit.'
+    ) RETURNING id INTO v_app3_id;
 
-    -- App 3: Hana – Biodegradable Packaging from Enset
-    (v_inv4_id, 'Hana Tesfaye', 'AASTU', 'Chemical & Bio', 'Chemical Engineering',
-     '0944556677', 'innovator4@aastu.edu.et', CURRENT_DATE - INTERVAL '120 days', '5th/MSc/PhD',
-     'Enset-Based Biodegradable Packaging',
-     'Manufacturing biodegradable packaging material from enset fiber waste.',
-     'Plastic pollution is severe; Ethiopia produces vast enset agricultural waste.',
-     'Develop scalable process for enset-fiber biodegradable packaging.',
-     '1. Extract fiber. 2. Formulate composites. 3. Pilot production.',
-     'Agri-Tech / Green Manufacturing', 'Experimental R&D with pilot scale-up.',
-     'Biodegradable packaging samples meeting ISO standards.', '18 months.',
-     'Lab materials: 45000 ETB, Equipment rental: 30000 ETB',
-     true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '115 days', 'High commercial potential, approved.'),
+    -- App 4: Hana – Biodegradable Packaging from Enset
+    INSERT INTO innovation_applications (
+        user_id, full_name, university_name, school_college, department,
+        phone_number, email_address, submission_date, year_of_study,
+        project_title, short_summary, background_justification,
+        general_objective, specific_objectives, application_area,
+        methodology, expected_output, timeline_workplan, budget_materials,
+        confirmation_checked, status, last_completed_step,
+        reviewed_by, reviewed_at, reviewer_notes
+    ) VALUES (
+        v_inv4_id, 'Hana Tesfaye', 'AASTU', 'Chemical & Bio', 'Chemical Engineering',
+        '0944556677', 'innovator4@aastu.edu.et', CURRENT_DATE - INTERVAL '120 days', '5th/MSc/PhD',
+        'Enset-Based Biodegradable Packaging',
+        'Manufacturing biodegradable packaging material from enset fiber waste.',
+        'Plastic pollution is severe; Ethiopia produces vast enset agricultural waste.',
+        'Develop scalable process for enset-fiber biodegradable packaging.',
+        '1. Extract fiber. 2. Formulate composites. 3. Pilot production.',
+        'Agri-Tech / Green Manufacturing', 'Experimental R&D with pilot scale-up.',
+        'Biodegradable packaging samples meeting ISO standards.', '18 months.',
+        'Lab materials: 45000 ETB, Equipment rental: 30000 ETB',
+        true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '115 days', 'High commercial potential, approved.'
+    ) RETURNING id INTO v_app4_id;
 
-    -- App 4: Yonas – AI Crop Disease Detector
-    (v_inv5_id, 'Yonas Girma', 'AASTU', 'Mechanical & Industrial', 'Mechanical Engineering',
-     '0955667788', 'innovator5@aastu.edu.et', CURRENT_DATE - INTERVAL '180 days', '4th',
-     'AI-Powered Crop Disease Detection',
-     'Mobile app using computer vision to detect crop diseases from leaf photos.',
-     'Smallholder farmers lose 30% of crops to preventable diseases due to late detection.',
-     'Build CNN model for detecting 15 common Ethiopian crop diseases.',
-     '1. Collect dataset. 2. Train CNN. 3. Deploy mobile app.',
-     'Agriculture / AI', 'Transfer learning on ResNet-50 with local dataset.',
-     'Mobile app with >92% accuracy on 15 disease classes.', '12 months.',
-     'GPU cloud: 20000 ETB, Field research: 15000 ETB',
-     true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '170 days', 'Excellent technical execution plan.'),
+    -- App 5: Yonas – AI Crop Disease Detector
+    INSERT INTO innovation_applications (
+        user_id, full_name, university_name, school_college, department,
+        phone_number, email_address, submission_date, year_of_study,
+        project_title, short_summary, background_justification,
+        general_objective, specific_objectives, application_area,
+        methodology, expected_output, timeline_workplan, budget_materials,
+        confirmation_checked, status, last_completed_step,
+        reviewed_by, reviewed_at, reviewer_notes
+    ) VALUES (
+        v_inv5_id, 'Yonas Girma', 'AASTU', 'Mechanical & Industrial', 'Mechanical Engineering',
+        '0955667788', 'innovator5@aastu.edu.et', CURRENT_DATE - INTERVAL '180 days', '4th',
+        'AI-Powered Crop Disease Detection',
+        'Mobile app using computer vision to detect crop diseases from leaf photos.',
+        'Smallholder farmers lose 30% of crops to preventable diseases due to late detection.',
+        'Build CNN model for detecting 15 common Ethiopian crop diseases.',
+        '1. Collect dataset. 2. Train CNN. 3. Deploy mobile app.',
+        'Agriculture / AI', 'Transfer learning on ResNet-50 with local dataset.',
+        'Mobile app with >92% accuracy on 15 disease classes.', '12 months.',
+        'GPU cloud: 20000 ETB, Field research: 15000 ETB',
+        true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '170 days', 'Excellent technical execution plan.'
+    ) RETURNING id INTO v_app5_id;
 
-    -- App 5: Selamawit – Modular Low-Cost Housing Design Tool
-    (v_inv6_id, 'Selamawit Bekele', 'AASTU', 'Architecture & Urban', 'Architecture',
-     '0966778899', 'innovator6@aastu.edu.et', CURRENT_DATE - INTERVAL '240 days', '5th/MSc/PhD',
-     'Modular Low-Cost Housing Design Platform',
-     'Web platform for designing affordable modular housing adapted to Ethiopian climate.',
-     'Ethiopia faces acute housing deficit; existing tools are expensive and import-dependent.',
-     'Create an open-source housing design platform optimized for local materials.',
-     '1. Define design parameters. 2. Build 3D design engine. 3. Integrate cost estimator.',
-     'Architecture / Construction Tech', 'User-centered design with architect pilot group.',
-     'Web platform used by 50+ architects in pilot.', '24 months.',
-     'Design tools: 10000 ETB, Server: 8000 ETB, User research: 12000 ETB',
-     true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '230 days', 'Strategic impact, approved for prototype.')
-    RETURNING id INTO v_app2_id;
+    -- App 6: Selamawit – Modular Low-Cost Housing Design Tool
+    INSERT INTO innovation_applications (
+        user_id, full_name, university_name, school_college, department,
+        phone_number, email_address, submission_date, year_of_study,
+        project_title, short_summary, background_justification,
+        general_objective, specific_objectives, application_area,
+        methodology, expected_output, timeline_workplan, budget_materials,
+        confirmation_checked, status, last_completed_step,
+        reviewed_by, reviewed_at, reviewer_notes
+    ) VALUES (
+        v_inv6_id, 'Selamawit Bekele', 'AASTU', 'Architecture & Urban', 'Architecture',
+        '0966778899', 'innovator6@aastu.edu.et', CURRENT_DATE - INTERVAL '240 days', '5th/MSc/PhD',
+        'Modular Low-Cost Housing Design Platform',
+        'Web platform for designing affordable modular housing adapted to Ethiopian climate.',
+        'Ethiopia faces acute housing deficit; existing tools are expensive and import-dependent.',
+        'Create an open-source housing design platform optimized for local materials.',
+        '1. Define design parameters. 2. Build 3D design engine. 3. Integrate cost estimator.',
+        'Architecture / Construction Tech', 'User-centered design with architect pilot group.',
+        'Web platform used by 50+ architects in pilot.', '24 months.',
+        'Design tools: 10000 ETB, Server: 8000 ETB, User research: 12000 ETB',
+        true, 'approved', 6, v_mentor_id, NOW() - INTERVAL '230 days', 'Strategic impact, approved for prototype.'
+    ) RETURNING id INTO v_app6_id;
 
     -- Re-fetch app IDs since RETURNING only gives last row in some PG versions
     SELECT id INTO v_app1_id FROM innovation_applications WHERE user_id = v_inv1_id AND project_title = 'Smart Agriculture IoT System' LIMIT 1;
