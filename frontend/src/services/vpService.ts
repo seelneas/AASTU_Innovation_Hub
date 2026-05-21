@@ -20,9 +20,25 @@ export interface QuarterlyProfitPoint {
   amount: number;
 }
 
+export interface MonthlyGrantPoint {
+  month: string;
+  month_key: string;
+  requests: number;
+  approved_etb: number;
+}
+
+export interface GrantStatusBreakdown {
+  pending_vp: number;
+  pending_uil: number;
+  approved: number;
+  rejected: number;
+}
+
 export interface VPDashboardStats {
   metrics: VPMetrics;
   pipeline_distribution: PipelineStageCount[];
+  monthly_grant_activity: MonthlyGrantPoint[];
+  grant_status_breakdown: GrantStatusBreakdown;
   quarterly_profit_trend: QuarterlyProfitPoint[];
 }
 

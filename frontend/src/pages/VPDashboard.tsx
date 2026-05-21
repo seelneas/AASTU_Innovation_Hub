@@ -1,14 +1,15 @@
-import { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   BarChart3, DollarSign, Users,
   ArrowUpRight, Briefcase, Building2, GraduationCap,
-  CheckCircle2, Loader2, TrendingUp, AlertCircle
+  CheckCircle2, Loader2, TrendingUp, AlertCircle,
+  FileText, Search, Cpu, Trophy,
 } from 'lucide-react';
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Funnel, FunnelChart, Cell, LabelList
+  BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
+  ResponsiveContainer, Cell,
 } from 'recharts';
 import { getPendingGrants } from '@/services/grantService';
 import { GrantReviewModal } from '@/components/GrantReviewModal';
@@ -51,103 +52,294 @@ const grantStatusConfig: Record<string, { label: string; color: string }> = {
 
 // ── Overview ──────────────────────────────────────────────────────────────────
 
+const STAGE_META: Record<number, { icon: React.ElementType; color: string; bg: string; border: string; hex: string }> = {
+  0: { icon: FileText,      color: 'text-gray-600',    bg: 'bg-gray-100',    border: 'border-gray-200',    hex: '#9CA3AF' },
+  1: { icon: Search,        color: 'text-blue-600',    bg: 'bg-blue-50',     border: 'border-blue-200',    hex: '#3B82F6' },
+  2: { icon: Cpu,           color: 'text-purple-600',  bg: 'bg-purple-50',   border: 'border-purple-200',  hex: '#9333EA' },
+  3: { icon: Trophy,        color: 'text-amber-600',   bg: 'bg-amber-50',    border: 'border-amber-200',   hex: '#D97706' },
+  4: { icon: Building2,     color: 'text-orange-600',  bg: 'bg-orange-50',   border: 'border-orange-200',  hex: '#EA580C' },
+  5: { icon: GraduationCap, color: 'text-emerald-600', bg: 'bg-emerald-50',  border: 'border-emerald-200', hex: '#059669' },
+};
+
+const REFRESH_INTERVAL = 30_000;
+
 function OverviewSection() {
+  const navigate = useNavigate();
   const [stats, setStats] = useState<VPDashboardStats | null>(null);
   const [pendingGrants, setPendingGrants] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [secondsAgo, setSecondsAgo] = useState(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  useEffect(() => {
-    Promise.all([
-      vpService.getDashboardStats(),
-      getPendingGrants().then(g => g.length).catch(() => 0),
-    ])
-      .then(([s, count]) => { setStats(s); setPendingGrants(count); })
-      .catch(() => setError('Failed to load overview data.'))
-      .finally(() => setLoading(false));
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true); else setRefreshing(true);
+    try {
+      const [s, count] = await Promise.all([
+        vpService.getDashboardStats(),
+        getPendingGrants().then(g => g.length).catch(() => 0),
+      ]);
+      setStats(s);
+      setPendingGrants(count);
+      setLastUpdated(new Date());
+      setSecondsAgo(0);
+      setError('');
+    } catch {
+      if (!silent) setError('Failed to load overview data.');
+    } finally {
+      if (!silent) setLoading(false); else setRefreshing(false);
+    }
   }, []);
+
+  // initial load
+  useEffect(() => { load(); }, [load]);
+
+  // auto-refresh every 30 s
+  useEffect(() => {
+    const id = setInterval(() => load(true), REFRESH_INTERVAL);
+    return () => clearInterval(id);
+  }, [load]);
+
+  // tick "X seconds ago"
+  useEffect(() => {
+    timerRef.current = setInterval(() => setSecondsAgo(s => s + 1), 1000);
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+  }, [lastUpdated]);
 
   if (loading) return <SectionLoader />;
   if (error || !stats) return <SectionError message={error || 'No data available.'} />;
 
-  const { metrics, pipeline_distribution, quarterly_profit_trend } = stats;
+  const { metrics, pipeline_distribution, monthly_grant_activity, grant_status_breakdown } = stats;
 
-  const highlights = [
-    { label: 'Pending Budget Approvals', value: pendingGrants, icon: Briefcase, color: 'text-amber-600 bg-amber-50' },
-    { label: 'Active Incubation Cohorts', value: metrics.active_incubation_cohorts, icon: Building2, color: 'text-blue-600 bg-blue-50' },
-    { label: 'Startups Graduated', value: metrics.startups_graduated, icon: TrendingUp, color: 'text-primary bg-primary/10' },
+  const statCards = [
+    {
+      label: 'Pending My Approval',
+      value: pendingGrants,
+      icon: Briefcase,
+      color: 'text-amber-600',
+      bg: 'bg-amber-50',
+      border: pendingGrants > 0 ? 'border-amber-300' : 'border-border',
+      tab: 'budgets',
+      badge: pendingGrants > 0 ? pendingGrants : null,
+    },
+    {
+      label: 'Active Incubating',
+      value: metrics.active_incubation_cohorts,
+      icon: Building2,
+      color: 'text-orange-600',
+      bg: 'bg-orange-50',
+      border: 'border-border',
+      tab: null,
+      badge: null,
+    },
+    {
+      label: 'Grants Approved (ETB)',
+      value: metrics.total_approved_grants_etb >= 1_000_000
+        ? `${(metrics.total_approved_grants_etb / 1_000_000).toFixed(1)}M`
+        : `${(metrics.total_approved_grants_etb / 1000).toFixed(0)}k`,
+      icon: DollarSign,
+      color: 'text-primary',
+      bg: 'bg-primary/5',
+      border: 'border-border',
+      tab: 'budgets',
+      badge: null,
+    },
+    {
+      label: 'Graduated Startups',
+      value: metrics.startups_graduated,
+      icon: GraduationCap,
+      color: 'text-emerald-600',
+      bg: 'bg-emerald-50',
+      border: 'border-border',
+      tab: null,
+      badge: null,
+    },
   ];
 
-  const funnelData = pipeline_distribution.map(d => ({
-    name: d.stage,
-    value: d.count,
-    fill: d.stage === 'Compete' ? '#C5A028' : '#2D5A27',
-  }));
+  const grantStatusItems = [
+    { label: 'Pending VP',  count: grant_status_breakdown.pending_vp,  color: 'bg-purple-100 text-purple-700' },
+    { label: 'Pending UIL', count: grant_status_breakdown.pending_uil, color: 'bg-blue-100 text-blue-700' },
+    { label: 'Approved',    count: grant_status_breakdown.approved,    color: 'bg-green-100 text-green-700' },
+    { label: 'Rejected',    count: grant_status_breakdown.rejected,    color: 'bg-red-100 text-red-700' },
+  ];
+
+  const timeAgoLabel = secondsAgo < 10
+    ? 'just now'
+    : secondsAgo < 60
+    ? `${secondsAgo}s ago`
+    : `${Math.floor(secondsAgo / 60)}m ago`;
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {highlights.map((h, i) => (
-          <motion.div
-            key={h.label}
-            initial={{ opacity: 0, y: 16 }}
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+
+      {/* Header bar */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-lg font-semibold text-foreground">Overview</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Updated {timeAgoLabel} · auto-refreshes every 30 s
+          </p>
+        </div>
+        <button
+          onClick={() => load(true)}
+          disabled={refreshing}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-border rounded-lg bg-card hover:bg-secondary transition disabled:opacity-50"
+        >
+          <TrendingUp className={cn('w-3.5 h-3.5', refreshing && 'animate-spin')} />
+          {refreshing ? 'Refreshing…' : 'Refresh'}
+        </button>
+      </div>
+
+      {/* Stat cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {statCards.map((c, i) => (
+          <motion.button
+            key={c.label}
+            initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.08 }}
-            className="bg-card rounded-xl border border-border p-5 flex items-center gap-4"
+            transition={{ delay: i * 0.07 }}
+            onClick={() => c.tab && navigate(`?tab=${c.tab}`)}
+            className={cn(
+              'bg-card rounded-xl border p-5 text-left transition-all duration-150 relative',
+              c.border,
+              c.tab ? 'hover:shadow-md hover:-translate-y-0.5 cursor-pointer' : 'cursor-default'
+            )}
           >
-            <div className={cn('w-11 h-11 rounded-lg flex items-center justify-center flex-shrink-0', h.color)}>
-              <h.icon className="w-5 h-5" />
+            {c.badge != null && (
+              <span className="absolute top-3 right-3 w-5 h-5 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center">
+                {c.badge}
+              </span>
+            )}
+            <div className={cn('w-10 h-10 rounded-lg flex items-center justify-center mb-3', c.bg)}>
+              <c.icon className={cn('w-5 h-5', c.color)} />
             </div>
-            <div>
-              <p className="text-2xl font-bold text-foreground">{h.value}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">{h.label}</p>
-            </div>
-          </motion.div>
+            <p className="text-2xl font-black text-foreground">{c.value}</p>
+            <p className="text-xs text-muted-foreground mt-1 leading-tight">{c.label}</p>
+            {c.tab && (
+              <ArrowUpRight className="absolute bottom-4 right-4 w-3.5 h-3.5 text-muted-foreground/40" />
+            )}
+          </motion.button>
         ))}
       </div>
 
+      {/* Charts row */}
       <div className="grid lg:grid-cols-2 gap-6">
+
+        {/* Pipeline stages — vertical list */}
         <div className="bg-card rounded-xl border border-border p-5">
-          <h3 className="font-semibold text-foreground mb-4">Pipeline Funnel</h3>
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <FunnelChart>
-                <Tooltip
-                  contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}
-                  formatter={(value: number) => [value, 'Startups']}
-                />
-                <Funnel dataKey="value" data={funnelData} isAnimationActive>
-                  {funnelData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.fill} />
-                  ))}
-                  <LabelList position="inside" fill="#fff" stroke="none" dataKey="name" />
-                </Funnel>
-              </FunnelChart>
-            </ResponsiveContainer>
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <h3 className="font-semibold text-foreground">Innovation Pipeline</h3>
+              <p className="text-xs text-muted-foreground mt-0.5">Live count at each stage</p>
+            </div>
+            <span className="text-xs font-semibold text-muted-foreground bg-secondary px-2.5 py-1 rounded-full">
+              {pipeline_distribution.reduce((s, x) => s + x.count, 0)} total
+            </span>
+          </div>
+          <div className="space-y-1">
+            {(() => {
+              const total = pipeline_distribution.reduce((s, x) => s + x.count, 0) || 1;
+              const maxCount = Math.max(...pipeline_distribution.map(d => d.count), 1);
+              return pipeline_distribution.map((d, i) => {
+                const meta = STAGE_META[d.stage_num] ?? STAGE_META[0];
+                const Icon = meta.icon;
+                const isLast = i === pipeline_distribution.length - 1;
+                return (
+                  <div key={d.stage_num} className="relative flex items-center gap-3">
+                    {/* vertical connector */}
+                    {!isLast && (
+                      <div
+                        className="absolute left-[17px] top-9 w-px bg-border"
+                        style={{ height: 'calc(100% - 4px)' }}
+                      />
+                    )}
+                    {/* icon circle */}
+                    <div className={cn(
+                      'relative z-10 w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 border-2',
+                      d.count > 0 ? meta.bg : 'bg-secondary',
+                      d.count > 0 ? meta.border : 'border-border',
+                    )}>
+                      <Icon className={cn('w-4 h-4', d.count > 0 ? meta.color : 'text-muted-foreground/40')} />
+                    </div>
+                    {/* row content */}
+                    <div className="flex-1 flex items-center gap-3 py-2 min-w-0">
+                      <span className={cn(
+                        'text-sm font-semibold w-24 shrink-0',
+                        d.count > 0 ? 'text-foreground' : 'text-muted-foreground/50'
+                      )}>
+                        {d.stage}
+                      </span>
+                      <div className="flex-1 h-2 bg-secondary rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-700"
+                          style={{
+                            width: `${Math.round((d.count / maxCount) * 100)}%`,
+                            backgroundColor: d.count > 0 ? meta.hex : 'transparent',
+                          }}
+                        />
+                      </div>
+                      <span className={cn(
+                        'text-sm font-black w-6 text-right shrink-0',
+                        d.count > 0 ? meta.color : 'text-muted-foreground/30'
+                      )}>
+                        {d.count}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground/50 w-8 text-right shrink-0">
+                        {d.count > 0 ? `${Math.round((d.count / total) * 100)}%` : '—'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              });
+            })()}
           </div>
         </div>
 
+        {/* Monthly grant activity bar chart */}
         <div className="bg-card rounded-xl border border-border p-5">
-          <h3 className="font-semibold text-foreground mb-4">Quarterly Profit Share Trend</h3>
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={quarterly_profit_trend}>
-                <defs>
-                  <linearGradient id="colorProfit" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2D5A27" stopOpacity={0.1} />
-                    <stop offset="95%" stopColor="#2D5A27" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                <XAxis dataKey="quarter" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => `${v / 1000}k`} />
-                <Tooltip
-                  contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}
-                  formatter={(value: number) => [`${value.toLocaleString()} ETB`, 'Profit Share']}
-                />
-                <Area type="monotone" dataKey="amount" stroke="#2D5A27" strokeWidth={2} fill="url(#colorProfit)" />
-              </AreaChart>
-            </ResponsiveContainer>
+          <div className="flex items-start justify-between mb-1">
+            <div>
+              <h3 className="font-semibold text-foreground">Grant Activity</h3>
+              <p className="text-xs text-muted-foreground">Approved ETB by month (last 7 months)</p>
+            </div>
+            <div className="flex flex-wrap gap-1.5 justify-end">
+              {grantStatusItems.map(g => (
+                <span key={g.label} className={cn('text-[10px] font-black px-2 py-0.5 rounded-full', g.color)}>
+                  {g.label} · {g.count}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="h-56 mt-4">
+            {monthly_grant_activity.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center gap-2 text-muted-foreground">
+                <BarChart3 className="w-8 h-8 opacity-20" />
+                <p className="text-xs">No grant data yet</p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={monthly_grant_activity} barSize={28} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v} axisLine={false} tickLine={false} width={38} />
+                  <Tooltip
+                    cursor={{ fill: 'hsl(var(--secondary))', radius: 6 }}
+                    contentStyle={{ borderRadius: '10px', border: '1px solid hsl(var(--border))', boxShadow: '0 4px 16px rgba(0,0,0,0.12)', fontSize: 12 }}
+                    formatter={(value: number) => [`${value.toLocaleString()} ETB`, 'Approved']}
+                  />
+                  <Bar dataKey="approved_etb" radius={[6, 6, 0, 0]}>
+                    {monthly_grant_activity.map((_, idx) => (
+                      <Cell
+                        key={idx}
+                        fill={idx === monthly_grant_activity.length - 1 ? '#2D5A27' : '#86EFAC'}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>

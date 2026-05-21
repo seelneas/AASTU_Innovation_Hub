@@ -30,7 +30,6 @@ import {
   getProgress, listPeriods, getMyPeriodStatus, getMyAssessmentDetail, getMyProgressReports,
   type EvaluationPeriod, type PeriodStatus, type DetailedAssessment,
 } from '@/services/evaluationService';
-import { MilestoneInput } from '@/components/MilestoneInput';
 import { ProgressReportForm } from '@/components/ProgressReportForm';
 import { AssessmentDetailCard } from '@/components/AssessmentDetailCard';
 import { getWindowStatus, type WindowStatus } from '@/services/windowService';
@@ -2225,17 +2224,7 @@ function OverviewView({
                 <FileEdit size={15} /> Continue Draft
               </Link>
             )}
-            {hasActiveApplication ? (
-              <div className="px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-sm font-semibold opacity-50 cursor-not-allowed flex items-center gap-2"
-                title="You already have an active application">
-                <Plus size={15} /> New Project
-              </div>
-            ) : windowStatus?.open === false ? (
-              <div className="px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-sm font-semibold opacity-50 cursor-not-allowed flex items-center gap-2"
-                title={windowStatus.reason || 'Applications are currently closed'}>
-                <Plus size={15} /> New Project
-              </div>
-            ) : (
+            {!hasActiveApplication && windowStatus?.open !== false && (
               <Link to="/dashboard/innovator/apply" className="px-4 py-2 bg-white text-primary rounded-lg text-sm font-semibold hover:shadow-lg transition flex items-center gap-2">
                 <Plus size={15} /> New Project
               </Link>
@@ -2601,28 +2590,54 @@ const milestones = buildMilestones(app, stage);
       {/* Header with project selector */}
       <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-border pb-6">
         <div className="flex-1 min-w-0">
-          <h2 className="text-3xl font-black text-foreground tracking-tight">Startup Dashboard</h2>
+          <h2 className="text-3xl font-black text-foreground tracking-tight">
+            {projectApps.length > 1 ? 'My Startups' : 'Startup Dashboard'}
+          </h2>
           {projectApps.length > 1 ? (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {projectApps.map(a => (
-                <button
-                  key={a.id}
-                  onClick={() => setSelectedId(a.id)}
-                  className={cn(
-                    'px-3 py-1.5 rounded-lg text-sm font-bold border transition-all truncate max-w-[200px]',
-                    a.id === app.id
-                      ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-                      : 'bg-card text-muted-foreground border-border hover:border-primary/40 hover:text-foreground'
-                  )}
-                  title={a.project_title}
-                >
-                  {a.project_title || 'Untitled Project'}
-                </button>
-              ))}
+            <div className="mt-3 space-y-2">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">Select a startup to manage</p>
+              <div className="flex flex-wrap gap-2">
+                {projectApps.map(a => {
+                  const stageLabel: Record<string, string> = {
+                    prototyping: 'Prototyping',
+                    competition_ready: 'Competition',
+                    competition_winner: 'Winner',
+                    incubating: 'Incubation',
+                    graduated: 'Graduated',
+                  };
+                  const stageBadge = a.pipeline_status ? (stageLabel[a.pipeline_status] ?? a.pipeline_status) : null;
+                  const isSelected = a.id === app.id;
+                  return (
+                    <button
+                      key={a.id}
+                      onClick={() => setSelectedId(a.id)}
+                      className={cn(
+                        'flex flex-col items-start px-4 py-2.5 rounded-xl border transition-all text-left min-w-[140px]',
+                        isSelected
+                          ? 'bg-primary text-primary-foreground border-primary shadow-md'
+                          : 'bg-card text-foreground border-border hover:border-primary/40 hover:bg-primary/5'
+                      )}
+                      title={a.project_title}
+                    >
+                      <span className="text-sm font-black truncate max-w-[180px]">
+                        {a.startup_name || a.project_title || 'Untitled'}
+                      </span>
+                      {stageBadge && (
+                        <span className={cn(
+                          'mt-0.5 text-[10px] font-bold uppercase tracking-widest',
+                          isSelected ? 'text-primary-foreground/70' : 'text-muted-foreground'
+                        )}>
+                          {stageBadge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : (
             <p className="text-muted-foreground mt-1">
-              Managing: <span className="font-bold text-primary underline underline-offset-4">{app.project_title}</span>
+              Managing: <span className="font-bold text-primary underline underline-offset-4">{app.startup_name || app.project_title}</span>
             </p>
           )}
         </div>
@@ -2776,35 +2791,25 @@ const milestones = buildMilestones(app, stage);
                 </div>
                 {/* Step tracker */}
                 <div className="hidden sm:flex items-center gap-1 text-[10px] font-bold shrink-0">
-                  {['Milestone', 'Report', 'Evaluation'].map((step, i) => {
-                    const done = i === 0 ? !!periodStatus?.milestone
-                      : i === 1 ? !!periodStatus?.progress_report
-                        : myAssessments.some(a => a.evaluation_period_id === activePeriod.id);
+                  {['Report', 'Evaluation'].map((step, i) => {
+                    const done = i === 0 ? !!periodStatus?.progress_report
+                      : myAssessments.some(a => a.evaluation_period_id === activePeriod.id);
                     return (
                       <span key={step} className="flex items-center gap-1">
                         <span className={cn('px-2 py-0.5 rounded-full border', done ? 'bg-green-50 text-green-700 border-green-200' : 'bg-secondary text-muted-foreground border-border')}>
                           {i + 1}. {step}
                         </span>
-                        {i < 2 && <ChevronRight size={10} className="text-muted-foreground" />}
+                        {i < 1 && <ChevronRight size={10} className="text-muted-foreground" />}
                       </span>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Step 1: Milestone */}
-              <MilestoneInput
-                periodId={activePeriod.id}
-                periodLabel={activePeriod.label}
-                existing={periodStatus?.milestone ?? null}
-                onSaved={milestone => setPeriodStatus(prev => prev ? { ...prev, milestone } : { milestone, progress_report: null })}
-                disabled={!!periodStatus?.progress_report}
-              />
-
-              {/* Step 2: Progress report — shown after milestone saved or already exists */}
-              {periodStatus?.milestone && !periodStatus?.progress_report && (
+              {/* Step 1: Progress report */}
+              {!periodStatus?.progress_report && (
                 <div className="bg-secondary/10 border border-border rounded-2xl p-4 space-y-3">
-                  <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Step 2 — Submit Progress Report</p>
+                  <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Submit Progress Report</p>
                   <ProgressReportForm
                     periodId={activePeriod.id}
                     periodLabel={activePeriod.label}

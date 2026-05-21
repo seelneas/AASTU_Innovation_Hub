@@ -39,14 +39,38 @@ exports.getDashboardStats = async (req, res) => {
       `),
     ]);
 
-    const grantRes = await db.query(`
-      SELECT COALESCE(SUM(amount), 0) AS total_approved_grants
-      FROM grant_requests
-      WHERE status = 'approved'
-    `);
+    const [grantRes, monthlyRes, grantStatusRes] = await Promise.all([
+      db.query(`
+        SELECT COALESCE(SUM(amount), 0) AS total_approved_grants
+        FROM grant_requests
+        WHERE status IN ('approved','awaiting_evidence','evidence_pending','evidence_approved')
+      `),
+      db.query(`
+        SELECT
+          TO_CHAR(DATE_TRUNC('month', created_at), 'Mon ''YY') AS month,
+          TO_CHAR(DATE_TRUNC('month', created_at), 'YYYY-MM')  AS month_key,
+          COUNT(*)::int                                                              AS requests,
+          COALESCE(SUM(amount) FILTER (
+            WHERE status IN ('approved','awaiting_evidence','evidence_pending','evidence_approved')
+          ), 0)::float                                                               AS approved_etb
+        FROM grant_requests
+        WHERE created_at >= NOW() - INTERVAL '7 months'
+        GROUP BY 1, 2
+        ORDER BY 2
+      `),
+      db.query(`
+        SELECT
+          COUNT(*) FILTER (WHERE status = 'pending_vp')::int                                                        AS pending_vp,
+          COUNT(*) FILTER (WHERE status = 'pending_uil')::int                                                       AS pending_uil,
+          COUNT(*) FILTER (WHERE status IN ('approved','awaiting_evidence','evidence_pending','evidence_approved'))::int AS approved,
+          COUNT(*) FILTER (WHERE status = 'rejected')::int                                                          AS rejected
+        FROM grant_requests
+      `),
+    ]);
 
     const s = startupRes.rows[0];
     const a = applicationsRes.rows[0];
+    const gs = grantStatusRes.rows[0];
 
     const pipelineDistribution = [
       { stage: 'Submit',  stage_num: 0, count: parseInt(a.stage_submit)  || 0 },
@@ -69,6 +93,13 @@ exports.getDashboardStats = async (req, res) => {
           startups_graduated:        parseInt(s.startups_graduated),
         },
         pipeline_distribution: pipelineDistribution,
+        monthly_grant_activity: monthlyRes.rows,
+        grant_status_breakdown: {
+          pending_vp:  gs.pending_vp  || 0,
+          pending_uil: gs.pending_uil || 0,
+          approved:    gs.approved    || 0,
+          rejected:    gs.rejected    || 0,
+        },
         quarterly_profit_trend: [],
       },
     });
