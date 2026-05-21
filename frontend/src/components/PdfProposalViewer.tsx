@@ -137,8 +137,6 @@ function PdfPanel({ apiPath, filename, defaultVisible = false }: {
 }
 
 // ── Standalone signature pad (no embedded iframe) ────────────────────────────
-// The PDF is already visible above via PdfPanel. This component just runs a
-// timer (to confirm the user has had time to read it) then shows the canvas.
 function SignaturePad({ label, onSign, existingSignature, disabled }: {
   label: string;
   onSign: (dataUrl: string) => void;
@@ -146,20 +144,7 @@ function SignaturePad({ label, onSign, existingSignature, disabled }: {
   disabled?: boolean;
 }) {
   const sigRef = useRef<SignatureCanvas>(null);
-  const [timeLeft, setTimeLeft] = useState(15);
-  const [unlocked, setUnlocked] = useState(false);
   const [showPad, setShowPad] = useState(false);
-
-  useEffect(() => {
-    if (unlocked) return;
-    const iv = setInterval(() => {
-      setTimeLeft(t => {
-        if (t <= 1) { setUnlocked(true); clearInterval(iv); return 0; }
-        return t - 1;
-      });
-    }, 1000);
-    return () => clearInterval(iv);
-  }, [unlocked]);
 
   const handleConfirm = () => {
     if (!sigRef.current || sigRef.current.isEmpty()) return;
@@ -181,25 +166,9 @@ function SignaturePad({ label, onSign, existingSignature, disabled }: {
 
   return (
     <div className="space-y-3 border border-border rounded-xl p-4 bg-card">
-      {/* Timer bar */}
-      {!unlocked && (
-        <div className="flex items-center gap-3">
-          <div className="flex-1 h-1.5 bg-secondary rounded-full overflow-hidden">
-            <div
-              className="h-full bg-primary rounded-full transition-all duration-1000"
-              style={{ width: `${((15 - timeLeft) / 15) * 100}%` }}
-            />
-          </div>
-          <span className="text-xs font-mono text-primary font-semibold w-8 text-right">{timeLeft}s</span>
-        </div>
-      )}
-      <p className="text-xs text-muted-foreground">
-        {unlocked
-          ? 'Review complete — you may now sign the document.'
-          : 'Please review the proposal PDF above before signing.'}
-      </p>
+      <p className="text-xs text-muted-foreground">Review the proposal PDF above, then sign below.</p>
 
-      {unlocked && !showPad && (
+      {!showPad && (
         <button
           onClick={() => setShowPad(true)}
           disabled={disabled}

@@ -1,16 +1,20 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Trophy, UserCheck,
   Search, Plus, CheckCircle2,
   ChevronRight, AlertCircle, Loader2, RefreshCw,
-  GraduationCap, Activity,
+  GraduationCap, Activity, BarChart3, DollarSign, UserCog,
   X, Check, BookOpen, Calendar, Star,
   Link2, Copy, Clock, Mail, CalendarClock,
   Lock, Settings2, Trash2, Save
 } from 'lucide-react';
 import { UserManagement } from '@/components/UserManagement';
+import {
+  PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis,
+  Tooltip as RechartTooltip, ResponsiveContainer, CartesianGrid,
+} from 'recharts';
 import { RubricBuilder } from '@/components/RubricBuilder';
 import { cn } from '@/lib/utils';
 import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
@@ -105,68 +109,236 @@ const STAGE_BREAKDOWN = [
   { key: 'stage_graduated',   label: 'Graduation',       stage: 5, color: 'bg-emerald-600' },
 ] as const;
 
+const QUICK_ACTIONS = [
+  { label: 'Pipeline',     desc: 'All startups & apps',    icon: BarChart3,    to: '?tab=pipeline',     color: 'text-primary',     bg: 'bg-primary/10' },
+  { label: 'Competitions', desc: 'Manage & select winners', icon: Trophy,       to: '?tab=competitions', color: 'text-blue-600',    bg: 'bg-blue-50' },
+  { label: 'Grant Requests', desc: 'Forward pending grants', icon: DollarSign,  to: '?tab=grants',       color: 'text-amber-600',   bg: 'bg-amber-50' },
+  { label: 'Assignments',  desc: 'Mentor assignments',      icon: UserCog,      to: '?tab=assignments',  color: 'text-purple-600',  bg: 'bg-purple-50' },
+] as const;
+
+const CHART_COLORS: Record<number, string> = {
+  2: '#a855f7',
+  3: '#f59e0b',
+  4: '#14b8a6',
+  5: '#059669',
+};
+
 function DashboardOverview({ stats, recentActivity }: { stats: CoordinatorStats | null; recentActivity: PipelineItem[] }) {
-  const total = stats ? Math.max(parseInt(String(stats.total_startups)) || 1, 1) : 1;
+  const kpiCards = [
+    {
+      label: 'Total Startups', value: stats ? fmt(stats.total_startups) : '—',
+      sub: `${fmt(stats?.stage_incubating)} incubating`,
+      icon: Activity, color: 'text-primary', bg: 'bg-primary/10',
+      to: '?tab=pipeline',
+    },
+    {
+      label: 'Active Competitions', value: stats ? String(stats.active_competitions) : '—',
+      sub: 'upcoming or in progress',
+      icon: Trophy, color: 'text-blue-600', bg: 'bg-blue-50',
+      to: '?tab=competitions',
+    },
+    {
+      label: 'In Incubation', value: stats ? fmt(stats.stage_incubating) : '—',
+      sub: 'currently incubating',
+      icon: CheckCircle2, color: 'text-teal-600', bg: 'bg-teal-50',
+      to: `?tab=pipeline&stage=4`,
+    },
+    {
+      label: 'Graduated', value: stats ? fmt(stats.stage_graduated) : '—',
+      sub: 'completed program',
+      icon: GraduationCap, color: 'text-emerald-600', bg: 'bg-emerald-50',
+      to: `?tab=pipeline&stage=5`,
+    },
+  ];
+
+  const pieData = STAGE_BREAKDOWN.map(s => ({
+    name: s.label,
+    value: stats ? parseInt(String(stats[s.key as keyof CoordinatorStats] ?? '0')) : 0,
+    fill: CHART_COLORS[s.stage],
+    stage: s.stage,
+  }));
+
+  const totalTracked = pieData.reduce((a, d) => a + d.value, 0);
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
 
-      {/* KPI row */}
+      {/* Quick actions */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {([
-          { label: 'Total Startups',      value: stats ? fmt(stats.total_startups) : '—',         icon: Activity,    sub: `${fmt(stats?.stage_incubating)} incubating`,  color: 'text-primary',    bg: 'bg-primary/10' },
-          { label: 'Active Competitions', value: stats ? String(stats.active_competitions) : '—', icon: Trophy,      sub: 'upcoming or in progress',                    color: 'text-blue-600',   bg: 'bg-blue-50' },
-          { label: 'Graduated',           value: stats ? fmt(stats.stage_graduated) : '—',        icon: GraduationCap, sub: 'completed program',                        color: 'text-emerald-600', bg: 'bg-emerald-50' },
-        ] as const).map(c => (
-          <div key={c.label} className="bg-card rounded-xl border border-border p-4 flex items-start gap-3">
-            <div className={cn('p-2 rounded-lg shrink-0', c.bg)}>
-              <c.icon className={cn('w-4 h-4', c.color)} />
+        {QUICK_ACTIONS.map(a => (
+          <Link
+            key={a.label}
+            to={a.to}
+            className="group bg-card rounded-xl border border-border p-4 flex items-center gap-3 hover:border-primary/40 hover:shadow-sm transition-all"
+          >
+            <div className={cn('p-2 rounded-lg shrink-0 group-hover:scale-110 transition-transform', a.bg)}>
+              <a.icon className={cn('w-4 h-4', a.color)} />
             </div>
-            <div className="min-w-0">
-              <p className="text-xs text-muted-foreground truncate">{c.label}</p>
-              <p className="text-lg font-bold text-foreground leading-tight">{c.value}</p>
-              <p className="text-[10px] text-muted-foreground">{c.sub}</p>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-foreground truncate">{a.label}</p>
+              <p className="text-[10px] text-muted-foreground">{a.desc}</p>
             </div>
-          </div>
+            <ChevronRight className="w-4 h-4 text-muted-foreground/40 shrink-0 -translate-x-1 group-hover:translate-x-0 group-hover:text-primary transition-all" />
+          </Link>
         ))}
       </div>
 
-      {/* Stage distribution + recent activity */}
-      <div className="bg-card rounded-xl border border-border p-5">
-        <div className="grid lg:grid-cols-2 gap-6">
+      {/* KPI row */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {kpiCards.map(c => (
+          <Link
+            key={c.label}
+            to={c.to}
+            className="group bg-card rounded-xl border border-border p-4 flex items-start gap-3 hover:border-primary/40 hover:shadow-md transition-all"
+          >
+            <div className={cn('p-2 rounded-lg shrink-0 group-hover:scale-110 transition-transform', c.bg)}>
+              <c.icon className={cn('w-4 h-4', c.color)} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs text-muted-foreground truncate">{c.label}</p>
+              <p className="text-2xl font-bold text-foreground leading-tight">{c.value}</p>
+              <p className="text-[10px] text-muted-foreground">{c.sub}</p>
+            </div>
+            <ChevronRight className="w-3.5 h-3.5 text-muted-foreground/30 shrink-0 mt-1 -translate-x-1 group-hover:translate-x-0 group-hover:text-primary transition-all" />
+          </Link>
+        ))}
+      </div>
 
-          {/* Stage breakdown */}
-          <div className="space-y-3">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Pipeline Distribution</p>
-            {STAGE_BREAKDOWN.map(s => {
-              const count = stats ? parseInt(String(stats[s.key as keyof CoordinatorStats] ?? '0')) : 0;
-              const pct = Math.round((count / total) * 100);
-              return (
-                <div key={s.key} className="flex items-center gap-3">
-                  <span className="text-xs text-muted-foreground w-28 shrink-0">Stage {s.stage} – {s.label}</span>
-                  <div className="flex-1 h-2 bg-secondary rounded-full overflow-hidden">
-                    <div className={cn('h-full rounded-full transition-all duration-500', s.color)} style={{ width: `${pct}%` }} />
-                  </div>
-                  <span className="text-xs font-semibold text-foreground w-4 text-right shrink-0">{count}</span>
-                </div>
-              );
-            })}
+      {/* Charts + Activity row */}
+      <div className="grid lg:grid-cols-3 gap-5">
+
+        {/* Pipeline distribution panel — spans 2 cols */}
+        <div className="lg:col-span-2 bg-card rounded-xl border border-border p-5 space-y-4">
+          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Pipeline Distribution</p>
+
+          <div className="grid sm:grid-cols-2 gap-6 items-center">
+            {/* Donut with center label */}
+            <div className="relative h-[200px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={pieData}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={62}
+                    outerRadius={88}
+                    paddingAngle={4}
+                    dataKey="value"
+                    animationBegin={0}
+                    animationDuration={900}
+                  >
+                    {pieData.map((entry, i) => (
+                      <Cell key={i} fill={entry.fill} stroke="transparent" />
+                    ))}
+                  </Pie>
+                  <RechartTooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload?.length) return null;
+                      const d = payload[0].payload as { name: string; value: number; fill: string; stage: number };
+                      return (
+                        <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-lg text-xs">
+                          <p className="font-semibold text-foreground">{d.name}</p>
+                          <p className="text-muted-foreground">{d.value} startup{d.value !== 1 ? 's' : ''}</p>
+                        </div>
+                      );
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                <span className="text-2xl font-bold text-foreground">{totalTracked}</span>
+                <span className="text-[11px] text-muted-foreground">in pipeline</span>
+              </div>
+            </div>
+
+            {/* Horizontal bar chart */}
+            <ResponsiveContainer width="100%" height={200}>
+              <BarChart data={pieData} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" horizontal={false} />
+                <XAxis
+                  type="number"
+                  tick={{ fontSize: 10, fill: '#9ca3af' }}
+                  axisLine={false}
+                  tickLine={false}
+                  allowDecimals={false}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="name"
+                  tick={{ fontSize: 10, fill: '#9ca3af' }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={92}
+                />
+                <RechartTooltip
+                  content={({ active, payload }) => {
+                    if (!active || !payload?.length) return null;
+                    const d = payload[0].payload as { name: string; value: number; fill: string; stage: number };
+                    return (
+                      <div className="bg-card border border-border rounded-lg px-3 py-2 shadow-lg text-xs">
+                        <p className="font-semibold text-foreground">{d.name}</p>
+                        <p className="text-muted-foreground">{d.value} startup{d.value !== 1 ? 's' : ''}</p>
+                      </div>
+                    );
+                  }}
+                />
+                <Bar dataKey="value" radius={[0, 4, 4, 0]}>
+                  {pieData.map((entry, i) => (
+                    <Cell key={i} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
           </div>
 
-          {/* Recent activity */}
-          <div className="space-y-3">
+          {/* Stage legend — each links to filtered pipeline */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-border">
+            {pieData.map(d => (
+              <Link
+                key={d.name}
+                to={`?tab=pipeline&stage=${d.stage}`}
+                className="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-secondary/60 transition-colors group"
+              >
+                <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: d.fill }} />
+                <div className="min-w-0">
+                  <p className="text-[10px] text-muted-foreground truncate group-hover:text-foreground transition-colors">{d.name}</p>
+                  <p className="text-sm font-bold text-foreground">{d.value}</p>
+                </div>
+                <ChevronRight className="w-3 h-3 text-muted-foreground/0 group-hover:text-muted-foreground ml-auto shrink-0 transition-colors" />
+              </Link>
+            ))}
+          </div>
+        </div>
+
+        {/* Recent activity */}
+        <div className="bg-card rounded-xl border border-border p-5">
+          <div className="flex items-center justify-between mb-4">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Recent Activity</p>
+            <Link to="?tab=pipeline" className="text-[10px] text-primary hover:underline font-medium">
+              View all →
+            </Link>
+          </div>
+          <div className="space-y-1">
             {recentActivity.length === 0
               ? <p className="text-sm text-muted-foreground py-4">No recent activity.</p>
               : recentActivity.map(item => (
-                <div key={item.id} className="flex items-center gap-3">
+                <Link
+                  key={item.id}
+                  to="?tab=pipeline"
+                  className="group flex items-center gap-3 rounded-lg px-2 py-2 -mx-2 hover:bg-secondary/60 transition-colors"
+                >
                   <div className={cn('w-2 h-2 rounded-full shrink-0', STAGE_COLORS[item.pipeline_stage]?.split(' ')[0] ?? 'bg-gray-400')} />
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">{item.name}</p>
+                    <p className="text-sm font-medium text-foreground truncate group-hover:text-primary transition-colors">{item.name}</p>
                     <p className="text-xs text-muted-foreground">{item.founder_name} · {STATUS_LABELS[item.pipeline_status] ?? item.pipeline_status}</p>
                   </div>
-                  <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium shrink-0', STAGE_COLORS[item.pipeline_stage])}>S{item.pipeline_stage}</span>
-                </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium', STAGE_COLORS[item.pipeline_stage])}>
+                      S{item.pipeline_stage}
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground/0 group-hover:text-muted-foreground transition-colors" />
+                  </div>
+                </Link>
               ))
             }
           </div>
@@ -201,11 +373,12 @@ function ErrorBanner({ message, onRetry }: { message: string; onRetry: () => voi
 // ── Pipeline Tab ──────────────────────────────────────────────────────────────
 
 function PipelineTab() {
+  const [searchParams] = useSearchParams();
   const [items, setItems] = useState<PipelineItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [stageFilter, setStageFilter] = useState('all');
+  const [stageFilter, setStageFilter] = useState(searchParams.get('stage') ?? 'all');
   const [graduating, setGraduating] = useState(false);
   const [viewItem, setViewItem] = useState<PipelineItem | null>(null);
   const [togglingInvestment, setTogglingInvestment] = useState(false);

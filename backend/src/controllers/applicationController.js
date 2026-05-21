@@ -811,7 +811,8 @@ exports.getMyApplications = async (req, res) => {
               a.created_at, a.updated_at, a.last_completed_step,
               a.resubmission_count, a.assigned_mentor_id,
               u.full_name AS assigned_mentor_name,
-              s.id AS startup_id, s.pipeline_stage, s.pipeline_status,
+              s.id AS startup_id, s.name AS startup_name,
+              s.pipeline_stage, s.pipeline_status,
               s.is_competition_winner
        FROM innovation_applications a
        LEFT JOIN users u ON a.assigned_mentor_id = u.id

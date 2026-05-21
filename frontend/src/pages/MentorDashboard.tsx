@@ -735,12 +735,6 @@ function EvaluationsTab({
                   </div>
                 ))}
               </div>
-              {assessingEval.planned_deliverable && (
-                <div className="bg-primary/5 border border-primary/20 rounded-xl p-3">
-                  <p className="text-[10px] font-bold text-primary uppercase tracking-wider mb-1">Their Milestone Plan</p>
-                  <p className="text-sm text-foreground">{assessingEval.planned_deliverable}</p>
-                </div>
-              )}
             </div>
 
             {/* Assessment form */}

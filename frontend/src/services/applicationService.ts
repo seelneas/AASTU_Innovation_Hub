@@ -43,6 +43,7 @@ export interface ApplicationSummary {
   assigned_mentor_id?: string | null;
   assigned_mentor_name?: string | null;
   startup_id?: string | null;
+  startup_name?: string | null;
   pipeline_stage?: number | null;
   pipeline_status?: string | null;
   is_competition_winner?: boolean | null;
