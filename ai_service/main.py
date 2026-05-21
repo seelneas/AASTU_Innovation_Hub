@@ -5,11 +5,11 @@ import os
 
 load_dotenv()
 
-from routers import audit
+from routers import audit, guide
 
 app = FastAPI(
     title="AASTU Innovation Hub — AI Service",
-    description="AI microservice for mentor innovation audits (application review).",
+    description="AI microservice for mentor audits and innovator guide chat.",
     version="1.0.0",
 )
 
@@ -26,6 +26,7 @@ app.add_middleware(
 )
 
 app.include_router(audit.router, prefix="/audit", tags=["Innovation Audit"])
+app.include_router(guide.router, prefix="/guide", tags=["Innovator Guide"])
 
 
 @app.get("/", tags=["Health"])

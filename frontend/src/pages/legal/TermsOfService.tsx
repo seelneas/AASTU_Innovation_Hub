@@ -36,7 +36,7 @@ export function TermsOfService() {
           <li>
             <strong>Innovators (students/staff):</strong> submit innovation applications during open application
             windows, upload supporting documents (e.g. Gantt charts, budget tables), respond to revision requests,
-            and—if approved—progress through incubation milestones.
+            use the optional AI Innovation Guide (with consent), and—if approved—progress through incubation milestones.
           </li>
           <li>
             <strong>Mentors:</strong> review assigned applications, provide scores and written feedback, use
@@ -58,7 +58,36 @@ export function TermsOfService() {
         </ul>
       </LegalSection>
 
-      <LegalSection title="3. Innovation applications and review">
+      <LegalSection id="innovator-ai-assistant" title="3. Innovator AI Guide Assistant">
+        <p>
+          The platform may offer an optional <strong>Innovation Guide</strong> chat assistant for innovators
+          (students and staff). This feature is separate from mentor review tools and is intended only to
+          help you understand the program and your own progress.
+        </p>
+        <p>
+          <strong>What the assistant can access.</strong> If you accept the in-app consent prompt, the
+          assistant may process your account profile (name, college, department) and your innovation
+          application data held on this platform, including draft or submitted proposal text, application
+          status, reviewer feedback, assigned mentor name, and startup pipeline stage where applicable. This
+          data is sent to our configured AI service provider to generate responses for your session.
+        </p>
+        <p>
+          <strong>What it is not.</strong> Assistant replies are informational guidance only. They do not
+          constitute official approval, rejection, funding decisions, or legal advice. Coordinators, mentors,
+          and leadership retain authority over all program outcomes.
+        </p>
+        <p>
+          <strong>Your choice.</strong> You are not required to use the assistant. Consent is requested before
+          the first chat and may be stored locally on your device. You may stop using the feature at any time
+          by closing the chat panel. For questions about data handling, contact{' '}
+          <a href="mailto:innovation@aastu.edu.et" className="text-primary hover:underline">
+            innovation@aastu.edu.et
+          </a>
+          .
+        </p>
+      </LegalSection>
+
+      <LegalSection title="4. Innovation applications and review">
         <p>
           Applications are submitted only when the coordinator has opened an application window. Required fields,
           sections, and attachments are defined by the program configuration and may change between cycles.
@@ -83,7 +112,7 @@ export function TermsOfService() {
         </p>
       </LegalSection>
 
-      <LegalSection title="4. Incubation, competitions, and public showcase">
+      <LegalSection title="5. Incubation, competitions, and public showcase">
         <p>
           Approved innovations may enter pipeline stages including prototyping, competition readiness, proposal
           review, incubation, business development, and graduation. Additional obligations apply at each stage
@@ -99,7 +128,7 @@ export function TermsOfService() {
         </p>
       </LegalSection>
 
-      <LegalSection title="5. Intellectual property and profit share">
+      <LegalSection title="6. Intellectual property and profit share">
         <p>
           Participation in the Innovation Hub is subject to the{' '}
           <Link to="/legal/profit-share-agreement" className="text-primary hover:underline">
@@ -115,7 +144,7 @@ export function TermsOfService() {
         </p>
       </LegalSection>
 
-      <LegalSection title="6. Conduct and acceptable use">
+      <LegalSection title="7. Conduct and acceptable use">
         <p>You agree not to:</p>
         <ul className="list-disc pl-5 space-y-1">
           <li>Submit false, plagiarized, or misleading application content;</li>
@@ -130,7 +159,7 @@ export function TermsOfService() {
         </p>
       </LegalSection>
 
-      <LegalSection id="privacy" title="7. Account data, retention, and deletion">
+      <LegalSection id="privacy" title="8. Account data, retention, and deletion">
         <p>
           You may update limited profile fields (such as name and phone) through your account settings. Email
           address and role assignments are controlled by the institution.
@@ -147,7 +176,7 @@ export function TermsOfService() {
         </p>
       </LegalSection>
 
-      <LegalSection title="8. Disclaimers and limitation of liability">
+      <LegalSection title="9. Disclaimers and limitation of liability">
         <p>
           The platform is provided for university program operations. It is made available on an &quot;as
           is&quot; basis without warranty of uninterrupted availability. AASTU does not guarantee business
@@ -160,7 +189,7 @@ export function TermsOfService() {
         </p>
       </LegalSection>
 
-      <LegalSection title="9. Changes and governing law">
+      <LegalSection title="10. Changes and governing law">
         <p>
           AASTU may update these terms to reflect program or legal requirements. Material changes will be reflected
           by an updated &quot;Last updated&quot; date. Continued use after changes constitutes acceptance.

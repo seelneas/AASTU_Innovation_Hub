@@ -60,3 +60,20 @@ class AuditResponse(BaseModel):
     feasibility_analysis: str
     suggested_decision: str
     decision_rationale: str
+
+
+# ── Innovator guide chat ───────────────────────────────────────────────────────
+
+class GuideChatMessage(BaseModel):
+    role: str  # "user" | "assistant"
+    content: str
+
+
+class GuideChatRequest(BaseModel):
+    message: str
+    history: List[GuideChatMessage] = []
+    innovator_context: dict
+
+
+class GuideChatResponse(BaseModel):
+    reply: str

@@ -10,4 +10,7 @@ router.use(authenticate);
 router.get('/audit/:applicationId', roleGuard(['MTR']), ai.getSavedAudit);
 router.post('/audit', roleGuard(['MTR']), ai.runAudit);
 
+// Innovator program guide chat (reads user's own application data)
+router.post('/guide/chat', roleGuard(['STU']), ai.guideChat);
+
 module.exports = router;

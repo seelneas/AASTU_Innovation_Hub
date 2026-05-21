@@ -1,12 +1,22 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { useNotifications } from '@/context/NotificationContext';
 import { Bell, Menu, User } from 'lucide-react';
+import { InnovatorGuideChat, InnovatorGuideChatTrigger } from '@/components/InnovatorGuideChat';
 
-export function Header({ onMenuClick }: { onMenuClick: () => void }) {
+export function Header({
+  onMenuClick,
+  onGuideOpen,
+}: {
+  onMenuClick: () => void;
+  onGuideOpen?: () => void;
+}) {
   const { user, isAuthenticated } = useAuth();
   const { unreadCount } = useNotifications();
   const navigate = useNavigate();
+  const [guideOpen, setGuideOpen] = useState(false);
+  const isInnovator = user?.role === 'innovator';
 
   if (!isAuthenticated) return null;
 
@@ -21,8 +31,7 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
         </span>
       </div>
 
-      <div className="flex items-center gap-3">
-        {/* Notifications */}
+      <div className="flex items-center gap-2 sm:gap-3">
         <button
           type="button"
           onClick={() => navigate('/notifications')}
@@ -37,10 +46,10 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
           )}
         </button>
 
-        {/* User Avatar */}
         <button
           onClick={() => navigate('/profile')}
           className="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center hover:bg-primary/20 transition-colors"
+          aria-label="Profile"
         >
           {user?.avatar ? (
             <img src={user.avatar} alt={user.name} className="w-9 h-9 rounded-full object-cover" />
@@ -48,6 +57,19 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
             <User className="w-5 h-5 text-primary" />
           )}
         </button>
+
+        {isInnovator && (
+          <>
+            <InnovatorGuideChatTrigger
+              onClick={() => {
+                onGuideOpen?.();
+                setGuideOpen(true);
+              }}
+              active={guideOpen}
+            />
+            <InnovatorGuideChat open={guideOpen} onClose={() => setGuideOpen(false)} />
+          </>
+        )}
       </div>
     </header>
   );
