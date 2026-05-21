@@ -15,7 +15,10 @@ import { useAuth } from '@/context/AuthContext';
 import { applicationService } from '@/services/applicationService';
 import type { DashboardStats, ApplicationSummary, ApplicationDetail } from '@/services/applicationService';
 import { cn } from '@/lib/utils';
-import { listEvents, registerForEvent, cancelRegistration, type EventItem } from '@/services/eventService';
+import {
+  listEvents, registerForEvent, cancelRegistration,
+  type EventItem,
+} from '@/services/eventService';
 import { getDocuments, getAwardLetter, fetchPdfBlobUrl } from '@/services/incubationDocService';
 import { getGrants, createGrantRequest, submitEvidence } from '@/services/grantService';
 import type { AwardLetter } from '@/types';
@@ -32,6 +35,7 @@ import { ProgressReportForm } from '@/components/ProgressReportForm';
 import { AssessmentDetailCard } from '@/components/AssessmentDetailCard';
 import { getWindowStatus, type WindowStatus } from '@/services/windowService';
 import { getOpenCompetitions, registerForCompetition, unregisterFromCompetition, type InnovatorCompetition } from '@/services/competitionService';
+import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
 
 console.log('[InnovatorDashboard] File loaded and executing');
 
@@ -756,48 +760,167 @@ function IncubationView({ startupId, isWinner }: { startupId: string | null; isW
 
 // ── Events View ───────────────────────────────────────────────────────────────
 
-function EventsView() {
+function isRequiredEventForMe(ev: EventItem, pipelineStage: number | null): boolean {
+  if (ev.is_mandatory_for_me) return true;
+  if (ev.audience_mode !== 'mandatory' || pipelineStage == null) return false;
+  return (ev.pipeline_stages ?? []).includes(pipelineStage);
+}
+
+function EventsView({ pipelineStage }: { pipelineStage: number | null }) {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [registering, setRegistering] = useState<string | null>(null);
-  const [registered, setRegistered] = useState<Set<string>>(new Set());
+  const [rsvpModal, setRsvpModal] = useState<EventItem | null>(null);
+  const [needsBus, setNeedsBus] = useState(false);
+  const [contactPhone, setContactPhone] = useState('');
 
-  useEffect(() => {
+  const load = () => {
+    setLoading(true);
     listEvents()
       .then(r => setEvents(r.data))
       .catch(() => setError('Failed to load events.'))
       .finally(() => setLoading(false));
-  }, []);
+  };
 
-  const handleToggle = async (ev: EventItem) => {
-    const isReg = registered.has(ev.id);
+  useEffect(() => { load(); }, []);
+
+  const openConfirmModal = (ev: EventItem) => {
+    setRsvpModal(ev);
+    setNeedsBus(Boolean(ev.my_needs_bus));
+    setContactPhone(ev.my_contact_phone || '');
+  };
+
+  const requiredEvents = events.filter(e => isRequiredEventForMe(e, pipelineStage));
+  const optionalEvents = events.filter(e => !isRequiredEventForMe(e, pipelineStage));
+
+  const submitRsvp = async (ev: EventItem) => {
     setRegistering(ev.id);
+    setError('');
     try {
-      if (isReg) {
-        await cancelRegistration(ev.id);
-        setRegistered(prev => { const s = new Set(prev); s.delete(ev.id); return s; });
-      } else {
-        await registerForEvent(ev.id);
-        setRegistered(prev => new Set([...prev, ev.id]));
-      }
-      setEvents(prev => prev.map(e =>
-        e.id === ev.id ? { ...e, registration_count: e.registration_count + (isReg ? -1 : 1) } : e
-      ));
-    } catch {
-      setError('Failed to update registration.');
+      await registerForEvent(ev.id, {
+        needs_bus: ev.requires_bus ? needsBus : undefined,
+        contact_phone: contactPhone.trim() || undefined,
+      });
+      setRsvpModal(null);
+      setNeedsBus(false);
+      setContactPhone('');
+      load();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+      setError(msg || 'Failed to register.');
     } finally {
       setRegistering(null);
     }
   };
 
+  const handleCancel = async (ev: EventItem) => {
+    setRegistering(ev.id);
+    try {
+      await cancelRegistration(ev.id);
+      load();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+      setError(msg || 'Failed to cancel.');
+    } finally {
+      setRegistering(null);
+    }
+  };
+
+  const renderEventCard = (ev: EventItem, mandatory: boolean) => {
+    const isReg = ev.is_registered;
+    const isFull = !mandatory && ev.max_attendees !== null && ev.registration_count >= ev.max_attendees && !isReg;
+    const needsConfirm = mandatory && ev.my_rsvp_status !== 'confirmed';
+
+    return (
+      <div key={ev.id} className="bg-card border border-border rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center gap-5">
+        <div className={cn(
+          'w-14 h-14 rounded-xl flex flex-col items-center justify-center shrink-0',
+          mandatory ? 'bg-amber-100' : ev.is_demo_day ? 'bg-amber-100' : 'bg-primary/10'
+        )}>
+          <span className="text-[10px] font-black uppercase text-muted-foreground">
+            {new Date(ev.date).toLocaleString('default', { month: 'short' })}
+          </span>
+          <span className={cn('text-xl font-black', mandatory || ev.is_demo_day ? 'text-amber-600' : 'text-primary')}>
+            {new Date(ev.date).getDate()}
+          </span>
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="font-black text-foreground">{ev.title}</p>
+            {mandatory && (
+              <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase bg-amber-100 text-amber-800">Required</span>
+            )}
+            <span className={cn(
+              'text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest',
+              ev.is_demo_day ? 'bg-amber-100 text-amber-700' : 'bg-secondary text-secondary-foreground'
+            )}>{ev.event_type.replace('_', ' ')}</span>
+          </div>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {new Date(ev.date).toLocaleString()} {ev.location ? `· ${ev.location}` : ''}
+          </p>
+          {ev.my_attendance_status && (
+            <p className={cn(
+              'text-xs font-bold mt-1 capitalize',
+              ev.my_attendance_status === 'present' ? 'text-green-600' : ev.my_attendance_status === 'excused' ? 'text-amber-600' : 'text-red-600'
+            )}>
+              Attendance: {ev.my_attendance_status}
+            </p>
+          )}
+          {!mandatory && (
+            <p className="text-xs text-muted-foreground">
+              {ev.registration_count} registered{ev.max_attendees ? ` / ${ev.max_attendees}` : ''}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          {mandatory ? (
+            needsConfirm ? (
+              <button
+                type="button"
+                onClick={() => openConfirmModal(ev)}
+                disabled={registering === ev.id}
+                className="px-4 py-2 text-sm font-bold rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              >
+                Confirm RSVP
+              </button>
+            ) : (
+              <span className="text-xs font-bold text-green-600 flex items-center gap-1 px-3 py-2">
+                <CheckCircle2 className="w-4 h-4" /> RSVP confirmed
+                {ev.my_needs_bus && <span className="text-muted-foreground font-medium">· Bus</span>}
+              </span>
+            )
+          ) : isReg ? (
+            <button
+              type="button"
+              onClick={() => handleCancel(ev)}
+              disabled={registering === ev.id}
+              className="px-4 py-2 text-sm font-bold rounded-xl border border-border hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+            >
+              Cancel RSVP
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openConfirmModal(ev)}
+              disabled={registering === ev.id || isFull}
+              className="px-4 py-2 text-sm font-bold rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+            >
+              {isFull ? 'Full' : 'RSVP'}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-primary" size={28} /></div>;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div>
         <h2 className="text-xl font-black text-foreground">Events & Trainings</h2>
-        <p className="text-sm text-muted-foreground mt-0.5">Upcoming workshops and training sessions for innovators.</p>
+        <p className="text-sm text-muted-foreground mt-0.5">Required program events and optional sessions you can RSVP for.</p>
       </div>
 
       {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
@@ -809,58 +932,64 @@ function EventsView() {
           <p className="text-sm text-muted-foreground">Check back later for upcoming workshops and training sessions.</p>
         </div>
       ) : (
-        <div className="space-y-3">
-          {events.map(ev => {
-            const isReg = registered.has(ev.id);
-            const isFull = ev.max_attendees !== null && ev.registration_count >= ev.max_attendees && !isReg;
-            return (
-              <div key={ev.id} className="bg-card border border-border rounded-2xl p-5 flex items-center gap-5">
-                <div className={cn(
-                  'w-14 h-14 rounded-xl flex flex-col items-center justify-center shrink-0',
-                  ev.is_demo_day ? 'bg-amber-100' : 'bg-primary/10'
-                )}>
-                  <span className="text-[10px] font-black uppercase text-muted-foreground">
-                    {new Date(ev.date).toLocaleString('default', { month: 'short' })}
-                  </span>
-                  <span className={cn('text-xl font-black', ev.is_demo_day ? 'text-amber-600' : 'text-primary')}>
-                    {new Date(ev.date).getDate()}
-                  </span>
+        <>
+          {requiredEvents.length > 0 && (
+            <div className="space-y-3">
+              <h3 className="text-sm font-black uppercase tracking-widest text-amber-700">Required for you</h3>
+              {requiredEvents.map(ev => renderEventCard(ev, true))}
+            </div>
+          )}
+          {optionalEvents.length > 0 && (
+            <div className="space-y-3">
+              <h3 className="text-sm font-black uppercase tracking-widest text-muted-foreground">Optional — RSVP</h3>
+              {optionalEvents.map(ev => renderEventCard(ev, false))}
+            </div>
+          )}
+        </>
+      )}
+
+      {rsvpModal && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/50">
+          <div className="bg-card border border-border rounded-2xl p-6 max-w-md w-full space-y-4 shadow-xl">
+            <h3 className="font-bold text-foreground">
+              {isRequiredEventForMe(rsvpModal, pipelineStage) ? 'Confirm attendance' : 'RSVP'}: {rsvpModal.title}
+            </h3>
+            {isRequiredEventForMe(rsvpModal, pipelineStage) && (
+              <p className="text-xs text-muted-foreground">
+                This is a required program event for your stage. Confirm so coordinators know you are coming
+                {rsvpModal.requires_bus ? ' and whether you need the bus.' : '.'}
+              </p>
+            )}
+            {rsvpModal.requires_bus && (
+              <>
+                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input type="checkbox" checked={needsBus} onChange={e => setNeedsBus(e.target.checked)} />
+                  I need bus pickup
+                </label>
+                <div>
+                  <label className="block text-xs font-medium text-muted-foreground mb-1">Phone (day-of contact)</label>
+                  <input
+                    className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background"
+                    value={contactPhone}
+                    onChange={e => setContactPhone(e.target.value)}
+                    placeholder="+251 …"
+                  />
+                  <p className="text-[10px] text-muted-foreground mt-1">Coordinator may call to confirm bus attendance.</p>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="font-black text-foreground">{ev.title}</p>
-                    <span className={cn(
-                      'text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest',
-                      ev.is_demo_day ? 'bg-amber-100 text-amber-700' : 'bg-secondary text-secondary-foreground'
-                    )}>{ev.event_type.replace('_', ' ')}</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    {new Date(ev.date).toLocaleString()} {ev.location ? `· ${ev.location}` : ''}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {ev.registration_count} registered{ev.max_attendees ? ` / ${ev.max_attendees}` : ''}
-                  </p>
-                </div>
-                <button
-                  onClick={() => handleToggle(ev)}
-                  disabled={registering === ev.id || isFull}
-                  className={cn(
-                    'shrink-0 flex items-center gap-1.5 px-4 py-2 text-sm font-bold rounded-xl transition disabled:opacity-50',
-                    isReg
-                      ? 'bg-secondary text-secondary-foreground border border-border hover:bg-red-50 hover:text-red-600 hover:border-red-200'
-                      : isFull
-                        ? 'bg-secondary text-muted-foreground border border-border cursor-not-allowed'
-                        : 'bg-primary text-primary-foreground hover:bg-primary/90'
-                  )}
-                >
-                  {registering === ev.id
-                    ? <Loader2 size={13} className="animate-spin" />
-                    : null}
-                  {isFull ? 'Full' : isReg ? 'Cancel' : 'Register'}
-                </button>
-              </div>
-            );
-          })}
+              </>
+            )}
+            <div className="flex gap-3 justify-end">
+              <button type="button" onClick={() => setRsvpModal(null)} className="px-4 py-2 text-sm border border-border rounded-lg">Cancel</button>
+              <button
+                type="button"
+                onClick={() => submitRsvp(rsvpModal)}
+                disabled={registering === rsvpModal.id}
+                className="px-4 py-2 text-sm font-bold bg-primary text-primary-foreground rounded-lg disabled:opacity-50"
+              >
+                {registering === rsvpModal.id ? 'Saving…' : 'Confirm RSVP'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -1528,7 +1657,7 @@ export function InnovatorDashboard() {
     <div className="space-y-8 animate-in fade-in duration-500">
       {activeTab === 'startup' && <StartupView applications={allApplications} />}
       {activeTab === 'overview' && <OverviewView stats={stats} user={user} windowStatus={windowStatus} allApplications={allApplications} />}
-      {activeTab === 'events' && <EventsView />}
+      {activeTab === 'events' && <EventsView pipelineStage={pipelineStage} />}
       {activeTab === 'resources' && <ResourcesView startupId={startupId} pipelineStage={pipelineStage} />}
       {activeTab === 'incubation' && <IncubationView startupId={startupId} isWinner={approvedApp?.is_competition_winner ?? false} />}
       {activeTab === 'competitions' && <CompetitionsView />}
@@ -1641,14 +1770,6 @@ interface JourneyConfig {
   isUrgent?: boolean;
   whatComesNext?: string;
 }
-
-const JOURNEY_NODES: Array<{ key: JourneyPhaseKey; label: string; Icon: React.ElementType }> = [
-  { key: 'application', label: 'Application', Icon: Upload },
-  { key: 'prototyping', label: 'Prototyping', Icon: FlaskConical },
-  { key: 'competition', label: 'Competition', Icon: Trophy },
-  { key: 'incubation', label: 'Incubation', Icon: Building2 },
-  { key: 'graduation', label: 'Graduation', Icon: GraduationCap },
-];
 
 function resolveJourneyConfig({
   allApplications, appStats, windowStatus,
@@ -1776,7 +1897,7 @@ function resolveJourneyConfig({
   };
 }
 
-function JourneyGuideBanner({
+function ApplicationStatusCard({
   allApplications, appStats, windowStatus,
 }: {
   allApplications: ApplicationSummary[];
@@ -1784,46 +1905,12 @@ function JourneyGuideBanner({
   windowStatus: WindowStatus | null;
 }) {
   const config = resolveJourneyConfig({ allApplications, appStats, windowStatus });
-  const currentIdx = JOURNEY_NODES.findIndex(n => n.key === config.phaseKey);
 
   return (
     <div className={cn(
       'bg-card border rounded-2xl overflow-hidden',
       config.isUrgent ? 'border-orange-300 shadow-md shadow-orange-100/60' : 'border-border'
     )}>
-      {/* 6-phase journey strip */}
-      <div className="px-6 pt-5 pb-4 border-b border-border">
-        <p className="text-[10px] font-black uppercase tracking-[0.15em] text-muted-foreground mb-4">Your Innovation Journey</p>
-        <div className="relative flex items-start">
-          <div className="absolute top-3.5 left-3 right-3 h-px bg-border" />
-          {JOURNEY_NODES.map((node, i) => {
-            const done = i < currentIdx;
-            const active = i === currentIdx;
-            const NodeIcon = node.Icon;
-            return (
-              <div key={node.key} className="flex flex-col items-center flex-1 relative z-10">
-                <div className={cn(
-                  'w-7 h-7 rounded-full flex items-center justify-center border-2 bg-card transition-all',
-                  done ? 'border-primary bg-primary text-white' :
-                  active ? 'border-primary bg-primary/10 text-primary' :
-                  'border-border bg-card text-muted-foreground/30'
-                )}>
-                  {done ? <CheckCircle2 size={13} /> : <NodeIcon size={11} />}
-                </div>
-                <p className={cn(
-                  'text-[9px] font-bold uppercase tracking-wide mt-2 text-center leading-tight',
-                  done ? 'text-foreground' : active ? 'text-primary' : 'text-muted-foreground/40'
-                )}>{node.label}</p>
-                {active && (
-                  <span className="mt-0.5 text-[8px] font-black text-primary bg-primary/10 px-1.5 py-0.5 rounded-full uppercase tracking-wide">Now</span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Next action area */}
       <div className={cn('p-5 flex items-start gap-4', config.isUrgent ? 'bg-orange-50/40 dark:bg-orange-900/10' : '')}>
         {config.isUrgent && (
           <span className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-pulse shrink-0 mt-1.5" />
@@ -1858,12 +1945,12 @@ function JourneyGuideBanner({
                     key={i}
                     to={action.href}
                     className={cn(
-                      'flex items-center gap-2 px-4 py-2.5 text-sm font-bold rounded-xl transition-all',
+                      'flex items-center gap-2 text-sm font-semibold rounded-lg transition-colors',
                       action.isPrimary
                         ? config.isUrgent
-                          ? 'bg-orange-500 text-white hover:bg-orange-600 shadow-sm'
-                          : 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm'
-                        : 'bg-secondary text-foreground border border-border hover:bg-secondary/80'
+                          ? 'px-4 py-2 bg-orange-500 text-white hover:bg-orange-600'
+                          : 'px-4 py-2 bg-primary text-primary-foreground hover:bg-primary/90'
+                        : 'px-4 py-2 bg-secondary text-foreground border border-border hover:bg-secondary/80'
                     )}
                   >
                     <ActionIcon size={15} />
@@ -2160,6 +2247,27 @@ function OverviewView({
         )}
       </div>
 
+      {/* Application Received + Program Progress */}
+      <div className="grid lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2">
+          <p className="text-[10px] font-black uppercase tracking-[0.15em] text-muted-foreground mb-3">
+            {showPostSubmissionGuidance
+              ? (activeNonApprovedApp?.status === 'submitted' ? 'Application Received' : 'Application Status')
+              : 'Your Application'}
+          </p>
+          {showPostSubmissionGuidance ? (
+            <PostSubmissionGuidance app={activeNonApprovedApp!} />
+          ) : (
+            <ApplicationStatusCard
+              allApplications={allApplications}
+              appStats={appStats}
+              windowStatus={windowStatus}
+            />
+          )}
+        </div>
+        {sidebar}
+      </div>
+
       {/* Window notice — only shown when not in post-submission view */}
       {!showPostSubmissionGuidance && windowStatus?.open === false && (
         <div className="flex items-start gap-3 px-5 py-4 bg-amber-50 border border-amber-300 rounded-xl text-amber-800">
@@ -2172,20 +2280,7 @@ function OverviewView({
         </div>
       )}
 
-      {/* Journey Guide Banner — always visible, shows current phase and exact next step */}
-      <JourneyGuideBanner allApplications={allApplications} appStats={appStats} windowStatus={windowStatus} />
-
-      {/* Post-submission guidance — detailed review-phase breakdown — 2/3 main + 1/3 sidebar */}
-      {showPostSubmissionGuidance && (
-        <div className="grid lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2">
-            <PostSubmissionGuidance app={activeNonApprovedApp!} />
-          </div>
-          {sidebar}
-        </div>
-      )}
-
-      {/* Normal view (draft / incubation) — stats + projects + sidebar */}
+      {/* Stats + projects (no duplicate Program Progress sidebar) */}
       {!showPostSubmissionGuidance && (
         <>
           <div className="grid grid-cols-3 gap-3">
@@ -2206,8 +2301,7 @@ function OverviewView({
             ))}
           </div>
 
-          <div className="grid lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-card border border-border rounded-2xl p-6">
+          <div className="bg-card border border-border rounded-2xl p-6">
               <h3 className="text-lg font-bold flex items-center gap-2 mb-6">
                 <FlaskConical className="text-primary" size={20} /> My Projects
               </h3>
@@ -2246,8 +2340,6 @@ function OverviewView({
                   })}
                 </div>
               )}
-            </div>
-            {sidebar}
           </div>
         </>
       )}
@@ -2610,9 +2702,9 @@ const milestones = buildMilestones(app, stage);
                       <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">Department</p>
                       <p className="text-xs font-bold text-foreground leading-tight">{detail.department || '—'}</p>
                     </div>
-                    <div className="p-3 rounded-xl bg-secondary/30 border border-border/50">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">Application Area</p>
-                      <p className="text-xs font-bold text-foreground leading-tight">{detail.application_area || '—'}</p>
+                    <div className="p-3 rounded-xl bg-secondary/30 border border-border/50 col-span-2">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1.5">Application Area</p>
+                      <ApplicationAreasDisplay value={detail.application_area} />
                     </div>
                     <div className="p-3 rounded-xl bg-secondary/30 border border-border/50">
                       <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">School / College</p>

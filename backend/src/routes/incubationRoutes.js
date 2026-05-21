@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const path = require('path');
+const fs = require('fs');
+const { BACKEND_ROOT } = require('../utils/uploadPaths');
 const authMiddleware = require('../middleware/authMiddleware');
 const roleGuard = require('../middleware/roleGuard');
 const ctrl = require('../controllers/incubationDocController');
@@ -22,7 +24,13 @@ const pdfFileFilter = (_req, file, cb) => {
 // Multer config: PDF only, max 20 MB, stored in uploads/proposals/
 const proposalStorage = multer.diskStorage({
   destination: (_req, _file, cb) => {
-    cb(null, path.join(__dirname, '../../uploads/proposals'));
+    const dir = path.join(BACKEND_ROOT, 'uploads/proposals');
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    } catch (err) {
+      cb(err);
+    }
   },
   filename: (_req, file, cb) => {
     const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
@@ -39,7 +47,13 @@ const proposalUpload = multer({
 // Multer config: agreement letter PDFs stored in uploads/agreements/
 const agreementStorage = multer.diskStorage({
   destination: (_req, _file, cb) => {
-    cb(null, path.join(__dirname, '../../uploads/agreements'));
+    const dir = path.join(BACKEND_ROOT, 'uploads/agreements');
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    } catch (err) {
+      cb(err);
+    }
   },
   filename: (_req, file, cb) => {
     const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;

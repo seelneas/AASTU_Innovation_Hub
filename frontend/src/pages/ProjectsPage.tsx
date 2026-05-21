@@ -14,6 +14,7 @@ import LandingNavbar from "@/components/LandingNavbar";
 import Footer from "@/sections/Footer";
 import axios from "axios";
 import { getProjectImage } from "@/lib/projectImage";
+import { scrollPageToTop } from "@/lib/landingNav";
 
 const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:3000/api/v1";
 
@@ -60,9 +61,17 @@ export function ProjectsPage() {
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
-  const [tagFilter, setTagFilter] = useState("All");
-  const [stageFilter, setStageFilter] = useState("All");
+  const [departmentFilter, setDepartmentFilter] = useState("");
+  const [stageFilter, setStageFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+
+  useEffect(() => {
+    scrollPageToTop();
+  }, []);
+
+  useEffect(() => {
+    if (!id) scrollPageToTop();
+  }, [id]);
 
   useEffect(() => {
     axios
@@ -84,17 +93,16 @@ export function ProjectsPage() {
       .finally(() => setLoadingDetail(false));
   }, [id, projects]);
 
-  const tags = ["All", ...Array.from(new Set(projects.map((p) => p.department).filter(Boolean)))];
-  const stages = ["All", "Incubating", "Business", "Graduated"];
+  const departments = Array.from(new Set(projects.map((p) => p.department).filter(Boolean))).sort();
 
   const filtered = projects.filter((p) => {
-    const matchTag = tagFilter === "All" || p.department === tagFilter;
-    const matchStage = stageFilter === "All" || STATUS_LABEL[p.pipeline_status] === stageFilter;
+    const matchDept = !departmentFilter || p.department === departmentFilter;
+    const matchStage = !stageFilter || p.pipeline_status === stageFilter;
     const matchSearch =
       searchQuery === "" ||
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (p.short_summary ?? "").toLowerCase().includes(searchQuery.toLowerCase());
-    return matchTag && matchStage && matchSearch;
+    return matchDept && matchStage && matchSearch;
   });
 
   if (loadingDetail) {
@@ -216,57 +224,55 @@ export function ProjectsPage() {
               </div>
             </div>
 
-            {/* ── Filters ── */}
+            {/* ── Search & filters ── */}
             <div className="max-w-6xl mx-auto px-6 pt-8 pb-4">
-              <div className="flex flex-col lg:flex-row items-start lg:items-center gap-4">
-                {/* Search */}
-                <div className="relative w-full lg:w-72">
+              <div className="flex flex-col md:flex-row gap-3 md:items-center">
+                <div className="relative flex-1 min-w-0">
                   <Search
-                    size={15}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                    size={18}
+                    className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
                   />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search projects…"
-                    className="w-full bg-card border border-border rounded-lg pl-9 pr-4 py-2.5 text-foreground text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary transition-colors"
+                    placeholder="Search by project name or summary…"
+                    className="w-full bg-card border border-border rounded-xl pl-11 pr-4 py-3.5 text-foreground text-base placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors"
                   />
                 </div>
 
-                {/* Department tags */}
-                <div className="flex items-center gap-2 flex-wrap">
-                  {tags.map((f) => (
-                    <button
-                      key={f}
-                      onClick={() => setTagFilter(f)}
-                      className={`text-xs px-3 py-1.5 rounded-full font-medium transition-all ${
-                        tagFilter === f
-                          ? "bg-primary text-primary-foreground shadow-sm"
-                          : "bg-card text-muted-foreground border border-border hover:text-foreground hover:border-primary/40"
-                      }`}
-                    >
-                      {f}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Stage filter */}
-                <div className="flex items-center gap-2 ml-auto">
-                  <SlidersHorizontal size={14} className="text-muted-foreground shrink-0" />
-                  {stages.map((s) => (
-                    <button
-                      key={s}
-                      onClick={() => setStageFilter(s)}
-                      className={`text-xs px-3 py-1.5 rounded-full font-medium transition-all ${
-                        stageFilter === s
-                          ? "bg-primary/10 text-primary border border-primary/40"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      {s}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center gap-2 shrink-0 md:min-w-[280px]">
+                  <SlidersHorizontal size={16} className="text-muted-foreground hidden sm:block" aria-hidden />
+                  <label className="sr-only" htmlFor="projects-dept-filter">
+                    Department
+                  </label>
+                  <select
+                    id="projects-dept-filter"
+                    value={departmentFilter}
+                    onChange={(e) => setDepartmentFilter(e.target.value)}
+                    className="flex-1 min-w-[140px] bg-card border border-border rounded-xl px-3 py-3 text-sm text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  >
+                    <option value="">All departments</option>
+                    {departments.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="sr-only" htmlFor="projects-stage-filter">
+                    Stage
+                  </label>
+                  <select
+                    id="projects-stage-filter"
+                    value={stageFilter}
+                    onChange={(e) => setStageFilter(e.target.value)}
+                    className="flex-1 min-w-[140px] bg-card border border-border rounded-xl px-3 py-3 text-sm text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  >
+                    <option value="">All stages</option>
+                    <option value="incubating">Incubating</option>
+                    <option value="business">Business</option>
+                    <option value="graduated">Graduated</option>
+                  </select>
                 </div>
               </div>
             </div>
