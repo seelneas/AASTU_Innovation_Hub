@@ -120,7 +120,7 @@ export default function PlatformMetrics() {
     <section
       id="metrics"
       ref={sectionRef}
-      className="bg-background py-24 lg:py-32 px-6 lg:px-12"
+      className="bg-background py-24 lg:py-32 px-6 lg:px-12 scroll-mt-[88px]"
     >
       <div className="max-w-7xl mx-auto">
         <p className="text-primary text-sm font-medium uppercase tracking-[3px] mb-4">

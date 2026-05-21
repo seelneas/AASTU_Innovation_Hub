@@ -1,5 +1,7 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import LandingNavbar from '@/components/LandingNavbar';
+import Footer from '@/sections/Footer';
 import {
   Building2, User, FileText, CheckCircle2,
   ChevronLeft, ChevronRight, Upload, X, Loader2, AlertCircle
@@ -134,13 +136,13 @@ export function ApplyAsInvestor() {
         className={cn(
           'flex items-center gap-2 px-3 py-2.5 border border-dashed rounded-xl cursor-pointer hover:bg-secondary/40 transition text-sm',
           errors[field] ? 'border-red-400' : 'border-border',
-          files[field] ? 'bg-teal-50 border-teal-300' : 'bg-background'
+          files[field] ? 'bg-primary/10 border-primary/40' : 'bg-background'
         )}
       >
         {files[field] ? (
           <>
-            <CheckCircle2 className="w-4 h-4 text-teal-600 flex-shrink-0" />
-            <span className="flex-1 truncate text-xs text-teal-700">{files[field]!.name}</span>
+            <CheckCircle2 className="w-4 h-4 text-primary flex-shrink-0" />
+            <span className="flex-1 truncate text-xs text-primary">{files[field]!.name}</span>
             <button type="button" onClick={e => { e.stopPropagation(); setFile(field, null); }}
               className="text-muted-foreground hover:text-foreground">
               <X className="w-3.5 h-3.5" />
@@ -162,10 +164,12 @@ export function ApplyAsInvestor() {
 
   if (submitted) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background p-4">
+      <div className="min-h-screen bg-background text-foreground">
+        <LandingNavbar />
+        <div className="pt-[72px] flex items-center justify-center p-4 min-h-[calc(100vh-72px)]">
         <div className="max-w-md w-full text-center space-y-6 bg-card border border-border rounded-2xl p-8">
-          <div className="w-16 h-16 rounded-full bg-teal-100 flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-8 h-8 text-teal-600" />
+          <div className="w-16 h-16 rounded-full bg-primary/15 flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-8 h-8 text-primary" />
           </div>
           <div>
             <h2 className="text-xl font-bold">Application Submitted</h2>
@@ -178,59 +182,100 @@ export function ApplyAsInvestor() {
             Back to Login
           </Link>
         </div>
+        </div>
+        <Footer hideCta />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <div className="border-b border-border bg-card px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
-            <Building2 className="w-4 h-4 text-primary-foreground" />
-          </div>
-          <span className="font-bold text-sm">AASTU Innovation Hub</span>
-        </div>
-        <Link to="/login" className="text-xs text-muted-foreground hover:text-foreground transition">
-          Already have an account? Login
-        </Link>
-      </div>
+    <div className="min-h-screen bg-background text-foreground">
+      <LandingNavbar />
 
-      <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold">Apply as an Investor</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Become a verified investment partner with AASTU Innovation Hub
+      <section className="pt-[72px] bg-muted/30 border-b border-border">
+        <div className="max-w-2xl mx-auto px-4 py-10 text-center">
+          <p className="text-xs font-semibold uppercase tracking-widest text-primary mb-2">Investor application</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-foreground">Apply to invest</h1>
+          <p className="text-sm text-muted-foreground mt-2 max-w-md mx-auto">
+            Become a verified investment partner with AASTU Innovation Hub.
+          </p>
+          <p className="text-xs text-muted-foreground mt-3">
+            <Link to="/investors" className="text-primary hover:underline">← Back to For Investors</Link>
+            {' · '}
+            <Link to="/login" className="hover:underline">Already have an account? Log in</Link>
           </p>
         </div>
+      </section>
 
-        {/* Step indicator */}
-        <div className="flex items-center gap-2">
-          {STEPS.map((s, i) => {
-            const Icon = s.icon;
-            const done = step > s.id;
-            const active = step === s.id;
-            return (
-              <div key={s.id} className="flex items-center flex-1">
-                <div className={cn(
-                  'w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition',
-                  done ? 'bg-teal-600 text-white' : active ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
-                )}>
-                  {done ? <CheckCircle2 className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
-                </div>
-                <div className="ml-2 hidden sm:block flex-1 min-w-0">
-                  <p className={cn('text-xs font-medium truncate', active ? 'text-foreground' : 'text-muted-foreground')}>{s.title}</p>
-                </div>
-                {i < STEPS.length - 1 && (
-                  <div className={cn('h-px flex-1 mx-2', done ? 'bg-teal-600' : 'bg-border')} />
-                )}
-              </div>
-            );
-          })}
-        </div>
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 bg-background">
+        <div className="flex flex-col lg:flex-row gap-8 lg:gap-10 items-start">
+          {/* Vertical progress — left */}
+          <nav
+            className="w-full lg:w-52 shrink-0 lg:sticky lg:top-[88px]"
+            aria-label="Application progress"
+          >
+            <ol className="flex flex-row lg:flex-col gap-0 lg:gap-0 overflow-x-auto lg:overflow-visible pb-2 lg:pb-0">
+              {STEPS.map((s, i) => {
+                const Icon = s.icon;
+                const done = step > s.id;
+                const active = step === s.id;
+                return (
+                  <li key={s.id} className="flex lg:flex-row items-stretch min-w-[140px] lg:min-w-0 flex-1 lg:flex-none">
+                    <div className="flex lg:flex-col items-center lg:items-start gap-3 lg:gap-0 w-full px-2 lg:px-0">
+                      <div className="flex lg:flex-row items-center gap-3 w-full">
+                        <div
+                          className={cn(
+                            'w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 border-2 transition',
+                            done
+                              ? 'bg-primary border-primary text-primary-foreground'
+                              : active
+                                ? 'bg-primary border-primary text-primary-foreground shadow-md'
+                                : 'bg-card border-border text-muted-foreground'
+                          )}
+                        >
+                          {done ? <CheckCircle2 className="w-5 h-5" /> : <Icon className="w-4 h-4" />}
+                        </div>
+                        <div className="min-w-0 flex-1 text-left">
+                          <p
+                            className={cn(
+                              'text-sm font-semibold leading-tight',
+                              active ? 'text-foreground' : done ? 'text-primary' : 'text-muted-foreground'
+                            )}
+                          >
+                            {s.title}
+                          </p>
+                          <p className="text-xs text-muted-foreground mt-0.5 leading-snug hidden sm:block lg:block">
+                            {s.desc}
+                          </p>
+                        </div>
+                      </div>
+                      {i < STEPS.length - 1 && (
+                        <div
+                          className={cn(
+                            'hidden lg:block w-0.5 h-8 ml-[1.15rem] my-1 rounded-full',
+                            done ? 'bg-primary' : 'bg-border'
+                          )}
+                          aria-hidden
+                        />
+                      )}
+                    </div>
+                    {i < STEPS.length - 1 && (
+                      <div
+                        className={cn(
+                          'lg:hidden w-8 h-0.5 self-center mx-1 rounded-full shrink-0',
+                          done ? 'bg-primary' : 'bg-border'
+                        )}
+                        aria-hidden
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
 
-        {/* Form card */}
+          {/* Form — right */}
+          <div className="flex-1 min-w-0 w-full space-y-5">
         <div className="bg-card border border-border rounded-2xl p-6 space-y-5">
           <div>
             <h2 className="font-semibold text-base">{STEPS[step - 1].title}</h2>
@@ -263,8 +308,8 @@ export function ApplyAsInvestor() {
                       className={cn(
                         'px-3 py-1.5 rounded-full text-xs font-medium border transition',
                         form.investment_focus.includes(area)
-                          ? 'bg-teal-600 text-white border-teal-600'
-                          : 'bg-background border-border hover:border-teal-400'
+                          ? 'bg-primary text-primary-foreground border-primary'
+                          : 'bg-background border-border hover:border-primary/50'
                       )}>
                       {area}
                     </button>
@@ -305,7 +350,7 @@ export function ApplyAsInvestor() {
           {/* Step 2: Representative */}
           {step === 2 && (
             <div className="space-y-4">
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-700">
+              <div className="p-3 bg-primary/10 border border-primary/25 rounded-xl text-xs text-foreground">
                 The representative's email address will be used as the login credential upon approval.
               </div>
               <div>
@@ -336,7 +381,7 @@ export function ApplyAsInvestor() {
           {/* Step 3: Documents */}
           {step === 3 && (
             <div className="space-y-4">
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-700">
+              <div className="p-3 bg-muted border border-border rounded-xl text-xs text-muted-foreground">
                 Required documents are marked with <span className="text-red-500">*</span>. Accepted formats: PDF, DOCX, PNG, JPG (max 10 MB each).
               </div>
               <FileUploadField field="business_registration" label="Business Registration Certificate" required accept=".pdf,.docx" />
@@ -364,7 +409,7 @@ export function ApplyAsInvestor() {
                   <p className="text-xs text-muted-foreground">Documents uploaded:</p>
                   <div className="flex flex-wrap gap-1 mt-1">
                     {Object.entries(files).filter(([, f]) => f).map(([k]) => (
-                      <span key={k} className="px-2 py-0.5 bg-teal-100 text-teal-700 rounded-full text-[10px] font-medium capitalize">
+                      <span key={k} className="px-2 py-0.5 bg-primary/15 text-primary rounded-full text-[10px] font-medium capitalize">
                         {k.replace(/_/g, ' ')}
                       </span>
                     ))}
@@ -385,13 +430,23 @@ export function ApplyAsInvestor() {
                   <input type="checkbox" checked={declarations.terms}
                     onChange={e => setDeclarations(p => ({ ...p, terms: e.target.checked }))}
                     className="mt-0.5 rounded" />
-                  <span className="text-sm">I agree to AASTU Innovation Hub's partnership terms and conditions, and understand that my application is subject to verification.</span>
+                  <span className="text-sm">
+                    I agree to AASTU Innovation Hub&apos;s{' '}
+                    <Link to="/legal/terms-of-service" className="text-primary underline hover:opacity-90">
+                      Terms of Service
+                    </Link>{' '}
+                    and{' '}
+                    <Link to="/legal/profit-share-agreement" className="text-primary underline hover:opacity-90">
+                      Profit Share Agreement
+                    </Link>
+                    , and understand that my application is subject to verification.
+                  </span>
                 </label>
                 {errors.terms && <p className="text-xs text-red-500">{errors.terms}</p>}
               </div>
 
               {submitError && (
-                <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+                <div className="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/30 rounded-xl text-xs text-destructive">
                   <AlertCircle className="w-4 h-4 flex-shrink-0" />
                   {submitError}
                 </div>
@@ -400,8 +455,7 @@ export function ApplyAsInvestor() {
           )}
         </div>
 
-        {/* Navigation buttons */}
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between pt-1">
           <button onClick={back} disabled={step === 1}
             className="flex items-center gap-1 px-4 py-2.5 text-sm border border-border rounded-xl hover:bg-secondary transition disabled:opacity-40">
             <ChevronLeft className="w-4 h-4" /> Back
@@ -413,12 +467,15 @@ export function ApplyAsInvestor() {
             </button>
           ) : (
             <button onClick={handleSubmit} disabled={submitting}
-              className="flex items-center gap-2 px-5 py-2.5 text-sm bg-teal-600 text-white rounded-xl hover:bg-teal-700 transition disabled:opacity-60">
+              className="flex items-center gap-2 px-5 py-2.5 text-sm bg-primary text-primary-foreground rounded-xl hover:opacity-90 transition disabled:opacity-60">
               {submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Submitting…</> : 'Submit Application'}
             </button>
           )}
         </div>
+          </div>
+        </div>
       </div>
+      <Footer hideCta />
     </div>
   );
 }

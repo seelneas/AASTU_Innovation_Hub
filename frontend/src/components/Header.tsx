@@ -24,8 +24,10 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
       <div className="flex items-center gap-3">
         {/* Notifications */}
         <button
+          type="button"
           onClick={() => navigate('/notifications')}
           className="relative p-2 hover:bg-secondary rounded-lg transition-colors"
+          aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
         >
           <Bell className="w-5 h-5 text-muted-foreground" />
           {unreadCount > 0 && (
