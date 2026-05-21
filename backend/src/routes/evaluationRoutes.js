@@ -14,6 +14,7 @@ router.patch('/rubrics/:id', roleGuard(['CRD']), ctrl.updateRubric);
 
 // My startups — must be before /:startupId routes to avoid route conflict
 router.get('/my-startups', roleGuard(['MTR']), ctrl.getMyStartups);
+router.get('/mentor-action-summary', roleGuard(['MTR']), ctrl.getMentorActionSummary);
 
 // Assessments — mentor submits; coordinator + mentor + innovator can read
 router.post('/rubrics/:id/assess', roleGuard(['MTR']), ctrl.submitAssessment);

@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { createNotificationInternal } = require('./notificationController');
+const { mentorWorkspaceLink } = require('../utils/mentorNotificationLinks');
 
 /**
  * GET /api/v1/evaluation/rubrics
@@ -199,6 +200,153 @@ exports.getMyStartups = async (req, res) => {
   } catch (err) {
     console.error('Get my startups error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch assigned startups.' } });
+  }
+};
+
+/**
+ * GET /api/v1/evaluation/mentor-action-summary
+ * Per-startup action counts for mentor workspace + sidebar badges.
+ */
+exports.getMentorActionSummary = async (req, res) => {
+  try {
+    const mentorId = req.user.id;
+
+    const startupsRes = await db.query(
+      `SELECT s.id, s.name, s.founder_name, s.department, s.pipeline_stage, s.pipeline_status
+       FROM startups s
+       JOIN innovation_applications a ON a.id = s.application_id
+       JOIN mentor_assignments ma ON ma.application_id = a.id AND ma.is_active = TRUE
+       WHERE ma.mentor_id = $1
+       ORDER BY s.name ASC`,
+      [mentorId]
+    );
+
+    const [
+      applicationsRes,
+      evaluationsRes,
+      documentsRes,
+      grantsRes,
+      resourcesRes,
+      agreementsRes,
+    ] = await Promise.all([
+      db.query(
+        `SELECT COUNT(*)::int AS n
+         FROM innovation_applications a
+         JOIN mentor_assignments ma ON ma.application_id = a.id AND ma.mentor_id = $1 AND ma.is_active = TRUE
+         WHERE a.status IN ('submitted', 'under_review')`,
+        [mentorId]
+      ),
+      db.query(
+        `SELECT s.id AS startup_id, COUNT(*)::int AS n
+         FROM startups s
+         JOIN innovation_applications ia ON ia.id = s.application_id
+         JOIN mentor_assignments ma ON ma.application_id = ia.id AND ma.mentor_id = $1 AND ma.is_active = TRUE
+         JOIN progress_reports pr ON pr.startup_id = s.id
+         JOIN evaluation_periods ep ON ep.id = pr.evaluation_period_id
+           AND ep.start_date <= NOW() AND ep.end_date >= NOW()
+         LEFT JOIN rubric_assessments ra
+           ON ra.startup_id = s.id AND ra.evaluation_period_id = ep.id AND ra.mentor_id = $1
+         WHERE ra.id IS NULL
+         GROUP BY s.id`,
+        [mentorId]
+      ),
+      db.query(
+        `SELECT s.id AS startup_id, COUNT(*)::int AS n
+         FROM incubation_documents d
+         JOIN startups s ON s.id = d.startup_id
+         JOIN innovation_applications ia ON ia.id = s.application_id
+         JOIN mentor_assignments ma ON ma.application_id = ia.id AND ma.mentor_id = $1 AND ma.is_active = TRUE
+         WHERE d.status = 'sent_to_mentor'
+            OR (d.status = 'submitted' AND d.submitted_to = 'mentor')
+         GROUP BY s.id`,
+        [mentorId]
+      ),
+      db.query(
+        `SELECT ge.startup_id, COUNT(*)::int AS n
+         FROM grant_evidence ge
+         JOIN startups s ON s.id = ge.startup_id
+         JOIN innovation_applications ia ON ia.id = s.application_id
+         JOIN mentor_assignments ma ON ma.application_id = ia.id AND ma.mentor_id = $1 AND ma.is_active = TRUE
+         WHERE ge.status = 'pending'
+         GROUP BY ge.startup_id`,
+        [mentorId]
+      ),
+      db.query(
+        `SELECT rr.startup_id, COUNT(*)::int AS n
+         FROM resource_requests rr
+         JOIN startups s ON s.id = rr.startup_id
+         JOIN innovation_applications ia ON ia.id = s.application_id
+         JOIN mentor_assignments ma ON ma.application_id = ia.id AND ma.mentor_id = $1 AND ma.is_active = TRUE
+         WHERE rr.status = 'pending'
+         GROUP BY rr.startup_id`,
+        [mentorId]
+      ),
+      db.query(
+        `SELECT s.id AS startup_id
+         FROM startups s
+         JOIN users u ON u.id = s.user_id
+         JOIN mentor_assignments ma ON ma.application_id = s.application_id AND ma.mentor_id = $1 AND ma.is_active = TRUE
+         LEFT JOIN incubation_documents d ON d.startup_id = s.id
+         GROUP BY s.id
+         HAVING
+           MAX(CASE WHEN d.doc_type = 'detailed_proposal' THEN d.status END)
+             IN ('approved', 'mentor_approved')
+           AND MAX(CASE WHEN d.doc_type = 'budget_list' THEN d.status END)
+             IN ('approved', 'mentor_approved')
+           AND COALESCE(MAX(CASE WHEN d.doc_type = 'agreement_letter' THEN d.status END), '') NOT IN (
+             'sent_to_mentor', 'submitted', 'mentor_approved', 'approved', 'signed'
+           )`,
+        [mentorId]
+      ),
+    ]);
+
+    const toMap = (rows, key = 'startup_id') =>
+      Object.fromEntries(rows.map((r) => [r[key], Number(r.n) || 1]));
+
+    const evalMap = toMap(evaluationsRes.rows);
+    const docMap = toMap(documentsRes.rows);
+    const grantMap = toMap(grantsRes.rows);
+    const resourceMap = toMap(resourcesRes.rows);
+    const agreementSet = new Set(agreementsRes.rows.map((r) => r.startup_id));
+
+    const startups = startupsRes.rows.map((s) => {
+      const actions = {
+        evaluations: evalMap[s.id] || 0,
+        documents: docMap[s.id] || 0,
+        grants: grantMap[s.id] || 0,
+        resources: resourceMap[s.id] || 0,
+        award_letters: agreementSet.has(s.id) ? 1 : 0,
+      };
+      const total = Object.values(actions).reduce((sum, n) => sum + n, 0);
+      return { ...s, actions, total };
+    });
+
+    const totals = startups.reduce(
+      (acc, s) => ({
+        evaluations: acc.evaluations + s.actions.evaluations,
+        documents: acc.documents + s.actions.documents,
+        grants: acc.grants + s.actions.grants,
+        resources: acc.resources + s.actions.resources,
+        award_letters: acc.award_letters + s.actions.award_letters,
+        startups: acc.startups + (s.total > 0 ? 1 : 0),
+      }),
+      { evaluations: 0, documents: 0, grants: 0, resources: 0, award_letters: 0, startups: 0 }
+    );
+
+    res.json({
+      success: true,
+      data: {
+        applications_pending: applicationsRes.rows[0]?.n || 0,
+        startups,
+        totals,
+      },
+    });
+  } catch (err) {
+    console.error('Mentor action summary error:', err);
+    res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch mentor action summary.' },
+    });
   }
 };
 
@@ -595,9 +743,9 @@ exports.submitProgressReport = async (req, res) => {
     if (mentorRow.rows.length > 0) {
       await createNotificationInternal(
         mentorRow.rows[0].mentor_id, 'info',
-        'Progress Report Submitted',
-        `"${startupName}" has submitted their progress report for "${period.label}". Please complete your evaluation.`,
-        '/dashboard/mentor?tab=evaluations'
+        `Progress report — ${startupName}`,
+        `${startupName} submitted a progress report for "${period.label}". Open Evaluations to complete your rubric assessment.`,
+        mentorWorkspaceLink(startupId, 'evaluations')
       );
     }
 
