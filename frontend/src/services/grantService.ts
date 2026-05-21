@@ -58,6 +58,41 @@ export async function getEvidence(requestId: string): Promise<GrantEvidence[]> {
   return res.data.data;
 }
 
+export interface StartupProfile {
+  id: string;
+  name: string;
+  founder_name: string;
+  department: string | null;
+  email: string | null;
+  pipeline_stage: number;
+  pipeline_status: string;
+  is_competition_winner: boolean;
+  budget_requested: number | null;
+  budget_approved: number | null;
+  grant_total: number | null;
+  grant_used: number | null;
+  profit_share_total: number;
+  notes: string | null;
+  advisor_name: string | null;
+  advisor_email: string | null;
+  created_at: string;
+  grant_history: Array<{
+    id: string;
+    amount: number;
+    purpose: string;
+    status: string;
+    created_at: string;
+    approved_at: string | null;
+    approver_notes: string | null;
+    approver_name: string | null;
+  }>;
+}
+
+export async function getStartupProfile(startupId: string): Promise<StartupProfile> {
+  const res = await api.get(`/grants/startup-profile/${startupId}`);
+  return res.data.data;
+}
+
 export async function getMentorEvidenceQueue(): Promise<GrantEvidence[]> {
   const res = await api.get('/grants/evidence-queue');
   return res.data.data;

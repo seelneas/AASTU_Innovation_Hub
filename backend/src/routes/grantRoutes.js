@@ -12,6 +12,7 @@ router.get('/all', roleGuard(['CRD']), ctrl.getAllGrants);
 router.patch('/:id/forward', roleGuard(['CRD']), ctrl.forwardGrant);
 
 // UIL + VP: pending for approval
+router.get('/startup-profile/:startupId', roleGuard(['UIL', 'VP']), ctrl.getStartupProfile);
 router.get('/pending', roleGuard(['UIL', 'VP']), ctrl.getPendingForApprover);
 router.patch('/:id/approve', roleGuard(['UIL', 'VP']), ctrl.approveGrant);
 

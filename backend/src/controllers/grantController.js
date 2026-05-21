@@ -8,6 +8,55 @@ const PENDING_STATUSES = ['pending', 'pending_uil', 'pending_vp'];
 const EVIDENCE_BLOCKED_STATUSES = ['awaiting_evidence', 'evidence_pending'];
 
 /**
+ * GET /api/v1/grants/startup-profile/:startupId
+ * Full startup profile for VP/UIL to review before approving a budget request.
+ */
+exports.getStartupProfile = async (req, res) => {
+  try {
+    const { startupId } = req.params;
+
+    const result = await db.query(
+      `SELECT
+         s.id, s.name, s.founder_name, s.department, s.email,
+         s.pipeline_stage, s.pipeline_status, s.is_competition_winner,
+         s.budget_requested, s.budget_approved, s.grant_total, s.grant_used,
+         s.profit_share_total, s.notes, s.created_at, s.updated_at,
+         u.full_name AS advisor_name, u.email AS advisor_email
+       FROM startups s
+       LEFT JOIN users u ON s.advisor_id = u.id
+       WHERE s.id = $1`,
+      [startupId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Startup not found.' } });
+    }
+
+    const grantHistory = await db.query(
+      `SELECT gr.id, gr.amount, gr.purpose, gr.status, gr.created_at, gr.approved_at,
+              gr.approver_notes, u.full_name AS approver_name
+       FROM grant_requests gr
+       LEFT JOIN users u ON u.id = gr.approver_id
+       WHERE gr.startup_id = $1
+       ORDER BY gr.created_at DESC
+       LIMIT 10`,
+      [startupId]
+    );
+
+    res.json({
+      success: true,
+      data: {
+        ...result.rows[0],
+        grant_history: grantHistory.rows,
+      },
+    });
+  } catch (err) {
+    console.error('Get startup profile error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch startup profile.' } });
+  }
+};
+
+/**
  * GET /api/v1/grants/:startupId
  * All grant requests + remaining balance for a startup.
  */
