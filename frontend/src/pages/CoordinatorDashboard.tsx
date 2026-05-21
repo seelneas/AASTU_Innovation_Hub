@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Trophy, UserCheck,
   Search, Plus, CheckCircle2,
   ChevronRight, AlertCircle, Loader2, RefreshCw,
   GraduationCap, Activity,
-  X, Check, BookOpen, Calendar, Star, Medal,
+  X, Check, BookOpen, Calendar, Star,
   Link2, Copy, Clock, Mail, CalendarClock,
   Lock, Settings2, Trash2, Save
 } from 'lucide-react';
@@ -37,7 +37,7 @@ import {
 import { EvaluationPeriodForm } from '@/components/EvaluationPeriodForm';
 import { ComplianceTable } from '@/components/ComplianceTable';
 import {
-  listEvents, createEvent, getDemoResults, submitDemoResults,
+  listEvents, createEvent,
   PIPELINE_STAGE_OPTIONS,
   type EventItem, type CreateEventPayload, type EventAudienceMode,
 } from '@/services/eventService';
@@ -2210,11 +2210,10 @@ function EventsTab() {
                 <select
                   className="w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
                   value={form.event_type || 'training'}
-                  onChange={e => setForm(f => ({ ...f, event_type: e.target.value as CreateEventPayload['event_type'], is_demo_day: e.target.value === 'demo_day' }))}
+                  onChange={e => setForm(f => ({ ...f, event_type: e.target.value as CreateEventPayload['event_type'] }))}
                 >
                   <option value="training">Training</option>
                   <option value="workshop">Workshop</option>
-                  <option value="demo_day">Demo Day</option>
                   <option value="competition">Competition</option>
                   <option value="other">Other</option>
                 </select>
@@ -2343,11 +2342,8 @@ function EventsTab() {
         <div className="grid gap-3">
           {events.map(ev => (
             <div key={ev.id} className="bg-card border border-border rounded-2xl p-5 flex items-center gap-5">
-              <div className={cn(
-                'w-12 h-12 rounded-xl flex items-center justify-center shrink-0',
-                ev.is_demo_day ? 'bg-amber-100' : 'bg-primary/10'
-              )}>
-                {ev.is_demo_day ? <Star className="text-amber-600" size={20} /> : <Calendar className="text-primary" size={20} />}
+              <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 bg-primary/10">
+                <Calendar className="text-primary" size={20} />
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
@@ -2383,14 +2379,6 @@ function EventsTab() {
               >
                 <CheckCircle2 size={13} /> Roster &amp; bus
               </button>
-              {ev.is_demo_day && (
-                <Link
-                  to={`/dashboard/coordinator?tab=demoday&event=${ev.id}`}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 rounded-lg hover:bg-amber-100 transition shrink-0"
-                >
-                  <Medal size={13} /> Results
-                </Link>
-              )}
             </div>
           ))}
         </div>
@@ -2398,181 +2386,6 @@ function EventsTab() {
 
       {attendanceEventId && (
         <EventAttendancePanel eventId={attendanceEventId} onClose={() => { setAttendanceEventId(null); load(); }} />
-      )}
-    </motion.div>
-  );
-}
-
-// ── Demo Day Tab ───────────────────────────────────────────────────────────────
-
-function DemoDayTab() {
-  const [searchParams] = useSearchParams();
-  const eventId = searchParams.get('event');
-  const [events, setEvents] = useState<EventItem[]>([]);
-  const [selectedEvent, setSelectedEvent] = useState<EventItem | null>(null);
-  const [startups, setStartups] = useState<{ id: string; name: string; founder_name: string }[]>([]);
-  const [results, setResults] = useState<Record<string, { total_score: string; judge_notes: string; is_winner: boolean }>>({});
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-
-  useEffect(() => {
-    listEvents().then(r => {
-      const demoDays = r.data.filter(e => e.is_demo_day);
-      setEvents(demoDays);
-      const preSelected = demoDays.find(e => e.id === eventId) ?? null;
-      setSelectedEvent(preSelected);
-    }).catch(() => setError('Failed to load events.')).finally(() => setLoading(false));
-  }, [eventId]);
-
-  useEffect(() => {
-    if (!selectedEvent) return;
-    setResults({});
-    Promise.all([
-      coordinatorService.getPipeline({ stage: '3' } as any),
-      getDemoResults(selectedEvent.id).catch(() => ({ data: [] })),
-    ]).then(([pipeline, existing]: [any, any]) => {
-      const pipelineList: { id: string; name: string; founder_name: string }[] =
-        Array.isArray(pipeline) ? pipeline : pipeline.data || [];
-      setStartups(pipelineList);
-      const prior: Record<string, { total_score: string; judge_notes: string; is_winner: boolean }> = {};
-      for (const r of (existing.data ?? [])) {
-        prior[r.startup_id] = {
-          total_score: r.total_score != null ? String(r.total_score) : '',
-          judge_notes: r.judge_notes ?? '',
-          is_winner: r.is_winner,
-        };
-      }
-      setResults(prior);
-    }).catch(() => null);
-  }, [selectedEvent]);
-
-  const toggleWinner = (id: string) =>
-    setResults(prev => ({ ...prev, [id]: { ...prev[id], is_winner: !prev[id]?.is_winner } }));
-
-  const winnerCount = Object.values(results).filter(r => r.is_winner).length;
-
-  const handleSubmit = async () => {
-    if (!selectedEvent) return;
-    setError(''); setSuccess('');
-    const payload = startups.map(s => ({
-      startup_id: s.id,
-      total_score: parseFloat(results[s.id]?.total_score || '0') || undefined,
-      judge_notes: results[s.id]?.judge_notes || undefined,
-      is_winner: results[s.id]?.is_winner ?? false,
-    }));
-    setSubmitting(true);
-    try {
-      await submitDemoResults(selectedEvent.id, payload);
-      setSuccess(`Results saved. ${winnerCount} winner(s) advanced to incubation.`);
-    } catch (err: any) {
-      setError(err?.response?.data?.error?.message || 'Failed to submit results.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (loading) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-primary" size={28} /></div>;
-
-  return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
-      <div>
-        <h2 className="text-xl font-black text-foreground">Demo Day Results</h2>
-        <p className="text-sm text-muted-foreground mt-0.5">Score startups and select up to 10 winners to advance to incubation.</p>
-      </div>
-
-      {/* Event picker */}
-      <div className="bg-card border border-border rounded-2xl p-5">
-        <label className="block text-xs font-bold text-muted-foreground uppercase tracking-widest mb-2">Select Demo Day Event</label>
-        <select
-          className="w-full sm:w-80 px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
-          value={selectedEvent?.id || ''}
-          onChange={e => setSelectedEvent(events.find(ev => ev.id === e.target.value) ?? null)}
-        >
-          <option value="">— Choose an event —</option>
-          {events.map(ev => (
-            <option key={ev.id} value={ev.id}>{ev.title} · {new Date(ev.date).toLocaleDateString()}</option>
-          ))}
-        </select>
-      </div>
-
-      {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
-      {success && <p className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-xl px-4 py-3">{success}</p>}
-
-      {selectedEvent && (
-        <>
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-bold text-foreground">
-              {winnerCount} winner{winnerCount !== 1 ? 's' : ''} selected
-            </p>
-            <button
-              onClick={handleSubmit}
-              disabled={submitting}
-              className="flex items-center gap-2 px-5 py-2.5 text-sm font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition disabled:opacity-60"
-            >
-              {submitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-              Save Results
-            </button>
-          </div>
-
-          {startups.length === 0 ? (
-            <div className="bg-card border border-dashed border-border rounded-2xl p-12 text-center">
-              <p className="text-muted-foreground text-sm">No competition-stage startups found. Startups must be registered for the competition (pipeline stage 3) to appear here.</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {startups.map(s => {
-                const r = results[s.id] || {};
-                const isWinner = r.is_winner ?? false;
-                return (
-                  <div key={s.id} className={cn(
-                    'bg-card border rounded-2xl p-5 transition',
-                    isWinner ? 'border-amber-300 bg-amber-50/40' : 'border-border'
-                  )}>
-                    <div className="flex items-start gap-4">
-                      <button
-                        onClick={() => toggleWinner(s.id)}
-                        className={cn(
-                          'mt-0.5 w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition',
-                          isWinner ? 'bg-amber-400 border-amber-400' : 'border-border hover:border-amber-400',
-                        )}
-                      >
-                        {isWinner && <Medal size={12} className="text-white" />}
-                      </button>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-black text-foreground">{s.name}</p>
-                        <p className="text-xs text-muted-foreground">{s.founder_name}</p>
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        <div>
-                          <label className="block text-[10px] font-bold text-muted-foreground uppercase tracking-widest mb-1">Score (0–100)</label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={100}
-                            className="w-24 px-2 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
-                            placeholder="—"
-                            value={r.total_score || ''}
-                            onChange={e => setResults(prev => ({ ...prev, [s.id]: { ...prev[s.id], total_score: e.target.value } }))}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-3 pl-10">
-                      <input
-                        className="w-full px-3 py-2 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
-                        placeholder="Judge notes (optional)"
-                        value={r.judge_notes || ''}
-                        onChange={e => setResults(prev => ({ ...prev, [s.id]: { ...prev[s.id], judge_notes: e.target.value } }))}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </>
       )}
     </motion.div>
   );
@@ -3254,7 +3067,7 @@ export function CoordinatorDashboard() {
       {activeTab === 'evaluations' && <EvaluationsTab />}
       {activeTab === 'rubrics' && <RubricsTab />}
       {activeTab === 'events' && <EventsTab />}
-      {activeTab === 'demoday' && <DemoDayTab />}
+
       {activeTab === 'grants' && <GrantsTab />}
       {activeTab === 'award-letters' && <AwardLettersTab />}
       {activeTab === 'users' && (

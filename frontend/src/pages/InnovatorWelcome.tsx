@@ -72,7 +72,7 @@ const PHASES = [
 
     ],
 
-    upNext: 'Demo Day competition — pitch your prototype to the panel',
+    upNext: 'Competition — pitch your prototype to the panel',
 
   },
 

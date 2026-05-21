@@ -94,7 +94,7 @@ exports.createEvent = async (req, res) => {
   try {
     const {
       title, description, event_type, phase, date, location, max_attendees,
-      is_demo_day, rubric_id, audience_mode, pipeline_stages, requires_bus,
+      rubric_id, audience_mode, pipeline_stages, requires_bus,
     } = req.body;
     const organizerId = getAuthUserId(req);
 
@@ -120,11 +120,11 @@ exports.createEvent = async (req, res) => {
     const result = await db.query(
       `INSERT INTO events (
          title, description, event_type, phase, date, location, organizer_id,
-         max_attendees, is_demo_day, rubric_id, audience_mode, pipeline_stages, requires_bus
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+         max_attendees, rubric_id, audience_mode, pipeline_stages, requires_bus
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
       [
         title, description || null, event_type, phase, date, location || null, organizerId,
-        max_attendees || null, is_demo_day || false, rubric_id || null,
+        max_attendees || null, rubric_id || null,
         mode, stages, Boolean(requires_bus),
       ]
     );
@@ -474,91 +474,3 @@ exports.updateAttendance = async (req, res) => {
   }
 };
 
-exports.submitDemoResults = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { results } = req.body;
-
-    if (!Array.isArray(results) || results.length === 0) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'results[] is required.' } });
-    }
-
-    const winners = results.filter((r) => r.is_winner);
-    if (winners.length > 10) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Cannot select more than 10 winners.' } });
-    }
-
-    const event = await db.query('SELECT * FROM events WHERE id = $1', [id]);
-    if (event.rows.length === 0) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Event not found.' } });
-    }
-
-    for (const r of results) {
-      await db.query(
-        `INSERT INTO demo_day_results (event_id, startup_id, rank, total_score, judge_notes, is_winner)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (event_id, startup_id) DO UPDATE
-           SET rank = $3, total_score = $4, judge_notes = $5, is_winner = $6`,
-        [id, r.startup_id, r.rank || null, r.total_score || null, r.judge_notes || null, r.is_winner || false]
-      );
-    }
-
-    const winnerIds = winners.map((r) => r.startup_id);
-    const nonWinnerIds = results.filter((r) => !r.is_winner).map((r) => r.startup_id);
-
-    if (winnerIds.length > 0) {
-      const winnerRows = await db.query(
-        `UPDATE startups SET pipeline_stage = 4, pipeline_status = 'incubating', is_competition_winner = TRUE, updated_at = NOW()
-         WHERE id = ANY($1) RETURNING id, user_id, name`,
-        [winnerIds]
-      );
-      for (const s of winnerRows.rows) {
-        await createNotificationInternal(
-          s.user_id, 'success',
-          'Demo Day Winner — Advanced to Incubation!',
-          `Congratulations! "${s.name}" has been selected as a Demo Day winner and is now advancing to the Incubation stage.`,
-          '/dashboard/innovator'
-        );
-      }
-    }
-
-    if (nonWinnerIds.length > 0) {
-      const nonWinnerRows = await db.query(
-        `UPDATE startups SET pipeline_stage = 4, pipeline_status = 'incubating', is_competition_winner = FALSE, updated_at = NOW()
-         WHERE id = ANY($1) RETURNING id, user_id, name`,
-        [nonWinnerIds]
-      );
-      for (const s of nonWinnerRows.rows) {
-        await createNotificationInternal(
-          s.user_id, 'info',
-          'Demo Day Complete — Advanced to Incubation',
-          `Demo Day results are in. "${s.name}" has advanced to the Incubation stage.`,
-          '/dashboard/innovator'
-        );
-      }
-    }
-
-    res.json({ success: true, message: 'Demo Day results recorded successfully.', winners_count: winnerIds.length });
-  } catch (err) {
-    console.error('Submit demo results error:', err);
-    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to submit demo results.' } });
-  }
-};
-
-exports.getDemoResults = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const result = await db.query(
-      `SELECT dr.*, s.name AS startup_name, s.founder_name, s.department
-       FROM demo_day_results dr
-       JOIN startups s ON dr.startup_id = s.id
-       WHERE dr.event_id = $1
-       ORDER BY dr.rank ASC NULLS LAST, dr.total_score DESC NULLS LAST`,
-      [id]
-    );
-    res.json({ success: true, data: result.rows });
-  } catch (err) {
-    console.error('Get demo results error:', err);
-    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch demo results.' } });
-  }
-};

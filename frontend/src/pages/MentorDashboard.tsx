@@ -1388,7 +1388,7 @@ function CalendarTab() {
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
       <div>
         <h2 className="text-xl font-black text-foreground">Calendar</h2>
-        <p className="text-sm text-muted-foreground mt-0.5">Upcoming events, workshops, and demo days.</p>
+        <p className="text-sm text-muted-foreground mt-0.5">Upcoming events, workshops, and competitions.</p>
       </div>
       {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
       {events.length === 0 ? (
@@ -1415,9 +1415,6 @@ function CalendarTab() {
                       {d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
                       {ev.location ? ` · ${ev.location}` : ''}
                     </p>
-                    {ev.is_demo_day && (
-                      <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-black uppercase tracking-widest">Demo Day</span>
-                    )}
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="text-sm font-bold text-foreground">{ev.registration_count}</p>

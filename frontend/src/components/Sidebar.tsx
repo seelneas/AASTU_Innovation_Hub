@@ -55,7 +55,6 @@ const roleNavItems: Record<string, NavItem[]> = {
 
     { type: 'divider', label: 'Events & Competition' },
     { label: 'Events',         path: '/dashboard/coordinator?tab=events',         icon: Calendar },
-    { label: 'Demo Day',       path: '/dashboard/coordinator?tab=demoday',        icon: Trophy },
     { label: 'Competitions',   path: '/dashboard/coordinator?tab=competitions',   icon: Crown },
 
     { type: 'divider', label: 'Incubation' },
