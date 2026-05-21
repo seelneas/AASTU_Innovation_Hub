@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Lock, ArrowRight, ShieldCheck, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Eye, EyeOff, Lock, ArrowRight, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { authService } from '@/services/authService';
 import { useToast } from '@/hooks/useToast';
 import { motion } from 'framer-motion';
 import { cn } from '@/lib/utils';
+import { passwordMeetsRequirements, validatePassword } from '@/lib/validation';
+import { PasswordRequirementRow } from '@/components/PasswordRequirementRow';
 
 export function ForceChangePassword() {
 
@@ -29,23 +31,16 @@ export function ForceChangePassword() {
     }
   }, [user, navigate]);
 
-  const passwordStrength = () => {
-    const p = newPassword;
-    if (p.length < 6) return { level: 0, label: 'Weak', color: 'bg-red-500' };
-    if (p.length < 8) return { level: 1, label: 'Fair', color: 'bg-orange-500' };
-    if (/[A-Z]/.test(p) && /[0-9]/.test(p) && p.length >= 10) return { level: 3, label: 'Strong', color: 'bg-primary' };
-    return { level: 2, label: 'Good', color: 'bg-primary' };
-  };
-
-  const strength = passwordStrength();
+  const passwordReady = passwordMeetsRequirements(newPassword);
 
   const generatePassword = () => {
     const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*";
     let password = "";
     // Ensure at least one of each required type
-    password += "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(Math.random() * 26)];
-    password += "0123456789"[Math.floor(Math.random() * 10)];
-    password += "!@#$%^&*"[Math.floor(Math.random() * 8)];
+    password += 'abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 26)];
+    password += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[Math.floor(Math.random() * 26)];
+    password += '0123456789'[Math.floor(Math.random() * 10)];
+    password += '!@#$%^&*'[Math.floor(Math.random() * 8)];
     
     for (let i = 0; i < 9; i++) {
       password += charset[Math.floor(Math.random() * charset.length)];
@@ -68,6 +63,12 @@ export function ForceChangePassword() {
     }
     if (newPassword === currentPassword) {
       addToast('error', 'New password must be different from the temporary one');
+      return;
+    }
+
+    const pwError = validatePassword(newPassword);
+    if (pwError) {
+      addToast('error', pwError);
       return;
     }
 
@@ -159,41 +160,18 @@ export function ForceChangePassword() {
                 {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
-            <div className="mt-2">
-              <div className="flex gap-1 h-1.5 mb-1">
-                {[0, 1, 2, 3].map(i => (
-                  <div key={i} className={`flex-1 rounded-full transition-colors ${i < strength.level + 1 ? strength.color : 'bg-muted'}`} />
-                ))}
-              </div>
-              <p className="text-[10px] text-muted-foreground flex justify-between items-center px-1">
-                <span>Strength: <span className="font-bold">{strength.label}</span></span>
-                {strength.level < 3 && <span className="flex items-center gap-0.5 font-medium text-amber-600"><AlertTriangle size={10} /> Needs more entropy</span>}
-              </p>
-            </div>
-            
-            {/* Password Suggestions */}
-            <div className="mt-3 p-3 bg-secondary/50 rounded-lg border border-border/50">
-              <p className="text-[10px] font-bold text-muted-foreground uppercase mb-2">Requirements:</p>
-              <ul className="space-y-1.5">
-                {[
-                  { label: 'Minimum 8 characters', met: newPassword.length >= 8 },
-                  { label: 'Include at least one number', met: /[0-9]/.test(newPassword) },
-                  { label: 'Include one uppercase letter', met: /[A-Z]/.test(newPassword) },
-                  { label: 'Passwords must match', met: confirmPassword !== '' && newPassword === confirmPassword }
-                ].map((req, i) => (
-                  <li key={i} className="flex items-center gap-2">
-                    <div className={cn(
-                      "w-3 h-3 rounded-full flex items-center justify-center transition-colors",
-                      req.met ? "bg-primary text-white" : "bg-muted text-muted-foreground"
-                    )}>
-                      {req.met && <CheckCircle2 size={8} />}
-                    </div>
-                    <span className={cn("text-[10px] transition-colors", req.met ? "text-foreground font-medium" : "text-muted-foreground")}>
-                      {req.label}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+            <PasswordRequirementRow password={newPassword} />
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium border',
+                  confirmPassword !== '' && newPassword === confirmPassword
+                    ? 'bg-primary/10 text-primary border-primary/35'
+                    : 'bg-muted/40 text-muted-foreground border-border'
+                )}
+              >
+                {confirmPassword !== '' && newPassword === confirmPassword ? '✓' : '○'} Match
+              </span>
             </div>
           </div>
 
@@ -217,7 +195,12 @@ export function ForceChangePassword() {
 
           <button
             type="submit"
-            disabled={loading || strength.level < 1}
+            disabled={
+              loading ||
+              !passwordReady ||
+              newPassword !== confirmPassword ||
+              !currentPassword
+            }
             className="w-full bg-primary text-white font-bold rounded-lg hover:bg-primary/90 transition-all py-3.5 flex items-center justify-center gap-2 disabled:opacity-50 shadow-lg shadow-primary/20 mt-2"
           >
             {loading ? <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <>Update Password <ArrowRight className="w-4 h-4" /></>}

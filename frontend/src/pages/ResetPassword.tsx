@@ -3,6 +3,8 @@ import { useLocation, Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Lock, Eye, EyeOff, GraduationCap, KeyRound, Timer, RefreshCcw } from 'lucide-react';
 import { useToast } from '@/hooks/useToast';
 import { authService } from '@/services/authService';
+import { passwordMeetsRequirements, validatePassword } from '@/lib/validation';
+import { PasswordRequirementRow } from '@/components/PasswordRequirementRow';
 
 export function ResetPassword() {
   const location = useLocation();
@@ -42,12 +44,7 @@ export function ResetPassword() {
     }
   }, [timeLeft]);
 
-  const strength = () => {
-    if (password.length < 6) return { level: 0, label: 'Weak', color: 'bg-red-500' };
-    if (password.length < 8) return { level: 1, label: 'Fair', color: 'bg-orange-500' };
-    if (/[A-Z]/.test(password) && /[0-9]/.test(password) && password.length >= 10) return { level: 3, label: 'Strong', color: 'bg-primary' };
-    return { level: 2, label: 'Good', color: 'bg-primary' };
-  };
+  const passwordReady = passwordMeetsRequirements(password);
 
   const handleChange = (index: number, value: string) => {
     if (isNaN(Number(value))) return;
@@ -91,6 +88,12 @@ export function ResetPassword() {
 
     if (password !== confirm) {
       addToast('error', 'Passwords do not match');
+      return;
+    }
+
+    const pwError = validatePassword(password);
+    if (pwError) {
+      addToast('error', pwError);
       return;
     }
 
@@ -173,21 +176,14 @@ export function ResetPassword() {
                       value={password}
                       onChange={e => setPassword(e.target.value)}
                       className={inputClass}
-                      placeholder="Min 8 characters"
+                      placeholder="8+ chars with upper, lower, number & symbol"
                       required
                     />
                     <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2">
                       {showPassword ? <EyeOff className="w-4 h-4 text-muted-foreground" /> : <Eye className="w-4 h-4 text-muted-foreground" />}
                     </button>
                   </div>
-                  <div className="mt-2">
-                    <div className="flex gap-1 h-1.5 mb-1">
-                      {[0, 1, 2, 3].map(i => (
-                        <div key={i} className={`flex-1 rounded-full ${i < strength().level + 1 ? strength().color : 'bg-muted'}`} />
-                      ))}
-                    </div>
-                    <p className="text-xs text-muted-foreground">{password ? strength().label : 'Enter password'}</p>
-                  </div>
+                  <PasswordRequirementRow password={password} />
                 </div>
                 <div>
                   <label htmlFor="reset-confirm" className="block text-sm font-medium text-foreground mb-1.5">Confirm Password</label>
@@ -212,7 +208,7 @@ export function ResetPassword() {
               </div>
               <button
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || !passwordReady || password !== confirm}
                   className="w-full bg-primary text-primary-foreground font-medium rounded-lg hover:opacity-90 transition-all py-3 flex items-center justify-center disabled:opacity-70"
                 >
                   {loading ? <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : 'Reset Password'}

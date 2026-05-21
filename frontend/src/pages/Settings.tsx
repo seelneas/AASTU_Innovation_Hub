@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Bell, Palette, Lock, Globe, Eye, EyeOff, CheckCircle2, AlertCircle, Sun, Moon, Monitor } from 'lucide-react';
+import { Bell, Palette, Lock, Eye, EyeOff, CheckCircle2, AlertCircle, Sun, Moon, Monitor } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useAuth } from '@/context/AuthContext';
 import { authService } from '@/services/authService';
 import { cn } from '@/lib/utils';
+import { PASSWORD_HINT, validatePasswordClient } from '@/lib/passwordPolicy';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -30,7 +31,6 @@ const NOTIF_LABELS: { key: keyof NotifPrefs; label: string; description: string 
 ];
 
 const STORAGE_NOTIF_KEY = 'aastu_notif_prefs';
-const STORAGE_LANG_KEY = 'aastu_language';
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
@@ -96,8 +96,9 @@ function PasswordField({
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export function Settings() {
-  const { logout } = useAuth();
+  const { user, logout, refreshUser } = useAuth();
   const { theme, setTheme } = useTheme();
+  const hasPassword = user?.hasPassword !== false;
 
   const [activeTab, setActiveTab] = useState('appearance');
 
@@ -118,14 +119,16 @@ export function Settings() {
   });
   const [notifSaved, setNotifSaved] = useState(false);
 
-  // Language (localStorage)
-  const [language, setLanguage] = useState<string>(() => localStorage.getItem(STORAGE_LANG_KEY) || 'en');
-  const [langSaved, setLangSaved] = useState(false);
-
   // Persist notif prefs whenever they change
   useEffect(() => {
     localStorage.setItem(STORAGE_NOTIF_KEY, JSON.stringify(notifPrefs));
   }, [notifPrefs]);
+
+  useEffect(() => {
+    if (activeTab === 'password') {
+      refreshUser().catch(() => {});
+    }
+  }, [activeTab, refreshUser]);
 
   const handleNotifToggle = (key: keyof NotifPrefs, value: boolean) => {
     setNotifPrefs(prev => ({ ...prev, [key]: value }));
@@ -138,45 +141,62 @@ export function Settings() {
     setTimeout(() => setNotifSaved(false), 2500);
   };
 
-  const saveLanguage = (lang: string) => {
-    setLanguage(lang);
-    localStorage.setItem(STORAGE_LANG_KEY, lang);
-    setLangSaved(true);
-    setTimeout(() => setLangSaved(false), 2500);
-  };
+  const passwordsMatch =
+    passwords.new.length > 0 &&
+    passwords.confirm.length > 0 &&
+    passwords.new === passwords.confirm;
 
   const handlePasswordChange = async () => {
     setPwFeedback(null);
 
-    if (!passwords.current || !passwords.new || !passwords.confirm) {
-      setPwFeedback({ type: 'error', message: 'All fields are required.' });
+    if (hasPassword && !passwords.current) {
+      setPwFeedback({ type: 'error', message: 'Current password is required.' });
       return;
     }
-    if (passwords.new.length < 8) {
-      setPwFeedback({ type: 'error', message: 'New password must be at least 8 characters.' });
+    if (!passwords.new || !passwords.confirm) {
+      setPwFeedback({ type: 'error', message: 'New password and confirmation are required.' });
       return;
     }
-    if (passwords.new !== passwords.confirm) {
+
+    const policyError = validatePasswordClient(passwords.new);
+    if (policyError) {
+      setPwFeedback({ type: 'error', message: policyError });
+      return;
+    }
+    if (!passwordsMatch) {
       setPwFeedback({ type: 'error', message: 'New passwords do not match.' });
       return;
     }
-    if (passwords.current === passwords.new) {
+    if (hasPassword && passwords.current === passwords.new) {
       setPwFeedback({ type: 'error', message: 'New password must be different from your current password.' });
       return;
     }
 
     setPwSaving(true);
     try {
-      await authService.changePassword({
-        current_password: passwords.current,
+      const payload: {
+        new_password: string;
+        confirm_password: string;
+        current_password?: string;
+      } = {
         new_password: passwords.new,
         confirm_password: passwords.confirm,
+      };
+      if (hasPassword) {
+        payload.current_password = passwords.current;
+      }
+
+      const res = await authService.changePassword(payload);
+      setPwFeedback({
+        type: 'success',
+        message: res.message || (hasPassword
+          ? 'Password changed. Logging you out for security…'
+          : 'Password set. Logging you out so you can sign in with email and password…'),
       });
-      setPwFeedback({ type: 'success', message: 'Password changed. Logging you out for security…' });
       setPasswords({ current: '', new: '', confirm: '' });
       setTimeout(() => logout(), 2500);
     } catch (err: any) {
-      const msg = err?.response?.data?.error?.message || 'Failed to change password. Please try again.';
+      const msg = err?.response?.data?.error?.message || 'Failed to update password. Please try again.';
       setPwFeedback({ type: 'error', message: msg });
     } finally {
       setPwSaving(false);
@@ -187,18 +207,12 @@ export function Settings() {
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'notifications', label: 'Notifications', icon: Bell },
     { id: 'password', label: 'Password', icon: Lock },
-    { id: 'language', label: 'Language', icon: Globe },
   ];
 
   const themeOptions = [
     { value: 'light', label: 'Light', icon: Sun, description: 'Clean white background' },
     { value: 'dark', label: 'Dark', icon: Moon, description: 'Easy on the eyes' },
     { value: 'system', label: 'System Default', icon: Monitor, description: 'Follows your OS setting' },
-  ];
-
-  const languages = [
-    { value: 'en', label: 'English', available: true },
-    { value: 'am', label: 'Amharic (አማርኛ)', available: false },
   ];
 
   return (
@@ -294,8 +308,14 @@ export function Settings() {
       {/* Password */}
       {activeTab === 'password' && (
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="bg-card rounded-xl border border-border p-6">
-          <h3 className="font-semibold text-foreground mb-1">Change Password</h3>
-          <p className="text-sm text-muted-foreground mb-5">You'll be signed out after a successful change.</p>
+          <h3 className="font-semibold text-foreground mb-1">
+            {hasPassword ? 'Change Password' : 'Set Password'}
+          </h3>
+          <p className="text-sm text-muted-foreground mb-5">
+            {hasPassword
+              ? "You'll be signed out after a successful change."
+              : 'Your account uses Google sign-in. Set a password here if you also want to sign in with email and password.'}
+          </p>
 
           {pwFeedback && (
             <div className={cn(
@@ -312,28 +332,46 @@ export function Settings() {
           )}
 
           <div className="space-y-4">
-            <PasswordField
-              label="Current Password"
-              value={passwords.current}
-              onChange={v => setPasswords(p => ({ ...p, current: v }))}
-              show={show.current}
-              onToggleShow={() => setShow(s => ({ ...s, current: !s.current }))}
-            />
+            {hasPassword && (
+              <PasswordField
+                label="Current Password"
+                value={passwords.current}
+                onChange={v => setPasswords(p => ({ ...p, current: v }))}
+                show={show.current}
+                onToggleShow={() => setShow(s => ({ ...s, current: !s.current }))}
+              />
+            )}
             <PasswordField
               label="New Password"
               value={passwords.new}
               onChange={v => setPasswords(p => ({ ...p, new: v }))}
               show={show.new}
               onToggleShow={() => setShow(s => ({ ...s, new: !s.new }))}
-              placeholder="Min. 8 characters"
+              placeholder="New password"
             />
+            <p className="text-xs text-muted-foreground -mt-2">{PASSWORD_HINT}</p>
             <PasswordField
               label="Confirm New Password"
               value={passwords.confirm}
               onChange={v => setPasswords(p => ({ ...p, confirm: v }))}
               show={show.confirm}
               onToggleShow={() => setShow(s => ({ ...s, confirm: !s.confirm }))}
+              placeholder="Re-enter new password"
             />
+            {passwords.confirm.length > 0 && (
+              <p
+                className={cn(
+                  'text-xs flex items-center gap-1.5 -mt-2',
+                  passwordsMatch ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'
+                )}
+              >
+                {passwordsMatch ? (
+                  <><CheckCircle2 className="w-3.5 h-3.5" /> Passwords match</>
+                ) : (
+                  <><AlertCircle className="w-3.5 h-3.5" /> Passwords do not match</>
+                )}
+              </p>
+            )}
           </div>
 
           <div className="mt-5">
@@ -342,58 +380,9 @@ export function Settings() {
               disabled={pwSaving}
               className="px-6 py-2.5 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-60 min-w-[160px]"
             >
-              {pwSaving ? 'Updating…' : 'Update Password'}
+              {pwSaving ? 'Updating…' : hasPassword ? 'Update Password' : 'Set Password'}
             </button>
           </div>
-        </motion.div>
-      )}
-
-      {/* Language */}
-      {activeTab === 'language' && (
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="bg-card rounded-xl border border-border p-6">
-          <h3 className="font-semibold text-foreground mb-1">Language</h3>
-          <p className="text-sm text-muted-foreground mb-5">Select your preferred display language.</p>
-          <div className="space-y-3">
-            {languages.map(lang => (
-              <label
-                key={lang.value}
-                className={cn(
-                  'flex items-center justify-between p-4 border-2 rounded-lg transition-all',
-                  !lang.available
-                    ? 'border-border opacity-50 cursor-not-allowed'
-                    : language === lang.value
-                      ? 'border-primary bg-primary/10 cursor-pointer'
-                      : 'border-border hover:border-primary/40 hover:bg-secondary/50 cursor-pointer'
-                )}
-              >
-                <div className="flex items-center gap-3">
-                  <input
-                    type="radio"
-                    name="language"
-                    value={lang.value}
-                    checked={language === lang.value}
-                    disabled={!lang.available}
-                    onChange={() => lang.available && saveLanguage(lang.value)}
-                    className="w-4 h-4 text-primary focus:ring-primary"
-                  />
-                  <span className={cn('text-sm font-medium', language === lang.value && lang.available ? 'text-primary' : 'text-foreground')}>
-                    {lang.label}
-                  </span>
-                </div>
-                {!lang.available && (
-                  <span className="text-xs px-2 py-0.5 bg-secondary rounded-full text-muted-foreground">Coming soon</span>
-                )}
-                {lang.available && language === lang.value && (
-                  <CheckCircle2 className="w-4 h-4 text-primary" />
-                )}
-              </label>
-            ))}
-          </div>
-          {langSaved && (
-            <p className="flex items-center gap-1.5 text-sm text-green-600 dark:text-green-400 mt-4">
-              <CheckCircle2 className="w-4 h-4" /> Language preference saved.
-            </p>
-          )}
         </motion.div>
       )}
     </div>

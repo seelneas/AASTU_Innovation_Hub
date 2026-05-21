@@ -12,6 +12,7 @@ interface BackendUser {
   college?: string;
   phone?: string;
   must_change_password?: boolean;
+  has_password?: boolean;
 }
 
 const mapBackendUserToUser = (backendUser: BackendUser): User => ({
@@ -24,6 +25,7 @@ const mapBackendUserToUser = (backendUser: BackendUser): User => ({
   college: backendUser.college,
   phone: backendUser.phone,
   mustChangePassword: backendUser.must_change_password,
+  hasPassword: backendUser.has_password ?? true,
 });
 
 
@@ -77,7 +79,11 @@ export const authService = {
     return mapBackendUserToUser(response.data.data);
   },
 
-  async changePassword(data: { current_password: string; new_password: string; confirm_password: string }): Promise<{ success: boolean; message?: string }> {
+  async changePassword(data: {
+    current_password?: string;
+    new_password: string;
+    confirm_password: string;
+  }): Promise<{ success: boolean; message?: string }> {
     const response = await api.post('/auth/change-password', data);
     return response.data;
   },

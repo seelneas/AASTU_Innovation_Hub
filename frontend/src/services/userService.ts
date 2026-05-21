@@ -13,6 +13,7 @@ interface BackendUser {
   college?: string;
   phone?: string;
   must_change_password?: boolean;
+  has_password?: boolean;
   is_active?: boolean;
   last_login_at?: string | null;
 }
@@ -25,6 +26,7 @@ const mapBackendUserToUser = (backendUser: BackendUser): User => ({
   isVerified: backendUser.is_verified,
   isActive: backendUser.is_active ?? true,
   mustChangePassword: backendUser.must_change_password ?? false,
+  hasPassword: backendUser.has_password ?? true,
   lastLoginAt: backendUser.last_login_at ?? null,
   department: backendUser.department,
   college: backendUser.college,
@@ -42,7 +44,12 @@ export const userService = {
     return response.data.data.map(mapBackendUserToUser);
   },
 
-  async updateMe(data: { full_name?: string; phone?: string }): Promise<User> {
+  async updateMe(data: {
+    full_name?: string;
+    phone?: string;
+    college?: string;
+    department?: string;
+  }): Promise<User> {
     const response = await api.put('/users/me', data);
     return mapBackendUserToUser(response.data.data);
   },

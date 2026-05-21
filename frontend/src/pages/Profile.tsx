@@ -1,8 +1,15 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { User, Mail, Phone, Building2, GraduationCap, ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { userService } from '@/services/userService';
+import { applicationService } from '@/services/applicationService';
+import {
+  AASTU_COLLEGES,
+  getDepartmentsForCollege,
+  inferCollegeFromDepartment,
+  isAastuCollege,
+} from '@/lib/aastuAcademics';
 import { cn } from '@/lib/utils';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -13,39 +20,149 @@ const ROLE_LABELS: Record<string, string> = {
   uil: 'UIL Officer',
   vp: 'Vice President',
   president: 'President',
+  investor: 'Investor',
 };
 
-function ReadOnlyField({ label, value, icon: Icon }: { label: string; value?: string; icon: React.ElementType }) {
-  return (
-    <div>
-      <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
-        {label}
-      </label>
-      <div className="flex items-center gap-2.5 px-4 py-2.5 bg-secondary/50 border border-border rounded-lg text-sm text-foreground">
-        <Icon className="w-4 h-4 text-muted-foreground shrink-0" />
-        <span>{value || <span className="text-muted-foreground italic">Not set</span>}</span>
-      </div>
-    </div>
-  );
-}
+const inputCls =
+  'w-full px-4 py-2.5 border border-border rounded-lg text-sm transition-colors bg-card focus:outline-none focus:ring-2 focus:ring-primary';
 
 export function Profile() {
   const { user, refreshUser } = useAuth();
+  const isInnovator = user?.role === 'innovator';
+  const [applicantType, setApplicantType] = useState<'student' | 'staff' | null>(null);
+  const isStudentInnovator = applicantType !== 'staff';
   const [editMode, setEditMode] = useState(false);
-  const [form, setForm] = useState({ name: user?.name || '', phone: user?.phone || '' });
+  const [form, setForm] = useState({
+    name: user?.name || '',
+    phone: user?.phone || '',
+    college: user?.college || '',
+    department: user?.department || '',
+  });
   const [saving, setSaving] = useState(false);
+  const [loadingApp, setLoadingApp] = useState(isInnovator);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+  useEffect(() => {
+    if (!isInnovator) {
+      setLoadingApp(false);
+      return;
+    }
+    let mounted = true;
+    (async () => {
+      try {
+        const [draft, revision, myApps] = await Promise.all([
+          applicationService.getDraft(),
+          applicationService.getPendingRevision(),
+          applicationService.getMyApplications().catch(() => []),
+        ]);
+        let source = revision || draft;
+        if (!source && myApps.length > 0) {
+          try {
+            source = await applicationService.getApplication(myApps[0].id);
+          } catch {
+            /* use user record only */
+          }
+        }
+        const appType =
+          source?.applicant_type === 'staff' || source?.applicant_type === 'student'
+            ? source.applicant_type
+            : null;
+        const college =
+          source?.school_college ||
+          (source?.department ? inferCollegeFromDepartment(source.department) : '') ||
+          user?.college ||
+          '';
+        if (mounted) {
+          setApplicantType(appType);
+          setForm({
+            name: user?.name || '',
+            phone: source?.phone_number || user?.phone || '',
+            college,
+            department: source?.department || user?.department || '',
+          });
+        }
+      } catch {
+        if (mounted) {
+          setForm({
+            name: user?.name || '',
+            phone: user?.phone || '',
+            college: user?.college || '',
+            department: user?.department || '',
+          });
+        }
+      } finally {
+        if (mounted) setLoadingApp(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [isInnovator, user?.id]);
+
   const handleEdit = () => {
-    setForm({ name: user?.name || '', phone: user?.phone || '' });
     setFeedback(null);
     setEditMode(true);
   };
 
+  const resetFormFromSource = async () => {
+    if (!isInnovator) {
+      setForm({
+        name: user?.name || '',
+        phone: user?.phone || '',
+        college: '',
+        department: '',
+      });
+      return;
+    }
+    try {
+      const [draft, revision] = await Promise.all([
+        applicationService.getDraft(),
+        applicationService.getPendingRevision(),
+      ]);
+      let source = revision || draft;
+      if (!source) {
+        const apps = await applicationService.getMyApplications().catch(() => []);
+        if (apps.length > 0) {
+          source = await applicationService.getApplication(apps[0].id).catch(() => null);
+        }
+      }
+      const college =
+        source?.school_college ||
+        (source?.department ? inferCollegeFromDepartment(source.department) : '') ||
+        user?.college ||
+        '';
+      if (source?.applicant_type === 'staff' || source?.applicant_type === 'student') {
+        setApplicantType(source.applicant_type);
+      }
+      setForm({
+        name: user?.name || '',
+        phone: source?.phone_number || user?.phone || '',
+        college,
+        department: source?.department || user?.department || '',
+      });
+    } catch {
+      setForm({
+        name: user?.name || '',
+        phone: user?.phone || '',
+        college: user?.college || '',
+        department: user?.department || '',
+      });
+    }
+  };
+
   const handleCancel = () => {
-    setForm({ name: user?.name || '', phone: user?.phone || '' });
+    void resetFormFromSource();
     setFeedback(null);
     setEditMode(false);
+  };
+
+  const handleCollegeChange = (college: string) => {
+    const depts = getDepartmentsForCollege(college);
+    setForm((f) => ({
+      ...f,
+      college,
+      department: depts.includes(f.department) ? f.department : '',
+    }));
   };
 
   const handleSave = async () => {
@@ -53,10 +170,20 @@ export function Profile() {
       setFeedback({ type: 'error', message: 'Full name cannot be empty.' });
       return;
     }
+    if (isInnovator && isStudentInnovator && (!form.college || !form.department)) {
+      setFeedback({ type: 'error', message: 'College and department are required.' });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
-      await userService.updateMe({ full_name: form.name.trim(), phone: form.phone.trim() || undefined });
+      await userService.updateMe({
+        full_name: form.name.trim(),
+        phone: form.phone.trim() || undefined,
+        ...(isInnovator
+          ? { college: form.college, department: form.department }
+          : {}),
+      });
       await refreshUser();
       setFeedback({ type: 'success', message: 'Profile updated successfully.' });
       setEditMode(false);
@@ -68,14 +195,15 @@ export function Profile() {
   };
 
   const initials = user?.name
-    ? user.name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase()
+    ? user.name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
     : '?';
+
+  const deptOptions = getDepartmentsForCollege(form.college);
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
       <h2 className="text-2xl font-bold text-foreground">Profile</h2>
 
-      {/* Header Card */}
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -115,7 +243,6 @@ export function Profile() {
         </div>
       </motion.div>
 
-      {/* Personal Information */}
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -124,80 +251,192 @@ export function Profile() {
       >
         <div className="flex items-center justify-between mb-5">
           <h3 className="font-semibold text-foreground">Personal Information</h3>
-          {!editMode && (
+          {!editMode && !loadingApp && (
             <button onClick={handleEdit} className="text-sm text-primary hover:underline font-medium">
               Edit
             </button>
           )}
         </div>
 
+        {isInnovator && (
+          <p className="text-sm text-muted-foreground mb-4 leading-relaxed">
+            {isStudentInnovator
+              ? 'Phone, college, and department are taken from your innovation application when available. Editing here also updates your saved application draft or revision.'
+              : 'Phone number is synced with your application. College and department are optional for staff innovators and update your draft when present.'}
+          </p>
+        )}
+
         {feedback && (
-          <div className={cn(
-            'flex items-center gap-2 px-4 py-3 rounded-lg text-sm mb-4',
-            feedback.type === 'success'
-              ? 'bg-green-500/10 text-green-700 dark:text-green-400 border border-green-500/20'
-              : 'bg-red-500/10 text-red-700 dark:text-red-400 border border-red-500/20'
-          )}>
-            {feedback.type === 'success'
-              ? <CheckCircle2 className="w-4 h-4 shrink-0" />
-              : <AlertCircle className="w-4 h-4 shrink-0" />}
+          <div
+            className={cn(
+              'flex items-center gap-2 px-4 py-3 rounded-lg text-sm mb-4',
+              feedback.type === 'success'
+                ? 'bg-green-500/10 text-green-700 dark:text-green-400 border border-green-500/20'
+                : 'bg-red-500/10 text-red-700 dark:text-red-400 border border-red-500/20'
+            )}
+          >
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
             {feedback.message}
           </div>
         )}
 
-        <div className="grid sm:grid-cols-2 gap-4">
-          {/* Editable: Full Name */}
-          <div>
-            <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
-              Full Name
-            </label>
-            <div className="relative">
-              <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <input
-                value={form.name}
-                onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-                disabled={!editMode}
-                className={cn(
-                  'w-full pl-9 pr-4 py-2.5 border border-border rounded-lg text-sm transition-colors',
-                  editMode
-                    ? 'bg-card focus:outline-none focus:ring-2 focus:ring-primary'
-                    : 'bg-secondary/50 text-foreground cursor-default'
-                )}
-              />
+        {loadingApp ? (
+          <p className="text-sm text-muted-foreground py-8 text-center">Loading profile details…</p>
+        ) : (
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
+                Full Name
+              </label>
+              <div className="relative">
+                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <input
+                  value={form.name}
+                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                  disabled={!editMode}
+                  className={cn(
+                    'w-full pl-9 pr-4 py-2.5 border border-border rounded-lg text-sm transition-colors',
+                    editMode
+                      ? 'bg-card focus:outline-none focus:ring-2 focus:ring-primary'
+                      : 'bg-secondary/50 text-foreground cursor-default'
+                  )}
+                />
+              </div>
             </div>
-          </div>
 
-          {/* Read-only: Email */}
-          <ReadOnlyField label="Email" value={user?.email} icon={Mail} />
-
-          {/* Editable: Phone */}
-          <div>
-            <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
-              Phone
-            </label>
-            <div className="relative">
-              <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <input
-                value={form.phone}
-                onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
-                disabled={!editMode}
-                placeholder={editMode ? 'Enter phone number' : undefined}
-                className={cn(
-                  'w-full pl-9 pr-4 py-2.5 border border-border rounded-lg text-sm transition-colors',
-                  editMode
-                    ? 'bg-card focus:outline-none focus:ring-2 focus:ring-primary'
-                    : 'bg-secondary/50 text-foreground cursor-default'
-                )}
-              />
+            <div>
+              <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
+                Email
+              </label>
+              <div className="flex items-center gap-2.5 px-4 py-2.5 bg-secondary/50 border border-border rounded-lg text-sm text-foreground">
+                <Mail className="w-4 h-4 text-muted-foreground shrink-0" />
+                <span>{user?.email}</span>
+              </div>
             </div>
+
+            <div>
+              <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
+                Phone
+              </label>
+              <div className="relative">
+                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <input
+                  value={form.phone}
+                  onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+                  disabled={!editMode}
+                  placeholder={editMode ? '+251 9XX XXX XXX' : undefined}
+                  className={cn(
+                    'w-full pl-9 pr-4 py-2.5 border border-border rounded-lg text-sm transition-colors',
+                    editMode
+                      ? 'bg-card focus:outline-none focus:ring-2 focus:ring-primary'
+                      : 'bg-secondary/50 text-foreground cursor-default'
+                  )}
+                />
+              </div>
+            </div>
+
+            {isInnovator && isStudentInnovator && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
+                    College
+                  </label>
+                  <div className="relative">
+                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+                    <select
+                      value={isAastuCollege(form.college) ? form.college : ''}
+                      disabled={!editMode}
+                      onChange={(e) => handleCollegeChange(e.target.value)}
+                      className={cn(
+                        'w-full pl-9 pr-4 py-2.5 border border-border rounded-lg text-sm appearance-none',
+                        editMode ? inputCls : 'bg-secondary/50 cursor-default'
+                      )}
+                    >
+                      <option value="">Select college…</option>
+                      {AASTU_COLLEGES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
+                    Department
+                  </label>
+                  <div className="relative">
+                    <GraduationCap className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+                    <select
+                      value={deptOptions.includes(form.department) ? form.department : ''}
+                      disabled={!editMode || !isAastuCollege(form.college)}
+                      onChange={(e) => setForm((f) => ({ ...f, department: e.target.value }))}
+                      className={cn(
+                        'w-full pl-9 pr-4 py-2.5 border border-border rounded-lg text-sm appearance-none',
+                        editMode ? inputCls : 'bg-secondary/50 cursor-default'
+                      )}
+                    >
+                      <option value="">
+                        {isAastuCollege(form.college) ? 'Select department…' : 'Select a college first'}
+                      </option>
+                      {deptOptions.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {isInnovator && applicantType === 'staff' && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
+                    School / College <span className="text-muted-foreground font-normal normal-case">(optional)</span>
+                  </label>
+                  <div className="relative">
+                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <input
+                      value={form.college}
+                      onChange={(e) => setForm((f) => ({ ...f, college: e.target.value }))}
+                      disabled={!editMode}
+                      placeholder="e.g. School of Engineering"
+                      className={cn(
+                        'w-full pl-9 pr-4 py-2.5 border border-border rounded-lg text-sm',
+                        editMode ? inputCls : 'bg-secondary/50 cursor-default'
+                      )}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">
+                    Department <span className="text-muted-foreground font-normal normal-case">(optional)</span>
+                  </label>
+                  <div className="relative">
+                    <GraduationCap className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <input
+                      value={form.department}
+                      onChange={(e) => setForm((f) => ({ ...f, department: e.target.value }))}
+                      disabled={!editMode}
+                      placeholder="e.g. Research & Innovation Office"
+                      className={cn(
+                        'w-full pl-9 pr-4 py-2.5 border border-border rounded-lg text-sm',
+                        editMode ? inputCls : 'bg-secondary/50 cursor-default'
+                      )}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
           </div>
-
-          {/* Read-only: College */}
-          <ReadOnlyField label="College" value={user?.college} icon={Building2} />
-
-          {/* Read-only: Department */}
-          <ReadOnlyField label="Department" value={user?.department} icon={GraduationCap} />
-        </div>
+        )}
 
         {editMode && (
           <div className="mt-5 flex justify-end gap-3">
