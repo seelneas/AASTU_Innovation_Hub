@@ -1,54 +1,200 @@
 const nodemailer = require('nodemailer');
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: process.env.SMTP_PORT,
-  secure: process.env.SMTP_PORT == 465, // true for 465, false for other ports
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
-  },
-});
+let primaryTransporter = null;
+let etherealTransporter = null;
+let etherealAccount = null;
+let smtpVerified = false;
+let smtpVerifyError = null;
+
+function isSmtpConfigured() {
+  return Boolean(
+    process.env.SMTP_HOST &&
+      process.env.SMTP_USER &&
+      process.env.SMTP_PASS &&
+      process.env.SMTP_PASS !== 'your-gmail-app-password'
+  );
+}
+
+function getSmtpPort() {
+  return parseInt(process.env.SMTP_PORT || '587', 10);
+}
+
+/** Gmail requires From to match the authenticated mailbox */
+function getFromAddress() {
+  const host = (process.env.SMTP_HOST || '').toLowerCase();
+  if (host.includes('gmail')) {
+    return process.env.SMTP_USER;
+  }
+  return process.env.EMAIL_FROM || process.env.SMTP_USER || 'noreply@localhost';
+}
+
+function createPrimaryTransporter() {
+  const port = getSmtpPort();
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port,
+    secure: port === 465,
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS,
+    },
+    ...(port === 587 ? { requireTLS: true } : {}),
+  });
+}
+
+function getPrimaryTransporter() {
+  if (!primaryTransporter && isSmtpConfigured()) {
+    primaryTransporter = createPrimaryTransporter();
+  }
+  return primaryTransporter;
+}
+
+async function getEtherealTransporter() {
+  if (etherealTransporter) return etherealTransporter;
+  etherealAccount = await nodemailer.createTestAccount();
+  etherealTransporter = nodemailer.createTransport({
+    host: 'smtp.ethereal.email',
+    port: 587,
+    secure: false,
+    auth: {
+      user: etherealAccount.user,
+      pass: etherealAccount.pass,
+    },
+  });
+  console.warn(
+    '[EMAIL] Primary SMTP failed — using Ethereal test mail for development.',
+    `Preview inbox: ${etherealAccount.web}`
+  );
+  return etherealTransporter;
+}
+
+function isDevelopment() {
+  return process.env.NODE_ENV !== 'production';
+}
+
+function allowEtherealFallback() {
+  return isDevelopment() && process.env.EMAIL_DEV_FALLBACK !== 'false';
+}
+
+function requireRealSmtp() {
+  return process.env.EMAIL_REQUIRE_REAL_SMTP === 'true';
+}
 
 /**
- * Send an email
- * @param {Object} options - Email options
- * @param {string} options.to - Recipient email
- * @param {string} options.subject - Email subject
- * @param {string} options.text - Plain text content
- * @param {string} options.html - HTML content
+ * Verify SMTP on server start (logs actionable errors).
+ */
+async function verifySmtpConnection() {
+  if (!isSmtpConfigured()) {
+    smtpVerifyError = new Error('SMTP_HOST, SMTP_USER, and SMTP_PASS are not set');
+    console.warn('[EMAIL] SMTP not configured.', smtpVerifyError.message);
+    if (allowEtherealFallback()) {
+      await getEtherealTransporter();
+      smtpVerified = true;
+      console.warn('[EMAIL] Development will use Ethereal when primary SMTP is unavailable.');
+    }
+    return false;
+  }
+
+  try {
+    const t = getPrimaryTransporter();
+    await t.verify();
+    smtpVerified = true;
+    smtpVerifyError = null;
+    console.log(`[EMAIL] SMTP ready (${process.env.SMTP_HOST}:${getSmtpPort()} as ${process.env.SMTP_USER})`);
+    return true;
+  } catch (err) {
+    smtpVerified = false;
+    smtpVerifyError = err;
+    console.error('[EMAIL] SMTP verification failed:', err.message);
+    if ((process.env.SMTP_HOST || '').includes('gmail')) {
+      console.error(
+        '[EMAIL] Gmail: enable 2-Step Verification, then create an App Password at',
+        'https://myaccount.google.com/apppasswords — set SMTP_PASS to that 16-character password (not your login password).'
+      );
+    }
+    if (allowEtherealFallback()) {
+      await getEtherealTransporter();
+      console.warn('[EMAIL] Development emails will use Ethereal until SMTP credentials are fixed.');
+    }
+    return false;
+  }
+}
+
+/**
+ * Send an email via primary SMTP, with optional Ethereal fallback in development.
  */
 const sendEmail = async (options) => {
   const mailOptions = {
-    from: `"AASTU Innovation Hub" <${process.env.EMAIL_FROM}>`,
+    from: `"AASTU Innovation Hub" <${getFromAddress()}>`,
     to: options.to,
     subject: options.subject,
     text: options.text,
     html: options.html,
   };
 
-  try {
-    const info = await transporter.sendMail(mailOptions);
-    console.log(`[EMAIL] Sent to ${options.to}: ${info.messageId}`);
-    return info;
-  } catch (error) {
-    console.error(`[EMAIL] Error sending to ${options.to}:`, error);
-    // In development, we might want to log it but not fail the whole request
-    // if SMTP is not configured yet.
-    if (process.env.NODE_ENV === 'development') {
-      console.log('--- DEVELOPMENT EMAIL LOG ---');
-      console.log(`To: ${options.to}`);
-      console.log(`Subject: ${options.subject}`);
-      console.log(`Content: ${options.text}`);
-      console.log('-----------------------------');
-    }
-    throw error;
+  const attempts = [];
+
+  if (isSmtpConfigured()) {
+    attempts.push({ name: 'primary', transporter: getPrimaryTransporter() });
   }
+
+  let lastError = null;
+
+  for (const { name, transporter } of attempts) {
+    if (!transporter) continue;
+    try {
+      const info = await transporter.sendMail(mailOptions);
+      console.log(`[EMAIL] Sent (${name}) to ${options.to}: ${info.messageId}`);
+      return {
+        channel: 'primary',
+        messageId: info.messageId,
+        previewUrl: null,
+        deliveredToInbox: true,
+      };
+    } catch (error) {
+      lastError = error;
+      console.error(`[EMAIL] ${name} send failed for ${options.to}:`, error.message);
+    }
+  }
+
+  if (allowEtherealFallback() && !requireRealSmtp()) {
+    try {
+      const t = await getEtherealTransporter();
+      const info = await t.sendMail(mailOptions);
+      const preview = nodemailer.getTestMessageUrl(info);
+      console.warn(`[EMAIL] NOT delivered to ${options.to} — Gmail SMTP failed; using dev-only Ethereal.`);
+      if (preview) {
+        console.warn(`[EMAIL] Dev preview (open to read OTP): ${preview}`);
+      }
+      return {
+        channel: 'ethereal',
+        messageId: info.messageId,
+        previewUrl: preview || null,
+        deliveredToInbox: false,
+      };
+    } catch (error) {
+      lastError = error;
+      console.error(`[EMAIL] Ethereal fallback failed:`, error.message);
+    }
+  } else if (requireRealSmtp() && lastError) {
+    console.error(
+      '[EMAIL] EMAIL_REQUIRE_REAL_SMTP=true — fix Gmail App Password in SMTP_PASS (see https://myaccount.google.com/apppasswords)'
+    );
+  }
+
+  if (isDevelopment()) {
+    console.log('--- DEVELOPMENT EMAIL LOG (not delivered) ---');
+    console.log(`To: ${options.to}`);
+    console.log(`Subject: ${options.subject}`);
+    console.log(`Content: ${options.text}`);
+    console.log('---------------------------------------------');
+  }
+
+  const err = lastError || new Error('Email could not be sent');
+  err.code = 'EMAIL_SEND_FAILED';
+  throw err;
 };
 
-/**
- * Send verification OTP email
- */
 const sendVerificationOTP = async (email, otp) => {
   await sendEmail({
     to: email,
@@ -69,9 +215,6 @@ const sendVerificationOTP = async (email, otp) => {
   });
 };
 
-/**
- * Send verification link email
- */
 const sendVerificationLink = async (email, token) => {
   const link = `${process.env.FRONTEND_URL}/verify-email/${token}`;
   await sendEmail({
@@ -95,9 +238,6 @@ const sendVerificationLink = async (email, token) => {
   });
 };
 
-/**
- * Send password reset OTP email
- */
 const sendPasswordResetOTP = async (email, otp) => {
   await sendEmail({
     to: email,
@@ -111,10 +251,9 @@ const sendPasswordResetOTP = async (email, otp) => {
           ${otp}
         </div>
         <div style="text-align: center; margin: 25px 0;">
-          <a href="${process.env.FRONTEND_URL}/reset-password?email=${email}" style="background-color: #d4af37; color: #1a237e; padding: 12px 20px; text-decoration: none; font-weight: bold; border-radius: 5px; display: inline-block;">Go to Reset Page</a>
+          <a href="${process.env.FRONTEND_URL}/reset-password?email=${encodeURIComponent(email)}" style="background-color: #d4af37; color: #1a237e; padding: 12px 20px; text-decoration: none; font-weight: bold; border-radius: 5px; display: inline-block;">Go to Reset Page</a>
         </div>
         <p>This code will expire in 15 minutes. If you did not request this, please ignore this email and your password will remain unchanged.</p>
-
         <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;" />
         <p style="font-size: 12px; color: #888; text-align: center;">&copy; 2026 AASTU Innovation & Incubation Center</p>
       </div>
@@ -122,9 +261,6 @@ const sendPasswordResetOTP = async (email, otp) => {
   });
 };
 
-/**
- * Send password reset email link (Fallback/Legacy)
- */
 const sendPasswordResetEmail = async (email, token) => {
   const link = `${process.env.FRONTEND_URL}/reset-password/${token}`;
   await sendEmail({
@@ -180,4 +316,6 @@ module.exports = {
   sendPasswordResetOTP,
   sendPasswordResetEmail,
   sendInvestorInvite,
+  verifySmtpConnection,
+  isSmtpConfigured,
 };
