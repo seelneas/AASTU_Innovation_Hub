@@ -146,7 +146,7 @@ export function InnovatorGuide() {
           <li>Request lab access, equipment, and materials through <strong>resource listings</strong> when enabled for your stage;</li>
           <li>Submit <strong>milestone updates</strong> for each evaluation period defined by the program;</li>
           <li>Receive rubric-based mentor feedback and scores;</li>
-          <li>Work toward a prototype that is ready for <strong>Demo Day / competition</strong>.</li>
+          <li>Work toward a prototype that is ready for <strong>competition</strong>.</li>
         </ul>
         <p>
           Browse optional <strong>advisors</strong> from the dashboard to connect with faculty or industry mentors

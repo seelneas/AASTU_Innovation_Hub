@@ -7,14 +7,13 @@ export interface EventItem {
   id: string;
   title: string;
   description: string | null;
-  event_type: 'training' | 'workshop' | 'demo_day' | 'competition' | 'other';
+  event_type: 'training' | 'workshop' | 'competition' | 'other';
   phase: 'prototyping' | 'incubation';
   date: string;
   location: string | null;
   organizer_id: string;
   organizer_name: string | null;
   max_attendees: number | null;
-  is_demo_day: boolean;
   rubric_id: string | null;
   rubric_name: string | null;
   registration_count: number;
@@ -55,17 +54,6 @@ export interface AttendanceRosterEntry {
   checked_in_at: string | null;
 }
 
-export interface DemoResult {
-  startup_id: string;
-  startup_name: string;
-  founder_name: string;
-  department: string;
-  rank: number | null;
-  total_score: number | null;
-  judge_notes: string | null;
-  is_winner: boolean;
-}
-
 export interface CreateEventPayload {
   title: string;
   description?: string;
@@ -74,19 +62,10 @@ export interface CreateEventPayload {
   date: string;
   location?: string;
   max_attendees?: number;
-  is_demo_day?: boolean;
   rubric_id?: string;
   audience_mode?: EventAudienceMode;
   pipeline_stages?: number[];
   requires_bus?: boolean;
-}
-
-export interface DemoResultPayload {
-  startup_id: string;
-  rank?: number;
-  total_score?: number;
-  judge_notes?: string;
-  is_winner: boolean;
 }
 
 export interface RegisterEventPayload {
@@ -135,8 +114,3 @@ export const getAttendanceRoster = (id: string): Promise<{ data: { event: EventI
 export const updateAttendance = (id: string, records: AttendanceUpdateRecord[]): Promise<{ success: boolean }> =>
   api.patch(`/events/${id}/attendance`, { records }).then(r => r.data);
 
-export const submitDemoResults = (id: string, results: DemoResultPayload[]): Promise<{ success: boolean; winners_count: number }> =>
-  api.patch(`/events/${id}/demo-results`, { results }).then(r => r.data);
-
-export const getDemoResults = (id: string): Promise<{ data: DemoResult[] }> =>
-  api.get(`/events/${id}/demo-results`).then(r => r.data);

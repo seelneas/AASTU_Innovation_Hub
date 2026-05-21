@@ -14,7 +14,5 @@ router.post('/:id/acknowledge', ctrl.acknowledgeEvent);
 router.get('/:id', ctrl.getEvent);
 router.post('/:id/register', ctrl.registerForEvent);
 router.delete('/:id/register', ctrl.cancelRegistration);
-router.patch('/:id/demo-results', roleGuard(['CRD']), ctrl.submitDemoResults);
-router.get('/:id/demo-results', ctrl.getDemoResults);
 
 module.exports = router;

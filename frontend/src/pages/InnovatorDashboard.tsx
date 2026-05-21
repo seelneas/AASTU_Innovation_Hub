@@ -836,12 +836,12 @@ function EventsView({ pipelineStage }: { pipelineStage: number | null }) {
       <div key={ev.id} className="bg-card border border-border rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center gap-5">
         <div className={cn(
           'w-14 h-14 rounded-xl flex flex-col items-center justify-center shrink-0',
-          mandatory ? 'bg-amber-100' : ev.is_demo_day ? 'bg-amber-100' : 'bg-primary/10'
+          mandatory ? 'bg-amber-100' : 'bg-primary/10'
         )}>
           <span className="text-[10px] font-black uppercase text-muted-foreground">
             {new Date(ev.date).toLocaleString('default', { month: 'short' })}
           </span>
-          <span className={cn('text-xl font-black', mandatory || ev.is_demo_day ? 'text-amber-600' : 'text-primary')}>
+          <span className={cn('text-xl font-black', mandatory ? 'text-amber-600' : 'text-primary')}>
             {new Date(ev.date).getDate()}
           </span>
         </div>
@@ -851,10 +851,7 @@ function EventsView({ pipelineStage }: { pipelineStage: number | null }) {
             {mandatory && (
               <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase bg-amber-100 text-amber-800">Required</span>
             )}
-            <span className={cn(
-              'text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest',
-              ev.is_demo_day ? 'bg-amber-100 text-amber-700' : 'bg-secondary text-secondary-foreground'
-            )}>{ev.event_type.replace('_', ' ')}</span>
+            <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest bg-secondary text-secondary-foreground">{ev.event_type.replace('_', ' ')}</span>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
             {new Date(ev.date).toLocaleString()} {ev.location ? `· ${ev.location}` : ''}
@@ -1814,8 +1811,8 @@ function resolveJourneyConfig({
   if (approvedApp && pipelineStage === 3) {
     return {
       phaseKey: 'competition', phaseLabel: 'Competition',
-      title: 'Your Prototype is Ready — Register for Demo Day',
-      description: 'You have completed the Prototyping phase. Register for open Demo Day competitions. Winners are selected by the panel and advance directly to the Incubation phase with grant funding.',
+      title: 'Your Prototype is Ready — Register for Competition',
+      description: 'You have completed the Prototyping phase. Register for open competitions. Winners are selected by the panel and advance directly to the Incubation phase with grant funding.',
       actions: [
         { label: 'View Open Competitions', href: '/dashboard/innovator?tab=competitions', icon: Trophy, isPrimary: true },
         { label: 'View Startup Dashboard', href: '/dashboard/innovator?tab=startup', icon: Building2 },
@@ -1832,7 +1829,7 @@ function resolveJourneyConfig({
         { label: 'Submit Milestone & Report', href: '/dashboard/innovator?tab=startup', icon: FlaskConical, isPrimary: true },
         { label: 'Request Resources', href: '/dashboard/innovator?tab=resources', icon: Package },
       ],
-      whatComesNext: 'Competition — Demo Day registration once your prototype is ready.',
+      whatComesNext: 'Competition — register once your prototype is ready.',
     };
   }
   if (approvedApp) {
@@ -2382,7 +2379,7 @@ function buildMilestones(app: ApplicationSummary, stage: number) {
       info: stage >= 3 ? 'Completed' : stage === 2 ? 'In Progress' : 'Upcoming',
     },
     {
-      label: 'Demo Day / Competition',
+      label: 'Competition',
       done: ['competition_ready', 'competition_winner'].includes(app.pipeline_status ?? '') || stage > 3,
       info: stage > 3 || ['competition_winner'].includes(app.pipeline_status ?? '') ? 'Completed' : stage >= 3 ? 'In Progress' : 'Upcoming',
     },

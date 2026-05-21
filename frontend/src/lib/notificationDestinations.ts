@@ -153,10 +153,10 @@ function resolveActionLabel(
     return 'Advance startup in pipeline';
   }
   if (text.includes('graduated') || text.includes('congratulations')) return 'View startup profile';
-  if (text.includes('advanced to incubation') || text.includes('demo day winner')) {
+  if (text.includes('advanced to incubation') || text.includes('competition winner')) {
     return 'Open incubation workspace';
   }
-  if (text.includes('competition') || text.includes('demo day') || text.includes('select winners')) {
+  if (text.includes('competition') || text.includes('select winners')) {
     return r === 'coordinator' || r === 'crd' ? 'Manage competition' : 'View competitions';
   }
   if (text.includes('registered for competition')) return 'View competition registration';
@@ -251,7 +251,7 @@ export function resolveNotificationDestination(
     if (text.includes('evaluation period') || text.includes('evaluation')) {
       return '/dashboard/coordinator?tab=evaluations';
     }
-    if (text.includes('competition') || text.includes('demo day') || text.includes('winner')) {
+    if (text.includes('competition') || text.includes('winner')) {
       return '/dashboard/coordinator?tab=competitions';
     }
     if (text.includes('grant')) return '/dashboard/coordinator?tab=grants';
@@ -301,7 +301,7 @@ export function resolveNotificationDestination(
     ) {
       return '/dashboard/innovator?tab=incubation';
     }
-    if (text.includes('competition') || text.includes('demo day')) {
+    if (text.includes('competition')) {
       return '/dashboard/innovator?tab=competitions';
     }
     if (text.includes('resource')) return '/dashboard/innovator?tab=resources';

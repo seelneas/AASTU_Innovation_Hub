@@ -123,7 +123,7 @@ function resolveNotificationLink({ link, title = '', message = '', role = '' }) 
     if (text.includes('evaluation period') || text.includes('evaluation')) {
       return '/dashboard/coordinator?tab=evaluations';
     }
-    if (text.includes('competition') || text.includes('demo day') || text.includes('winner')) {
+    if (text.includes('competition') || text.includes('winner')) {
       return '/dashboard/coordinator?tab=competitions';
     }
     if (text.includes('grant')) {
@@ -192,7 +192,7 @@ function resolveNotificationLink({ link, title = '', message = '', role = '' }) 
     ) {
       return '/dashboard/innovator?tab=incubation';
     }
-    if (text.includes('competition') || text.includes('demo day') || text.includes('registered for')) {
+    if (text.includes('competition') || text.includes('registered for')) {
       return '/dashboard/innovator?tab=competitions';
     }
     if (text.includes('resource')) {
