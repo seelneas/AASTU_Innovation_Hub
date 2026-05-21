@@ -75,7 +75,7 @@ const processEvaluationReminders = async () => {
         m.mentor_id, 'warning',
         `Evaluation Due in 3 Days: "${period.label}"`,
         `The evaluation period "${period.label}" closes in 3 days. Please submit your rubric assessments before the deadline.`,
-        '/dashboard/mentor?tab=evaluations'
+        '/dashboard/mentor?tab=startups'
       );
     }
 
@@ -103,7 +103,7 @@ const processEvaluationReminders = async () => {
         m.mentor_id, 'error',
         `Evaluation Due TOMORROW: "${period.label}"`,
         `Urgent: The evaluation period "${period.label}" closes tomorrow. Submit your rubric assessments now to avoid being marked non-compliant.`,
-        '/dashboard/mentor?tab=evaluations'
+        '/dashboard/mentor?tab=startups'
       );
     }
 
@@ -131,7 +131,7 @@ const processEvaluationReminders = async () => {
         s.user_id, 'warning',
         `Progress Report Due in 5 Days: "${period.label}"`,
         `The evaluation period "${period.label}" closes in 5 days. Please submit your progress report so your mentor can complete their evaluation.`,
-        '/dashboard/innovator?tab=evaluations'
+        '/dashboard/innovator?tab=startup'
       );
     }
 

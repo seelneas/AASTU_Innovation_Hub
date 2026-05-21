@@ -633,7 +633,7 @@ exports.assignAdvisor = async (req, res) => {
       advisor_id, 'info',
       'New Startup Assigned',
       `You have been assigned to advise "${startup.name}". Please review the project details.`,
-      '/dashboard/advisor'
+      '/dashboard/advisor?tab=startups'
     );
 
     res.json({ success: true, data: startup });
@@ -916,7 +916,7 @@ exports.reassignMentor = async (req, res) => {
         mentor_id, 'info',
         'Application Assigned to You',
         `You have been assigned to review "${project_title}".`,
-        '/dashboard/mentor'
+        '/dashboard/mentor?tab=assessments'
       );
       await createNotificationInternal(
         user_id, 'info',

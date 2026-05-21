@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { resolveNotificationLink } = require('../utils/notificationLinks');
 
 /**
  * Get notifications for the current user
@@ -24,6 +25,17 @@ exports.getNotifications = async (req, res) => {
     params.push(parseInt(limit), parseInt(offset));
 
     const result = await db.query(query, params);
+    const userRole = req.user.role;
+
+    const data = result.rows.map((row) => ({
+      ...row,
+      link: resolveNotificationLink({
+        link: row.link,
+        title: row.title,
+        message: row.message,
+        role: userRole,
+      }),
+    }));
 
     // Get unread count
     const countResult = await db.query(
@@ -33,7 +45,7 @@ exports.getNotifications = async (req, res) => {
 
     res.json({
       success: true,
-      data: result.rows,
+      data,
       unread_count: parseInt(countResult.rows[0].count)
     });
   } catch (error) {
@@ -135,10 +147,14 @@ exports.createNotification = async (req, res) => {
  */
 exports.createNotificationInternal = async (userId, type, title, message, link = null) => {
   try {
+    const roleRow = await db.query('SELECT role FROM users WHERE id = $1', [userId]);
+    const role = roleRow.rows[0]?.role;
+    const resolvedLink = resolveNotificationLink({ link, title, message, role });
+
     await db.query(
       `INSERT INTO notifications (user_id, type, title, message, link)
        VALUES ($1, $2, $3, $4, $5)`,
-      [userId, type, title, message, link]
+      [userId, type, title, message, resolvedLink]
     );
   } catch (error) {
     console.error('Internal notification creation error:', error);

@@ -3,6 +3,19 @@ const path = require('path');
 const fs = require('fs');
 const PDFDocument = require('pdfkit');
 const { createNotificationInternal } = require('./notificationController');
+const { mentorWorkspaceLink } = require('../utils/mentorNotificationLinks');
+const { resolveUploadPath, fileExistsOnDisk, BACKEND_ROOT } = require('../utils/uploadPaths');
+
+function proposalPdfMissingResponse(res) {
+  return res.status(400).json({
+    success: false,
+    error: {
+      code: 'PDF_FILE_MISSING',
+      message:
+        'The proposal PDF file is missing on the server (it may have been removed or never uploaded on this machine). Please upload your proposal PDF again, then sign and submit.',
+    },
+  });
+}
 
 // ── PDF generation helpers ────────────────────────────────────────────────────
 
@@ -373,7 +386,7 @@ exports.uploadAgreementPdf = async (req, res) => {
       [startupId]
     );
     if (existing.rows[0]?.pdf_file_path) {
-      const oldPath = path.join(__dirname, '../../', existing.rows[0].pdf_file_path);
+      const oldPath = resolveUploadPath(existing.rows[0].pdf_file_path);
       if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
     }
 
@@ -422,8 +435,8 @@ exports.getAgreementPdf = async (req, res) => {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No agreement letter PDF has been generated yet.' } });
     }
 
-    const filePath = path.join(__dirname, '../../', row.rows[0].pdf_file_path);
-    if (!fs.existsSync(filePath)) {
+    const filePath = resolveUploadPath(row.rows[0].pdf_file_path);
+    if (!filePath || !fs.existsSync(filePath)) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'PDF file not found on server.' } });
     }
 
@@ -501,13 +514,24 @@ exports.uploadProposalPdf = async (req, res) => {
       const originalSignedPath = existing.rows[0].original_signed_pdf_file_path;
       // Never delete the originally-signed PDF — it's the immutable sign-off record.
       if (oldPdfPath !== originalSignedPath) {
-        const absOldPath = path.join(__dirname, '../../', oldPdfPath);
+        const absOldPath = resolveUploadPath(oldPdfPath);
         if (fs.existsSync(absOldPath)) fs.unlinkSync(absOldPath);
       }
     }
 
     const newVersion = existing.rows.length > 0 ? (existing.rows[0].pdf_version || 1) + 1 : 1;
     const relativePath = `uploads/proposals/${req.file.filename}`;
+    const absNewPath = resolveUploadPath(relativePath);
+    if (!absNewPath || !fs.existsSync(absNewPath)) {
+      return res.status(500).json({
+        success: false,
+        error: {
+          code: 'UPLOAD_FAILED',
+          message:
+            'The PDF could not be saved on the server. Please try uploading again. If this persists, restart the backend after confirming uploads/proposals exists.',
+        },
+      });
+    }
 
     const result = await db.query(
       `INSERT INTO incubation_documents (startup_id, doc_type, form_data, pdf_file_path, pdf_original_name, pdf_version, status)
@@ -552,15 +576,27 @@ exports.getProposalPdf = async (req, res) => {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No proposal PDF uploaded yet.' } });
     }
 
-    const filePath = path.join(__dirname, '../../', row.rows[0].pdf_file_path);
-    if (!fs.existsSync(filePath)) {
+    const filePath = resolveUploadPath(row.rows[0].pdf_file_path);
+    if (!filePath || !fs.existsSync(filePath)) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'PDF file not found on server.' } });
     }
 
     const originalName = row.rows[0].pdf_original_name || 'proposal.pdf';
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${originalName}"`);
-    fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', (err) => {
+      console.error('Proposal PDF stream error:', err.message);
+      if (!res.headersSent) {
+        res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'PDF file not found on server.' },
+        });
+      } else {
+        res.end();
+      }
+    });
+    stream.pipe(res);
   } catch (err) {
     console.error('Get proposal PDF error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to serve PDF.' } });
@@ -595,6 +631,10 @@ exports.submitProposalToAdvisor = async (req, res) => {
 
     if (docRow.rows.length === 0 || !docRow.rows[0].pdf_file_path) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Upload a proposal PDF before submitting.' } });
+    }
+
+    if (!fileExistsOnDisk(docRow.rows[0].pdf_file_path)) {
+      return proposalPdfMissingResponse(res);
     }
 
     if (!docRow.rows[0].innovator_signed) {
@@ -729,6 +769,9 @@ exports.submitDocument = async (req, res) => {
       if (!doc.pdf_file_path) {
         return res.status(400).json({ success: false, error: { code: 'PDF_REQUIRED', message: 'Upload a proposal PDF before submission.' } });
       }
+      if (!fileExistsOnDisk(doc.pdf_file_path)) {
+        return proposalPdfMissingResponse(res);
+      }
       if (!doc.innovator_signed) {
         return res.status(400).json({ success: false, error: { code: 'SIGNATURE_REQUIRED', message: 'You must sign the proposal before it can be submitted.' } });
       }
@@ -778,9 +821,9 @@ exports.submitDocument = async (req, res) => {
       const docLabel = { detailed_proposal: 'Detailed Proposal', agreement_letter: 'Agreement Letter', budget_list: 'Budget List' }[docType];
       await createNotificationInternal(
         mentorRow.rows[0].mentor_id, 'info',
-        'Document Submitted for Review',
-        `"${startup.name}" has submitted their ${docLabel} for mentor review.`,
-        '/dashboard/mentor?tab=documents'
+        `Document review — ${startup.name}`,
+        `${startup.name} submitted ${docLabel} for review. Open Documents to approve or request changes.`,
+        mentorWorkspaceLink(startupId, 'documents')
       );
     }
 
@@ -875,7 +918,7 @@ exports.signDocument = async (req, res) => {
           updatedDoc.mentor_id, 'info',
           `Agreement Letter Signed by ${signerLabel}`,
           `The ${signerLabel} has signed the Agreement Letter for "${startup.name}".`,
-          '/dashboard/mentor?tab=documents'
+          mentorWorkspaceLink(startupId, 'documents')
         );
       }
 
@@ -919,7 +962,7 @@ exports.signDocument = async (req, res) => {
             fd.mentor_id, 'success',
             'Agreement Letter Fully Executed',
             `The Agreement Letter for "${startup.name}" has been signed by all parties (Innovator, Advisor, VP, and UIL Directorate). You may now issue the Award Letter.`,
-            '/dashboard/mentor?tab=award-letters'
+            mentorWorkspaceLink(startupId, 'award-letters')
           );
         }
 
@@ -941,7 +984,8 @@ exports.signDocument = async (req, res) => {
           );
           const filename = `${Date.now()}-agreement-${startupId}.pdf`;
           const relPath = `uploads/agreements/${filename}`;
-          const absPath = path.join(__dirname, '../../', relPath);
+          const absPath = resolveUploadPath(relPath);
+          fs.mkdirSync(path.dirname(absPath), { recursive: true });
           fs.writeFileSync(absPath, pdfBuf);
           const safeName = `agreement_letter_${startup.name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
           await db.query(
@@ -963,7 +1007,7 @@ exports.signDocument = async (req, res) => {
           updatedDoc.mentor_id, 'info',
           'Detailed Proposal Submitted for Review',
           `"${startup.name}"'s Detailed Proposal has been approved by the advisor and submitted for your review.`,
-          '/dashboard/mentor?tab=documents'
+          mentorWorkspaceLink(startupId, 'documents')
         );
       }
       await createNotificationInternal(
@@ -1010,7 +1054,7 @@ async function checkAndAdvanceStartup(startupId, startupName, startupUserId) {
       coordRow.rows[0].id, 'info',
       'Startup Ready for Graduation',
       `"${startupName}" has had all 3 incubation documents approved and is ready to be graduated. Review and advance them from the Pipeline tab.`,
-      '/dashboard/coordinator?tab=incubation'
+      '/dashboard/coordinator?tab=pipeline'
     );
   }
 }
@@ -1558,7 +1602,8 @@ exports.issueAwardLetter = async (req, res) => {
     const pdfBuf = await generateAwardLetterPdfBuffer(form_data || {}, startup.name);
     const filename = `${Date.now()}-award-${startupId}.pdf`;
     const relPath = `uploads/award-letters/${filename}`;
-    const absPath = path.join(__dirname, '../../', relPath);
+    const absPath = resolveUploadPath(relPath);
+    fs.mkdirSync(path.dirname(absPath), { recursive: true });
     fs.writeFileSync(absPath, pdfBuf);
     const safeName = `award_letter_${startup.name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
 
@@ -1692,13 +1737,25 @@ exports.getAwardLetterPdf = async (req, res) => {
     if (row.rows.length === 0 || !row.rows[0].pdf_file_path) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No award letter PDF available.' } });
     }
-    const filePath = path.join(__dirname, '../../', row.rows[0].pdf_file_path);
-    if (!fs.existsSync(filePath)) {
+    const filePath = resolveUploadPath(row.rows[0].pdf_file_path);
+    if (!filePath || !fs.existsSync(filePath)) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'PDF file not found on server.' } });
     }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="award_letter.pdf"`);
-    fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', (err) => {
+      console.error('Award letter PDF stream error:', err.message);
+      if (!res.headersSent) {
+        res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'PDF file not found on server.' },
+        });
+      } else {
+        res.end();
+      }
+    });
+    stream.pipe(res);
   } catch (err) {
     console.error('Get award letter PDF error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to serve award letter PDF.' } });

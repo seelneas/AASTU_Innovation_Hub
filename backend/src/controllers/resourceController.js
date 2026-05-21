@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { createNotificationInternal } = require('./notificationController');
+const { mentorWorkspaceLink } = require('../utils/mentorNotificationLinks');
 
 /**
  * GET /api/v1/resources/requests
@@ -80,11 +81,12 @@ exports.createRequest = async (req, res) => {
     // Notify the assigned mentor
     if (mentorId) {
       const startupResult = await db.query('SELECT name FROM startups WHERE id = $1', [startup_id]);
+      const startupName = startupResult.rows[0]?.name || 'your startup';
       await createNotificationInternal(
         mentorId, 'info',
-        'New Resource Request',
-        `A resource request "${title}" has been submitted for "${startupResult.rows[0]?.name}". Please review and respond.`,
-        '/dashboard/mentor'
+        `Resource request — ${startupName}`,
+        `"${title}" needs your review. Open ${startupName} → Resources to approve, reject, or request changes.`,
+        mentorWorkspaceLink(startup_id, 'resources')
       );
     }
 
@@ -205,11 +207,13 @@ exports.resubmitRequest = async (req, res) => {
     const updated = result.rows[0];
 
     if (updated.mentor_id) {
+      const startupRow = await db.query('SELECT name FROM startups WHERE id = $1', [updated.startup_id]);
+      const startupName = startupRow.rows[0]?.name || 'your startup';
       await createNotificationInternal(
         updated.mentor_id, 'info',
-        'Resource Request Resubmitted',
-        `"${updated.title}" has been revised and resubmitted for your review (revision #${updated.revision_count}).`,
-        '/dashboard/mentor?tab=resources'
+        `Resource resubmitted — ${startupName}`,
+        `"${updated.title}" (revision #${updated.revision_count}) was updated. Review it under ${startupName} → Resources.`,
+        mentorWorkspaceLink(updated.startup_id, 'resources')
       );
     }
 

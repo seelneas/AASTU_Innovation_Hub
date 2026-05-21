@@ -68,7 +68,7 @@ const processInnovatorDeadlines = async () => {
         d.user_id, 'warning',
         'Application Window Closes in 3 Days',
         `The application window closes in 3 days. You have a draft application ("${d.project_title}") — submit it before the deadline.`,
-        '/dashboard/innovator'
+        '/dashboard/innovator/apply'
       );
     }
 
@@ -96,7 +96,7 @@ const processInnovatorDeadlines = async () => {
         s.user_id, 'warning',
         `Progress Report Due in 3 Days: "${period.label}"`,
         `The evaluation period "${period.label}" closes in 3 days. Submit your progress report so your mentor can complete their assessment.`,
-        '/dashboard/innovator?tab=evaluations'
+        '/dashboard/innovator?tab=startup'
       );
     }
 
@@ -124,7 +124,7 @@ const processInnovatorDeadlines = async () => {
         s.user_id, 'error',
         `Progress Report Due TOMORROW: "${period.label}"`,
         `Urgent: The evaluation period "${period.label}" closes tomorrow and you have not submitted a progress report. Submit now to avoid being unreviewed.`,
-        '/dashboard/innovator?tab=evaluations'
+        '/dashboard/innovator?tab=startup'
       );
     }
 
