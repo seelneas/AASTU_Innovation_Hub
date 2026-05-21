@@ -1,4 +1,6 @@
 const { body } = require('express-validator');
+const { PASSWORD_REGEX, PASSWORD_MESSAGE } = require('./passwordPolicy');
+const { ALLOWED_EMAIL_MESSAGE, isAllowedInstitutionalEmail } = require('./emailPolicy');
 
 exports.registerValidator = [
   body('full_name')
@@ -6,31 +8,23 @@ exports.registerValidator = [
     .notEmpty().withMessage('Full name is required')
     .isLength({ min: 3, max: 100 }).withMessage('Full name must be 3-100 characters')
     .matches(/^[a-zA-Z\s]+$/).withMessage('Letters and spaces only'),
-  
-  body('college')
-    .trim()
-    .notEmpty().withMessage('School / College is required'),
-  
+
   body('email')
     .trim()
     .notEmpty().withMessage('Email is required')
     .isEmail().withMessage('Invalid email format')
-    .normalizeEmail(),
-  
+    .normalizeEmail()
+    .custom((value) => {
+      if (!isAllowedInstitutionalEmail(value)) {
+        throw new Error(ALLOWED_EMAIL_MESSAGE);
+      }
+      return true;
+    }),
+
   body('password')
     .notEmpty().withMessage('Password is required')
-    .isLength({ min: 8 }).withMessage('Minimum 8 characters')
-    .matches(/[A-Z]/).withMessage('Must contain one uppercase letter')
-    .matches(/[a-z]/).withMessage('Must contain one lowercase letter')
-    .matches(/\d/).withMessage('Must contain one number'),
-  
-  body('department')
-    .trim()
-    .notEmpty().withMessage('Department is required')
-    .isIn(['Software Engineering', 'Electro Mechanical', 'Electrical Engineering', 'Mechanical Engineering', 'Chemical Engineering', 'Environmental Engineering', 'Civil Engineering', 'Architecture', 'Mining Engineering', 'Biotechnology', 'Food Science', 'Geology', 'Others'])
-    .withMessage('Invalid department'),
-  
-  
+    .matches(PASSWORD_REGEX).withMessage(PASSWORD_MESSAGE),
+
   body('phone')
     .trim()
     .notEmpty().withMessage('Phone number is required')
