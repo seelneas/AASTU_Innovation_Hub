@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { Link } from "react-router-dom";
+import { useTheme } from "next-themes";
 
 const WORDS = ["START", "YOUR", "IDEA", "HERE", "AASTU"];
 
+const BIRD_GOLD = 0xb08b32;
+const BIRD_GOLD_DARK = 0x7a6124;
+
 export default function Hero() {
+  const { resolvedTheme } = useTheme();
+  const isLight = resolvedTheme === "light";
   const [currentWordIndex, setCurrentWordIndex] = useState(0);
   const [showContent, setShowContent] = useState(false);
   const subtitleRef = useRef<HTMLParagraphElement>(null);
@@ -45,18 +51,22 @@ export default function Hero() {
     };
   }, []);
 
-  // Vanta birds effect (loaded dynamically to avoid import crashes)
+  // Vanta birds — white canvas in light mode, dark in dark mode
   useEffect(() => {
     let cancelled = false;
 
     async function initVanta() {
+      if (vantaEffect.current) {
+        vantaEffect.current.destroy();
+        vantaEffect.current = null;
+      }
+
       try {
         const THREE = await import("three");
         const BIRDS = (await import("vanta/dist/vanta.birds.min")).default;
 
         if (cancelled || !vantaRef.current) return;
 
-        // Vanta sometimes needs THREE globally
         (window as any).THREE = THREE;
 
         vantaEffect.current = BIRDS({
@@ -69,9 +79,9 @@ export default function Hero() {
           minWidth: 200.0,
           scale: 1.0,
           scaleMobile: 1.0,
-          backgroundColor: 0x000a14,
-          color1: 0xb08b32,
-          color2: 0x7a6124,
+          backgroundColor: isLight ? 0xffffff : 0x000a14,
+          color1: BIRD_GOLD,
+          color2: BIRD_GOLD_DARK,
           quantity: 5.0,
           birdSize: 1.5,
           wingSpan: 30.0,
@@ -94,12 +104,12 @@ export default function Hero() {
         vantaEffect.current = null;
       }
     };
-  }, []);
+  }, [isLight]);
 
   const currentWord = WORDS[currentWordIndex];
 
   return (
-    <section className="relative w-full min-h-screen flex items-center justify-center overflow-hidden">
+    <section id="hero" className="relative w-full min-h-screen flex items-center justify-center overflow-hidden scroll-mt-0">
       {/* Vanta target + CSS fallback background */}
       <div
         ref={vantaRef}
@@ -107,7 +117,9 @@ export default function Hero() {
         style={{
           width: "100vw",
           height: "100vh",
-          background: "linear-gradient(135deg, hsl(212 100% 8%) 0%, hsl(210 100% 14%) 50%, hsl(212 100% 8%) 100%)",
+          background: isLight
+            ? "linear-gradient(135deg, #ffffff 0%, #f8fafc 50%, #ffffff 100%)"
+            : "linear-gradient(135deg, hsl(212 100% 8%) 0%, hsl(210 100% 14%) 50%, hsl(212 100% 8%) 100%)",
         }}
       />
 

@@ -72,7 +72,7 @@ export default function FeaturedProjects() {
     <section
       id="projects"
       ref={sectionRef}
-      className="bg-card py-24 lg:py-32 px-6 lg:px-12"
+      className="bg-card py-24 lg:py-32 px-6 lg:px-12 scroll-mt-[88px]"
     >
       <div className="max-w-7xl mx-auto">
         <div

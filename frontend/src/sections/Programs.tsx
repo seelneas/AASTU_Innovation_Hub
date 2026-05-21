@@ -92,7 +92,7 @@ export default function Programs() {
     <section
       id="programs"
       ref={sectionRef}
-      className="bg-background py-24 lg:py-32 px-6 lg:px-12"
+      className="bg-background py-24 lg:py-32 px-6 lg:px-12 scroll-mt-[88px]"
     >
       <div className="max-w-7xl mx-auto">
         <div className="programs-header mb-16">

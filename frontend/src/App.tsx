@@ -17,6 +17,7 @@ import { UILDashboard } from '@/pages/UILDashboard';
 import { VPDashboard } from '@/pages/VPDashboard';
 import { PresidentDashboard } from '@/pages/PresidentDashboard';
 import { ApplyAsInvestor } from '@/pages/ApplyAsInvestor';
+import { InvestorsPage } from '@/pages/InvestorsPage';
 import { InvestorDashboard } from '@/pages/InvestorDashboard';
 import { Profile } from '@/pages/Profile';
 import { Settings } from '@/pages/Settings';
@@ -26,6 +27,9 @@ import { VerifyOTP } from '@/pages/VerifyOTP';
 import { ForceChangePassword } from '@/pages/ForceChangePassword';
 import { InnovatorWelcome } from '@/pages/InnovatorWelcome';
 import { RegisterAdvisor } from '@/pages/RegisterAdvisor';
+import { TermsOfService } from '@/pages/legal/TermsOfService';
+import { ProfitShareAgreement } from '@/pages/legal/ProfitShareAgreement';
+import { InnovatorGuide } from '@/pages/guide/InnovatorGuide';
 import { BrowseAdvisors } from '@/pages/BrowseAdvisors';
 import { AdvisorProfile } from '@/pages/AdvisorProfile';
 import { ToastProvider } from '@/context/ToastContext';
@@ -123,7 +127,11 @@ function AppRoutes() {
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/reset-password/:token" element={<ResetPassword />} />
         <Route path="/register-advisor" element={<RegisterAdvisor />} />
+        <Route path="/investors" element={<InvestorsPage />} />
         <Route path="/apply-as-investor" element={<ApplyAsInvestor />} />
+        <Route path="/legal/terms-of-service" element={<TermsOfService />} />
+        <Route path="/legal/profit-share-agreement" element={<ProfitShareAgreement />} />
+        <Route path="/guide/innovator" element={<InnovatorGuide />} />
 
         <Route path="/unauthorized" element={<Unauthorized />} />
         <Route path="/change-password" element={<ProtectedRoute><ForceChangePassword /></ProtectedRoute>} />

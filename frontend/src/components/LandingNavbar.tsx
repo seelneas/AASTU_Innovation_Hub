@@ -1,12 +1,16 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Menu, X } from "lucide-react";
+import { ThemeToggleButton } from "@/components/ThemeToggleButton";
+import { cn } from "@/lib/utils";
 
 export default function LandingNavbar() {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const isLanding = location.pathname === "/";
+  const isInvestors = location.pathname === "/investors";
+  const transparentNav = isLanding || isInvestors;
 
   useEffect(() => {
     const handleScroll = () => {
@@ -27,7 +31,7 @@ export default function LandingNavbar() {
   return (
     <>
       <nav
-        className={`fixed top-0 left-0 right-0 z-[100] h-[72px] flex items-center justify-between px-6 lg:px-12 transition-all duration-300 ${scrolled || !isLanding
+        className={`fixed top-0 left-0 right-0 z-[100] h-[72px] flex items-center justify-between px-6 lg:px-12 transition-all duration-300 ${scrolled || !transparentNav
             ? "bg-background/90 backdrop-blur-[12px] border-b border-border-subtle"
             : "bg-transparent"
           }`}
@@ -65,18 +69,37 @@ export default function LandingNavbar() {
             </>
           ) : (
             <Link
-              to="/projects"
+              to="/"
               className="text-muted-foreground text-sm hover:text-foreground transition-colors"
             >
-              Explore Projects
+              Home
             </Link>
           )}
           <Link
-            to="/apply-as-investor"
-            className="text-muted-foreground text-sm hover:text-foreground transition-colors"
+            to="/investors"
+            className={cn(
+              'text-sm transition-colors',
+              location.pathname === '/investors'
+                ? 'text-foreground font-medium'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
           >
-            Invest
+            Investors
           </Link>
+          {!isLanding && (
+            <Link
+              to="/apply-as-investor"
+              className={cn(
+                'text-sm transition-colors',
+                location.pathname === '/apply-as-investor'
+                  ? 'text-primary font-medium'
+                  : 'text-muted-foreground hover:text-primary'
+              )}
+            >
+              Apply
+            </Link>
+          )}
+          <ThemeToggleButton />
           <Link
             to="/login"
             className="text-primary text-sm border border-primary px-4 py-2 rounded-lg hover:bg-primary/10 transition-all"
@@ -91,10 +114,12 @@ export default function LandingNavbar() {
           </Link>
         </div>
 
-        <div className="flex items-center gap-4 md:hidden">
+        <div className="flex items-center gap-2 md:hidden">
+          <ThemeToggleButton />
           <button
-            className="text-foreground"
+            className="text-foreground p-2"
             onClick={() => setMobileOpen(!mobileOpen)}
+            aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
           >
             {mobileOpen ? <X size={24} /> : <Menu size={24} />}
           </button>
@@ -104,6 +129,15 @@ export default function LandingNavbar() {
       {mobileOpen && (
         <div className="fixed inset-0 z-[99] bg-background pt-[72px] md:hidden">
           <div className="flex flex-col p-6 gap-4 border-t border-border-subtle">
+            {!isLanding && (
+              <Link
+                to="/"
+                onClick={() => setMobileOpen(false)}
+                className="text-muted-foreground text-lg text-left py-3 border-b border-border-subtle hover:text-foreground"
+              >
+                Home
+              </Link>
+            )}
             {isLanding && (
               <>
                 <button
@@ -127,12 +161,21 @@ export default function LandingNavbar() {
               </>
             )}
             <Link
-              to="/apply-as-investor"
+              to="/investors"
               onClick={() => setMobileOpen(false)}
               className="text-muted-foreground text-lg text-left py-3 border-b border-border-subtle hover:text-foreground"
             >
-              Apply as Investor
+              Investors
             </Link>
+            {!isLanding && (
+              <Link
+                to="/apply-as-investor"
+                onClick={() => setMobileOpen(false)}
+                className="text-primary text-lg text-left py-3 border-b border-border-subtle font-medium"
+              >
+                Apply to invest
+              </Link>
+            )}
             <Link
               to="/login"
               onClick={() => setMobileOpen(false)}
