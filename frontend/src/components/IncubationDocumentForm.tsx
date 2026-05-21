@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { FileText, Plus, Trash2, Download, Save, Send, Loader2, CheckCircle2, ExternalLink, Clock } from 'lucide-react';
+import { FileText, Plus, Trash2, Download, Save, Send, Loader2, CheckCircle2, Clock } from 'lucide-react';
 import { ScrollToSign, DocStatusBadge } from './ScrollToSign';
 import { AgreementLetterTemplate } from './DocumentTemplates';
 import { PdfProposalViewer } from './PdfProposalViewer';
@@ -541,7 +541,15 @@ export function IncubationDocumentForm({ startupId, documents, onRefresh, readon
   };
 
 
-  const agreementContent = <AgreementLetterTemplate data={formData} />;
+  const agreementContent = (
+    <AgreementLetterTemplate
+      data={formData}
+      innovatorSignature={doc?.innovator_signature_data}
+      advisorSignature={doc?.advisor_signature_data}
+      vpSignature={doc?.vp_signature_data}
+      uilSignature={doc?.uil_signature_data}
+    />
+  );
 
   // Four-signatory agreement workflow — shown after mentor generates the letter
   const renderAgreementWorkflowSection = () => {
@@ -631,7 +639,7 @@ export function IncubationDocumentForm({ startupId, documents, onRefresh, readon
     <div className="space-y-4">
       {/* Tab switcher */}
       <div className="flex gap-1 bg-secondary/30 border border-border rounded-xl p-1">
-        {(['detailed_proposal', 'agreement_letter', 'budget_list'] as DocType[]).map(type => {
+        {(['detailed_proposal', 'budget_list', 'agreement_letter'] as DocType[]).map(type => {
           const d = documents.find(x => x.doc_type === type);
           return (
             <button
@@ -698,38 +706,32 @@ export function IncubationDocumentForm({ startupId, documents, onRefresh, readon
               </div>
             ) : (
               <>
-                {/* Document — stored PDF or HTML fallback */}
+                {/* Document — always rendered as styled HTML template (same as mentor view) */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Agreement Document</p>
                     {agreementBlobUrl && (
                       <a
                         href={agreementBlobUrl}
-                        target="_blank"
-                        rel="noreferrer"
+                        download={agreementDoc?.pdf_original_name || 'AASTU_Agreement_Letter.pdf'}
                         className="flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
                       >
-                        <ExternalLink className="w-3 h-3" /> Open PDF
+                        <Download className="w-3 h-3" /> Download PDF
                       </a>
                     )}
                   </div>
 
-                  {doc?.pdf_file_path ? (
-                    agreementBlobUrl
-                      ? <iframe
-                          src={agreementBlobUrl}
-                          title="Agreement Letter PDF"
-                          className="w-full rounded-xl border border-border"
-                          style={{ height: '520px' }}
-                        />
-                      : <div className="flex items-center justify-center h-24 text-xs text-muted-foreground gap-2">
-                          <Loader2 className="w-4 h-4 animate-spin" /> Loading PDF…
-                        </div>
-                  ) : (
-                    <div className="rounded-xl border border-border bg-white p-4 text-sm overflow-y-auto max-h-96">
-                      <AgreementLetterTemplate data={doc?.form_data || {}} />
+                  <div className="border border-border rounded-xl overflow-hidden bg-white">
+                    <div className="overflow-y-auto p-5" style={{ maxHeight: 560 }}>
+                      <AgreementLetterTemplate
+                        data={doc?.form_data || {}}
+                        innovatorSignature={doc?.innovator_signature_data}
+                        advisorSignature={doc?.advisor_signature_data}
+                        vpSignature={doc?.vp_signature_data}
+                        uilSignature={doc?.uil_signature_data}
+                      />
                     </div>
-                  )}
+                  </div>
                 </div>
 
                 {/* Four-signatory workflow */}

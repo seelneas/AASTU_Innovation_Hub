@@ -246,20 +246,6 @@ export interface MentorOption {
 
 // ── Phase 3: Incubation Stage ─────────────────────────────────────────────────
 
-export interface AdvisorInvite {
-  id: string;
-  token: string;
-  email: string | null;
-  created_by: string;
-  created_by_name: string;
-  used_by: string | null;
-  used_by_name: string | null;
-  used_at: string | null;
-  expires_at: string;
-  created_at: string;
-  invite_url?: string;
-}
-
 export interface AdvisorProfile {
   id: string;
   user_id: string;

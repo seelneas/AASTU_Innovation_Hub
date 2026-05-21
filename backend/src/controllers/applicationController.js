@@ -83,15 +83,10 @@ function normalizeYearOfStudy(yearOfStudy, applicantType) {
 }
 
 function validateYearOfStudy(yearOfStudy, applicantType) {
-  const normalized = normalizeYearOfStudy(yearOfStudy, applicantType);
   if (applicantType === 'staff') {
-    if (normalized === null) return { ok: true, value: null };
-    if (VALID_YEARS_OF_STUDY.includes(normalized)) return { ok: true, value: normalized };
-    return {
-      ok: false,
-      message: 'Invalid year of study. Must be one of: ' + VALID_YEARS_OF_STUDY.join(', '),
-    };
+    return { ok: true, value: null };
   }
+  const normalized = normalizeYearOfStudy(yearOfStudy, applicantType);
   if (!normalized || !VALID_YEARS_OF_STUDY.includes(normalized)) {
     return {
       ok: false,
@@ -369,8 +364,8 @@ exports.submitApplication = async (req, res) => {
     }
     const storedYearOfStudy = yearCheck.value;
 
-    const storedSchoolCollege = isBlank(school_college) ? null : String(school_college).trim();
-    const storedDepartment = isBlank(department) ? null : String(department).trim();
+    const storedSchoolCollege = applicantType === 'staff' ? null : (isBlank(school_college) ? null : String(school_college).trim());
+    const storedDepartment = applicantType === 'staff' ? null : (isBlank(department) ? null : String(department).trim());
 
     // Handle file uploads
     let ganttChartPath = null;
@@ -670,31 +665,31 @@ exports.updateDraft = async (req, res) => {
     const result = await db.query(
       `UPDATE innovation_applications SET
         applicant_type = COALESCE($1, applicant_type),
-        full_name = COALESCE($2, full_name),
+        full_name = $2,
         university_name = COALESCE($3, university_name),
-        school_college = COALESCE($4, school_college),
-        department = COALESCE($5, department),
-        phone_number = COALESCE($6, phone_number),
-        email_address = COALESCE($7, email_address),
+        school_college = $4,
+        department = $5,
+        phone_number = $6,
+        email_address = $7,
         submission_date = COALESCE($8, submission_date),
-        year_of_study = COALESCE($9, year_of_study),
-        project_title = COALESCE($10, project_title),
-        short_summary = COALESCE($11, short_summary),
-        background_justification = COALESCE($12, background_justification),
-        general_objective = COALESCE($13, general_objective),
-        specific_objectives = COALESCE($14, specific_objectives),
-        application_area = COALESCE($15, application_area),
-        methodology = COALESCE($16, methodology),
-        expected_output = COALESCE($17, expected_output),
-        timeline_workplan = COALESCE($18, timeline_workplan),
-        budget_materials = COALESCE($19, budget_materials),
+        year_of_study = $9,
+        project_title = $10,
+        short_summary = $11,
+        background_justification = $12,
+        general_objective = $13,
+        specific_objectives = $14,
+        application_area = $15,
+        methodology = $16,
+        expected_output = $17,
+        timeline_workplan = $18,
+        budget_materials = $19,
         last_completed_step = COALESCE($20, last_completed_step),
         gantt_chart_path = COALESCE($21, gantt_chart_path),
         gantt_chart_original_name = COALESCE($22, gantt_chart_original_name),
         budget_table_path = COALESCE($23, budget_table_path),
         budget_table_original_name = COALESCE($24, budget_table_original_name),
         updated_at = NOW()
-      WHERE id = $25 AND user_id = $26 AND status = 'draft'
+      WHERE id = $25 AND user_id = $26 AND status IN ('draft', 'revision_requested')
       RETURNING *`,
       [
         applicant_type || null,

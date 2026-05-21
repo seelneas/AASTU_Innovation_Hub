@@ -42,10 +42,9 @@ import {
   type MentorAgreementStartup,
 } from '@/services/incubationDocService';
 import { AgreementForm } from '@/components/IncubationDocumentForm';
-import { AgreementLetterTemplate } from '@/components/DocumentTemplates';
+import { AgreementLetterTemplate, AwardLetterTemplate, ProposalTemplate } from '@/components/DocumentTemplates';
 import { getMentorEvidenceQueue, getMentorCompletedEvidence, verifyEvidence } from '@/services/grantService';
 import { DocStatusBadge } from '@/components/ScrollToSign';
-import { AwardLetterTemplate } from '@/components/DocumentTemplates';
 import type { IncubationDocument, GrantEvidence } from '@/types';
 import { MentorAIReviewSidebar } from '@/components/MentorAIReviewSidebar';
 
@@ -1522,35 +1521,101 @@ function MentorBudgetView({ formData }: { formData: Record<string, unknown> }) {
 
 // ── Agreement PDF panel (blob-URL approach, avoids direct token in src) ──────
 
-function AgreementPdfPanel({ startupId, hasPdf }: { startupId: string; hasPdf: boolean }) {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+// ── Proposal document panel shown to mentor (full document + signatures) ─────
 
-  useEffect(() => {
-    if (!hasPdf) return;
-    let url = '';
-    fetchPdfBlobUrl(`/incubation/documents/${startupId}/agreement/pdf`)
-      .then(u => { url = u; setBlobUrl(u); })
-      .catch(() => { });
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [startupId, hasPdf]);
+function ProposalDocPanel({ doc }: { doc: IncubationDocument }) {
+  const [downloading, setDownloading] = useState(false);
 
-  if (!hasPdf) return null;
+  const handleDownload = async () => {
+    setDownloading(true);
+    try {
+      const blobUrl = await fetchPdfBlobUrl(`/incubation/documents/${doc.startup_id}/proposal/pdf`);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = doc.pdf_original_name || 'AASTU_Detailed_Proposal.pdf';
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+    } catch { /* silent */ } finally {
+      setDownloading(false);
+    }
+  };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <p className="text-xs font-semibold text-muted-foreground">Agreement Letter PDF</p>
-        {blobUrl && (
-          <a href={blobUrl} target="_blank" rel="noreferrer"
-            className="text-xs text-primary hover:underline font-medium">
-            ↗ Open in new tab
-          </a>
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Detailed Proposal — Signed Document</p>
+        <button
+          onClick={handleDownload}
+          disabled={downloading}
+          className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-lg text-xs font-medium hover:bg-secondary transition disabled:opacity-40"
+        >
+          {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+          Download PDF
+        </button>
+      </div>
+
+      {/* Inline document rendering with signatures at the end */}
+      <div className="border border-border rounded-xl overflow-hidden bg-white">
+        <div className="overflow-y-auto p-5" style={{ maxHeight: 560 }}>
+          <ProposalTemplate
+            data={doc.form_data || {}}
+            innovatorSignature={doc.innovator_signature_data}
+            advisorSignature={doc.advisor_signature_data}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AgreementDocPanel({ doc }: { doc: IncubationDocument }) {
+  const [downloading, setDownloading] = useState(false);
+
+  const handleDownload = async () => {
+    if (!doc.pdf_file_path) return;
+    setDownloading(true);
+    try {
+      const blobUrl = await fetchPdfBlobUrl(`/incubation/documents/${doc.startup_id}/agreement/pdf`);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = doc.pdf_original_name || 'AASTU_Agreement_Letter.pdf';
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+    } catch { /* silent */ } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+          Agreement Letter — {doc.innovator_signed && doc.advisor_signed && doc.vp_signed && doc.uil_signed ? 'Fully Executed' : 'Signatures In Progress'}
+        </p>
+        {doc.pdf_file_path && (
+          <button
+            onClick={handleDownload}
+            disabled={downloading}
+            className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-lg text-xs font-medium hover:bg-secondary transition disabled:opacity-40"
+          >
+            {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+            Download PDF
+          </button>
         )}
       </div>
-      {blobUrl
-        ? <iframe src={blobUrl} title="Agreement Letter" className="w-full rounded-xl border border-border" style={{ height: '500px' }} />
-        : <div className="flex items-center justify-center h-24 text-xs text-muted-foreground gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading PDF…</div>
-      }
+
+      {/* Inline template with all 4 signatures embedded */}
+      <div className="border border-border rounded-xl overflow-hidden bg-white">
+        <div className="overflow-y-auto p-5" style={{ maxHeight: 560 }}>
+          <AgreementLetterTemplate
+            data={doc.form_data || {}}
+            innovatorSignature={doc.innovator_signature_data}
+            advisorSignature={doc.advisor_signature_data}
+            vpSignature={doc.vp_signature_data}
+            uilSignature={doc.uil_signature_data}
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -1617,23 +1682,6 @@ function DocCard({
 }) {
   const isExpanded = expanded === doc.id;
   const isReviewing = reviewing === doc.id;
-  const [downloading, setDownloading] = useState(false);
-
-  const handleDownloadProposal = async () => {
-    setDownloading(true);
-    try {
-      const blobUrl = await fetchPdfBlobUrl(`/incubation/documents/${doc.startup_id}/proposal/pdf`);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = doc.pdf_original_name || 'proposal.pdf';
-      a.click();
-      URL.revokeObjectURL(blobUrl);
-    } catch {
-      // silently fail
-    } finally {
-      setDownloading(false);
-    }
-  };
 
   return (
     <motion.div key={doc.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
@@ -1684,27 +1732,12 @@ function DocCard({
           )}
           {doc.doc_type !== 'budget_list' && (
             <>
-              {doc.doc_type === 'detailed_proposal' && doc.pdf_original_name && (
-                <div className="flex items-center gap-2 px-3 py-2 bg-secondary/20 border border-border rounded-xl text-xs">
-                  <FileText className="w-4 h-4 text-primary flex-shrink-0" />
-                  <span className="text-foreground font-medium flex-1 min-w-0 truncate">{doc.pdf_original_name}</span>
-                  <span className="text-muted-foreground shrink-0">(v{doc.pdf_version})</span>
-                  <button
-                    onClick={handleDownloadProposal}
-                    disabled={downloading}
-                    className="flex items-center gap-1 px-2.5 py-1.5 bg-primary text-primary-foreground rounded-lg text-[11px] font-semibold hover:opacity-90 transition disabled:opacity-40 shrink-0"
-                  >
-                    {downloading
-                      ? <Loader2 className="w-3 h-3 animate-spin" />
-                      : <Download className="w-3 h-3" />}
-                    Download
-                  </button>
-                </div>
+              {doc.doc_type === 'detailed_proposal' && (
+                <ProposalDocPanel doc={doc} />
               )}
               {doc.doc_type === 'agreement_letter' && (
-                <AgreementPdfPanel startupId={(doc as any).startup_id} hasPdf={!!doc.pdf_file_path} />
+                <AgreementDocPanel doc={doc} />
               )}
-              <MentorSignaturesView doc={doc} />
             </>
           )}
         </div>

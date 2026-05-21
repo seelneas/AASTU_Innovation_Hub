@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { createNotificationInternal } = require('./notificationController');
+const { sendStaffWelcome } = require('../services/emailService');
 
 exports.getMe = async (req, res, next) => {
   try {
@@ -93,21 +94,21 @@ exports.createUser = async (req, res, next) => {
 
   const COORDINATOR_CREATABLE_ROLES = ['MTR', 'ADV', 'UIL', 'VP', 'PRES'];
 
+  if (!full_name || !email || !role) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_001', message: 'full_name, email, and role are required.' }
+    });
+  }
+
+  if (!COORDINATOR_CREATABLE_ROLES.includes(role)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_002', message: `Role must be one of: ${COORDINATOR_CREATABLE_ROLES.join(', ')}. Innovators (STU) self-register.` }
+    });
+  }
+
   try {
-    if (!full_name || !email || !role) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_001', message: 'full_name, email, and role are required.' }
-      });
-    }
-
-    if (!COORDINATOR_CREATABLE_ROLES.includes(role)) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_002', message: `Role must be one of: ${COORDINATOR_CREATABLE_ROLES.join(', ')}. Innovators (STU) self-register.` }
-      });
-    }
-
     const existing = await db.query('SELECT id FROM users WHERE email = $1', [email]);
     if (existing.rows.length > 0) {
       return res.status(400).json({
@@ -116,24 +117,30 @@ exports.createUser = async (req, res, next) => {
       });
     }
 
-    // Generate a random 12-char temporary password
     const tempPassword = crypto.randomBytes(8).toString('base64').slice(0, 12) + '!1';
     const saltRounds = parseInt(process.env.BCRYPT_ROUNDS) || 10;
     const password_hash = await bcrypt.hash(tempPassword, saltRounds);
 
+    await db.query('BEGIN');
+
     const result = await db.query(
-      `INSERT INTO users (full_name, email, role, college, department, phone, password_hash, is_verified, must_change_password)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, true, true)
+      `INSERT INTO users (full_name, email, role, college, department, phone, password_hash, is_verified, must_change_password, invited_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, true, true, $8)
        RETURNING id, full_name, email, role, must_change_password`,
-      [full_name, email, role, college || 'AASTU', department, phone, password_hash]
+      [full_name, email, role, college || 'AASTU', department, phone, password_hash, req.user.user_id]
     );
+
+    await sendStaffWelcome(email, full_name, role, tempPassword);
+
+    await db.query('COMMIT');
 
     res.status(201).json({
       success: true,
-      message: 'User created successfully. Share the temporary password with the user — they must change it on first login.',
-      data: { ...result.rows[0], temporary_password: tempPassword }
+      message: 'Account created. Login credentials have been sent to the user\'s email.',
+      data: result.rows[0]
     });
   } catch (err) {
+    try { await db.query('ROLLBACK'); } catch { /* ignore */ }
     next(err);
   }
 };
@@ -357,6 +364,37 @@ exports.getOpenCompetitions = async (req, res) => {
       });
     }
 
+    // Compute eligibility from prototyping evaluation cycles
+    let eligible = true;
+    let eligibilityDetails = []; // [{ cycle_label, avg_score, passing_mark, passed }]
+    if (startup) {
+      const cycleCountRes = await db.query(
+        `SELECT COUNT(*) AS cnt FROM evaluation_cycles WHERE phase = 'prototyping'`
+      );
+      if (parseInt(cycleCountRes.rows[0].cnt) > 0) {
+        const eligRes = await db.query(`
+          SELECT
+            ec.label,
+            ec.passing_mark,
+            ROUND(AVG(ra.weighted_score)::NUMERIC, 2) AS avg_score
+          FROM evaluation_cycles ec
+          JOIN evaluation_periods ep ON ep.cycle_id = ec.id
+          LEFT JOIN rubric_assessments ra ON ra.evaluation_period_id = ep.id AND ra.startup_id = $1
+          WHERE ec.phase = 'prototyping'
+          GROUP BY ec.id, ec.label, ec.passing_mark
+          ORDER BY ec.start_date ASC
+        `, [startup.id]);
+
+        for (const row of eligRes.rows) {
+          const avg = row.avg_score !== null ? parseFloat(row.avg_score) : null;
+          const passing = parseFloat(row.passing_mark);
+          const passed = avg !== null && avg >= passing;
+          if (!passed) eligible = false;
+          eligibilityDetails.push({ cycle_label: row.label, avg_score: avg, passing_mark: passing, passed });
+        }
+      }
+    }
+
     const data = result.rows.map(c => ({
       ...c,
       is_registered: registeredIds.has(c.id),
@@ -364,7 +402,7 @@ exports.getOpenCompetitions = async (req, res) => {
       can_register: !!startup,
     }));
 
-    res.json({ success: true, data, startup_id: startup?.id || null });
+    res.json({ success: true, data, startup_id: startup?.id || null, eligible, eligibility_details: eligibilityDetails });
   } catch (err) {
     console.error('Get open competitions error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch competitions.' } });
@@ -395,6 +433,39 @@ exports.registerForCompetition = async (req, res) => {
     }
     if (compRes.rows[0].status === 'completed') {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'This competition is already completed.' } });
+    }
+
+    // Eligibility check: startup must have met the passing mark in all completed prototyping cycles.
+    // Skip the gate only when no prototyping cycles exist yet (same policy as coordinator addParticipant).
+    const cycleCountRes = await db.query(
+      `SELECT COUNT(*) AS cnt FROM evaluation_cycles WHERE phase = 'prototyping'`
+    );
+    if (parseInt(cycleCountRes.rows[0].cnt) > 0) {
+      const eligRes = await db.query(`
+        SELECT
+          ec.id,
+          ec.passing_mark,
+          ROUND(AVG(ra.weighted_score)::NUMERIC, 2) AS avg_score
+        FROM evaluation_cycles ec
+        JOIN evaluation_periods ep ON ep.cycle_id = ec.id
+        LEFT JOIN rubric_assessments ra ON ra.evaluation_period_id = ep.id AND ra.startup_id = $1
+        WHERE ec.phase = 'prototyping'
+        GROUP BY ec.id, ec.passing_mark
+      `, [startup.id]);
+
+      for (const row of eligRes.rows) {
+        const avg = row.avg_score !== null ? parseFloat(row.avg_score) : null;
+        const passing = parseFloat(row.passing_mark);
+        if (avg === null || avg < passing) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'NOT_ELIGIBLE',
+              message: `Your startup has not met the minimum qualifying score (${passing}) for the prototyping evaluation cycle. Your current average is ${avg !== null ? avg : 'N/A'}.`,
+            },
+          });
+        }
+      }
     }
 
     await db.query(

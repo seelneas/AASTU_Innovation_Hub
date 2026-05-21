@@ -4,10 +4,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Trophy, UserCheck,
   Search, Plus, CheckCircle2,
-  ChevronRight, AlertCircle, Loader2, RefreshCw,
+  ChevronRight, ChevronDown, AlertCircle, Loader2, RefreshCw,
   GraduationCap, Activity, BarChart3, DollarSign, UserCog,
   X, Check, BookOpen, Calendar, Star,
-  Link2, Copy, Clock, Mail, CalendarClock,
+  CalendarClock,
   Lock, Settings2, Trash2, Save
 } from 'lucide-react';
 import { UserManagement } from '@/components/UserManagement';
@@ -46,11 +46,10 @@ import {
   type EventItem, type CreateEventPayload, type EventAudienceMode,
 } from '@/services/eventService';
 import { EventAttendancePanel } from '@/components/EventAttendancePanel';
-import { generateInvite, listInvites } from '@/services/advisorService';
 import { getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
 import { getAllGrants, forwardGrant } from '@/services/grantService';
 import { toggleSeekingInvestment } from '@/services/investorService';
-import type { AdvisorInvite, AwardLetter, GrantRequest } from '@/types';
+import type { AwardLetter, GrantRequest } from '@/types';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -1192,30 +1191,20 @@ function CompetitionsTab() {
 function AdvisorsTab() {
   const [advisors, setAdvisors] = useState<AdvisorWithStartups[]>([]);
   const [pipeline, setPipeline] = useState<PipelineItem[]>([]);
-  const [invites, setInvites] = useState<AdvisorInvite[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [assigning, setAssigning] = useState<string | null>(null);
-
-  // Invite form state
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteDays, setInviteDays] = useState(7);
-  const [generating, setGenerating] = useState(false);
-  const [generatedLink, setGeneratedLink] = useState('');
-  const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [adv, pipe, inv] = await Promise.all([
+      const [adv, pipe] = await Promise.all([
         coordinatorService.getAdvisors(),
         coordinatorService.getPipeline(),
-        listInvites(),
       ]);
       setAdvisors(adv);
       setPipeline(pipe);
-      setInvites(inv);
     } catch {
       setError('Failed to load advisor data.');
     } finally {
@@ -1228,28 +1217,6 @@ function AdvisorsTab() {
   const unassignedStartups = pipeline.filter(
     item => item.record_type === 'startup' && !item.advisor_id && item.pipeline_stage >= 4
   );
-
-  const handleGenerateInvite = async () => {
-    setGenerating(true);
-    setGeneratedLink('');
-    try {
-      const invite = await generateInvite(inviteEmail || undefined, inviteDays);
-      const link = `${window.location.origin}/register-advisor?token=${invite.token}`;
-      setGeneratedLink(link);
-      setInvites(prev => [invite, ...prev]);
-      setInviteEmail('');
-    } catch {
-      setError('Failed to generate invite link.');
-    } finally {
-      setGenerating(false);
-    }
-  };
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(generatedLink);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
 
   const handleAssign = async (advisorId: string, startupId: string) => {
     if (!startupId) return;
@@ -1267,124 +1234,12 @@ function AdvisorsTab() {
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
 
-      {/* ── Invite Generator ── */}
-      <div className="bg-card border border-border rounded-2xl p-5 space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 bg-primary/10 rounded-xl flex items-center justify-center">
-            <Link2 className="w-4 h-4 text-primary" />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">Generate Advisor Invite Link</h3>
-            <p className="text-xs text-muted-foreground">Share the link with the advisor — they self-register using it.</p>
-          </div>
-        </div>
-
-        <div className="flex gap-3 flex-wrap">
-          <div className="flex-1 min-w-[180px]">
-            <label className="block text-xs font-medium text-muted-foreground mb-1">Email (optional)</label>
-            <div className="relative">
-              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-              <input
-                type="email"
-                value={inviteEmail}
-                onChange={e => setInviteEmail(e.target.value)}
-                placeholder="advisor@institution.edu"
-                className="w-full pl-8 pr-3 py-2 border border-border rounded-lg text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
-              />
-            </div>
-          </div>
-          <div className="w-32">
-            <label className="block text-xs font-medium text-muted-foreground mb-1">Expires in</label>
-            <div className="relative">
-              <Clock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-              <select
-                value={inviteDays}
-                onChange={e => setInviteDays(Number(e.target.value))}
-                className="w-full pl-8 pr-3 py-2 border border-border rounded-lg text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition appearance-none"
-              >
-                {[3, 7, 14, 30].map(d => <option key={d} value={d}>{d} days</option>)}
-              </select>
-            </div>
-          </div>
-          <div className="flex items-end">
-            <button
-              onClick={handleGenerateInvite}
-              disabled={generating}
-              className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-semibold hover:opacity-90 transition disabled:opacity-40"
-            >
-              {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-              Generate Link
-            </button>
-          </div>
-        </div>
-
-        {generatedLink && (
-          <div className="flex items-center gap-2 p-3 bg-primary/5 border border-primary/20 rounded-xl">
-            <Link2 className="w-4 h-4 text-primary shrink-0" />
-            <span className="flex-1 text-xs text-foreground font-mono truncate">{generatedLink}</span>
-            <button
-              onClick={handleCopy}
-              className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition shrink-0"
-            >
-              {copied ? <><CheckCircle2 className="w-3 h-3" /> Copied!</> : <><Copy className="w-3 h-3" /> Copy</>}
-            </button>
-          </div>
-        )}
-
-        {/* Recent invites */}
-        {invites.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Recent Invites</p>
-            <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
-              {invites.slice(0, 5).map(inv => {
-                const expired = new Date(inv.expires_at) < new Date();
-                const status = inv.used_at ? 'used' : expired ? 'expired' : 'active';
-                const statusStyle = {
-                  used:    'bg-green-100 text-green-700',
-                  expired: 'bg-red-100 text-red-700',
-                  active:  'bg-amber-100 text-amber-700',
-                }[status];
-                return (
-                  <div key={inv.id} className="flex items-center gap-3 px-4 py-2.5 bg-card hover:bg-secondary/30 transition">
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-foreground truncate">
-                        {inv.email || <span className="text-muted-foreground italic">No email pre-filled</span>}
-                      </p>
-                      <p className="text-[10px] text-muted-foreground">
-                        Expires {new Date(inv.expires_at).toLocaleDateString()}
-                        {inv.used_at && ` · Used ${new Date(inv.used_at).toLocaleDateString()}`}
-                      </p>
-                    </div>
-                    <span className={cn('text-[10px] font-semibold px-2 py-0.5 rounded-full capitalize', statusStyle)}>
-                      {status}
-                    </span>
-                    {status === 'active' && (
-                      <button
-                        onClick={() => {
-                          const link = `${window.location.origin}/register-advisor?token=${inv.token}`;
-                          navigator.clipboard.writeText(link);
-                        }}
-                        className="p-1 hover:bg-border rounded transition"
-                        title="Copy link"
-                      >
-                        <Copy className="w-3 h-3 text-muted-foreground" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ── Registered Advisors ── */}
       {error && <ErrorBanner message={error} onRetry={load} />}
       {loading ? <LoadingSpinner /> : (
         <>
           {advisors.length === 0 && (
             <p className="text-sm text-muted-foreground text-center py-8 bg-card rounded-xl border border-border">
-              No advisors registered in the system yet. Generate an invite link above to onboard one.
+              No advisors registered in the system yet.
             </p>
           )}
           <div className="grid md:grid-cols-2 gap-4">
@@ -2569,6 +2424,8 @@ function EventsTab() {
 function EvaluationsTab() {
   // ── Cycle state ───────────────────────────────────────────────────────────
   const [cycles, setCycles]                         = useState<EvaluationCycle[]>([]);
+  const [cyclesDescOpen, setCyclesDescOpen]         = useState(false);
+  const [periodsDescOpen, setPeriodsDescOpen]       = useState(false);
   const [creatingCycle, setCreatingCycle]           = useState(false);
   const [cycleForm, setCycleForm]                   = useState<{ label: string; phase: 'prototyping' | 'incubation'; passing_mark: string; start_date: string; rubric_id: string }>({
     label: '', phase: 'prototyping', passing_mark: '3.0', start_date: '', rubric_id: '',
@@ -2687,25 +2544,128 @@ function EvaluationsTab() {
 
   const inputCls = 'w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary focus:outline-none';
 
+  const hasActiveRubric = rubrics.some(r => r.phase === 'prototyping' && r.is_active);
+  const hasCycle = cycles.length > 0;
+  const activeRubricCount = rubrics.filter(r => r.phase === 'prototyping' && r.is_active).length;
+
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+
+      {error && <ErrorBanner message={error} onRetry={load} />}
+
+      {/* ── How Evaluations Work — 3-step guide ─────────────────────────── */}
+      <div className="bg-card border border-border rounded-2xl p-5 space-y-3">
+        <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Setup Guide — Follow these steps in order</p>
+        <div className="grid sm:grid-cols-3 gap-3">
+
+          {/* Step 1 */}
+          <div className={cn(
+            'flex gap-3 p-3 rounded-xl border',
+            hasActiveRubric ? 'border-green-200 bg-green-50/50' : 'border-amber-200 bg-amber-50/40'
+          )}>
+            <div className={cn('w-8 h-8 rounded-lg flex items-center justify-center shrink-0', hasActiveRubric ? 'bg-green-100' : 'bg-amber-100')}>
+              {hasActiveRubric
+                ? <CheckCircle2 className="w-4 h-4 text-green-600" />
+                : <BookOpen className="w-4 h-4 text-amber-600" />}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-foreground">Step 1 — Scoring Rubric</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
+                Define what mentors score (e.g. Technical Progress, Team Collaboration) and the weight of each criterion.
+              </p>
+              {hasActiveRubric
+                ? <p className="text-[11px] text-green-700 font-bold mt-1.5">✓ {activeRubricCount} active rubric{activeRubricCount !== 1 ? 's' : ''}</p>
+                : <Link to="?tab=rubrics" className="inline-flex items-center gap-0.5 text-[11px] text-primary font-bold hover:underline mt-1.5">
+                    Go to Rubrics <ChevronRight className="w-3 h-3" />
+                  </Link>
+              }
+            </div>
+          </div>
+
+          {/* Step 2 */}
+          <div className={cn(
+            'flex gap-3 p-3 rounded-xl border',
+            hasCycle ? 'border-green-200 bg-green-50/50' : 'border-border bg-secondary/20'
+          )}>
+            <div className={cn('w-8 h-8 rounded-lg flex items-center justify-center shrink-0', hasCycle ? 'bg-green-100' : 'bg-secondary')}>
+              {hasCycle
+                ? <CheckCircle2 className="w-4 h-4 text-green-600" />
+                : <Calendar className="w-4 h-4 text-muted-foreground" />}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-foreground">Step 2 — Evaluation Cycle</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
+                Create a 1-year cycle. It auto-generates 4 quarterly check-ins and sets the minimum score startups need to reach for competition.
+              </p>
+              {hasCycle && (
+                <p className="text-[11px] text-green-700 font-bold mt-1.5">✓ {cycles.length} cycle{cycles.length !== 1 ? 's' : ''} created</p>
+              )}
+            </div>
+          </div>
+
+          {/* Step 3 */}
+          <div className="flex gap-3 p-3 rounded-xl border border-border bg-secondary/20">
+            <div className="w-8 h-8 bg-secondary rounded-lg flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4 text-muted-foreground" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-foreground">Step 3 — Monitor Each Quarter</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
+                Each quarter, startups submit a progress report and mentors score them. Track who has submitted vs. who is still pending below.
+              </p>
+            </div>
+          </div>
+
+        </div>
+      </div>
 
       {/* ── Section 1: Evaluation Cycles ────────────────────────────────── */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-xl font-black text-foreground">Evaluation Cycles</h2>
-            <p className="text-sm text-muted-foreground mt-0.5">
-              Each cycle spans 1 year with 4 quarterly evaluations. Startups must meet the passing mark to join a competition.
-            </p>
+            <button
+              onClick={() => setCyclesDescOpen(v => !v)}
+              className="flex items-center gap-2 group text-left"
+            >
+              <h2 className="text-base font-bold text-foreground flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-primary shrink-0" /> Evaluation Cycles
+              </h2>
+              <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${cyclesDescOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {cyclesDescOpen && (
+              <p className="text-xs text-muted-foreground mt-1 leading-relaxed max-w-2xl">
+                An evaluation cycle is one full academic year divided into 4 quarterly check-ins (Q1–Q4).
+                Creating a cycle automatically generates all 4 periods.
+                At the end of the year, any startup that averages at or above the minimum qualifying score across all quarters is eligible to join a competition.
+              </p>
+            )}
           </div>
           <button
             onClick={() => { setCreatingCycle(v => !v); setCycleFormError(''); }}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition shrink-0"
+            disabled={!hasActiveRubric}
+            title={!hasActiveRubric ? 'Create a scoring rubric first (Step 1)' : undefined}
+            className="flex items-center gap-2 px-4 py-2 text-sm font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Plus size={15} /> New Cycle
           </button>
         </div>
+
+        {/* Prereq warning when no active rubric */}
+        {!hasActiveRubric && (
+          <div className="flex items-start gap-3 p-4 bg-amber-50 border border-amber-200 rounded-xl">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-amber-800">Complete Step 1 first</p>
+              <p className="text-xs text-amber-700 mt-0.5 leading-relaxed">
+                You need at least one active scoring rubric for the prototyping phase before you can create an evaluation cycle.
+                Mentors use this rubric to score each startup every quarter.
+              </p>
+              <Link to="?tab=rubrics" className="inline-flex items-center gap-0.5 text-xs text-primary font-bold hover:underline mt-1.5">
+                Create a Rubric <ChevronRight className="w-3 h-3" />
+              </Link>
+            </div>
+          </div>
+        )}
 
         {/* Create cycle form */}
         <AnimatePresence>
@@ -2715,18 +2675,31 @@ function EvaluationsTab() {
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
               onSubmit={handleCreateCycle}
-              className="overflow-hidden bg-card border border-primary/30 rounded-2xl p-5 space-y-4"
+              className="overflow-hidden bg-card border border-primary/30 rounded-2xl p-5 space-y-5"
             >
-              <h3 className="text-sm font-bold text-foreground">New Evaluation Cycle</h3>
-              <p className="text-xs text-muted-foreground -mt-2">
-                4 quarterly evaluation periods (Q1–Q4) will be created automatically starting from the date you set.
-              </p>
+              <div className="flex items-start gap-3">
+                <div className="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center shrink-0 mt-0.5">
+                  <Calendar className="w-4 h-4 text-primary" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-foreground">Start a New Evaluation Cycle</h3>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Fill in the details below. 4 quarterly periods (Q1–Q4) will be created automatically once you submit.
+                  </p>
+                </div>
+              </div>
+
               {cycleFormError && (
-                <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{cycleFormError}</p>
+                <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 flex items-center gap-2">
+                  <AlertCircle size={12} className="shrink-0" /> {cycleFormError}
+                </p>
               )}
-              <div className="grid sm:grid-cols-2 gap-3">
+
+              <div className="grid sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-muted-foreground mb-1">Cycle Name *</label>
+                  <label className="block text-xs font-semibold text-foreground mb-1">
+                    Cycle Name <span className="text-red-500">*</span>
+                  </label>
                   <input
                     required
                     value={cycleForm.label}
@@ -2734,9 +2707,15 @@ function EvaluationsTab() {
                     className={inputCls}
                     placeholder="e.g. 2025–2026 Prototyping Year"
                   />
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    A name to identify this evaluation year. Using the academic year range (e.g. 2025–2026) keeps it clear.
+                  </p>
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-muted-foreground mb-1">Start Date *</label>
+                  <label className="block text-xs font-semibold text-foreground mb-1">
+                    Start Date <span className="text-red-500">*</span>
+                  </label>
                   <input
                     required
                     type="date"
@@ -2744,10 +2723,14 @@ function EvaluationsTab() {
                     onChange={e => setCycleForm(f => ({ ...f, start_date: e.target.value }))}
                     className={inputCls}
                   />
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Q1 begins on this date. Q2 starts 3 months later, Q3 after 6 months, Q4 after 9 months.
+                  </p>
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-muted-foreground mb-1">
-                    Passing Mark (0–5) *
+                  <label className="block text-xs font-semibold text-foreground mb-1">
+                    Minimum Qualifying Score (0–5) <span className="text-red-500">*</span>
                   </label>
                   <input
                     required
@@ -2761,25 +2744,35 @@ function EvaluationsTab() {
                     placeholder="e.g. 3.0"
                   />
                   <p className="text-[11px] text-muted-foreground mt-1">
-                    Startups averaging below this score will be blocked from competition registration.
+                    Startups must average at least this score across all 4 quarters to qualify for competition. Scores are out of 5.
                   </p>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-muted-foreground mb-1">Base Rubric (optional)</label>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-foreground mb-1">Scoring Rubric (optional)</label>
                   <select
                     value={cycleForm.rubric_id}
                     onChange={e => setCycleForm(f => ({ ...f, rubric_id: e.target.value }))}
                     className={inputCls}
                   >
-                    <option value="">No rubric (custom criteria per period)</option>
+                    <option value="">No rubric — I'll set scoring criteria for each quarter manually</option>
                     {rubrics.filter(r => r.phase === 'prototyping' && r.is_active).map(r => (
                       <option key={r.id} value={r.id}>{r.name}</option>
                     ))}
                   </select>
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Selecting a rubric copies its criteria into all 4 quarters. Mentors use these criteria to score each startup.
+                    You can still adjust each quarter's criteria individually before it starts.
+                  </p>
                 </div>
               </div>
+
               <div className="flex gap-2 justify-end pt-1">
-                <button type="button" onClick={() => setCreatingCycle(false)} className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-secondary">
+                <button
+                  type="button"
+                  onClick={() => setCreatingCycle(false)}
+                  className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-secondary"
+                >
                   Cancel
                 </button>
                 <button
@@ -2788,7 +2781,7 @@ function EvaluationsTab() {
                   className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 disabled:opacity-50 flex items-center gap-2"
                 >
                   {submittingCycle && <Loader2 size={14} className="animate-spin" />}
-                  Create Cycle
+                  Create Cycle & Generate 4 Quarters
                 </button>
               </div>
             </motion.form>
@@ -2796,65 +2789,117 @@ function EvaluationsTab() {
         </AnimatePresence>
 
         {/* Cycles list */}
-        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{error}</p>}
         {loading ? (
           <div className="flex items-center justify-center py-12 gap-2 text-muted-foreground">
             <Loader2 size={18} className="animate-spin" /> Loading…
           </div>
         ) : cycles.length === 0 ? (
-          <div className="text-center py-12 border border-dashed border-border rounded-2xl">
-            <Star size={32} className="mx-auto text-muted-foreground mb-3" />
+          <div className="text-center py-12 border-2 border-dashed border-border rounded-2xl bg-secondary/10">
+            <Star size={32} className="mx-auto text-muted-foreground/30 mb-3" />
             <p className="font-bold text-foreground">No evaluation cycles yet</p>
-            <p className="text-sm text-muted-foreground mt-1">Create a cycle to define the 4-quarter evaluation year and competition passing mark.</p>
+            <p className="text-sm text-muted-foreground mt-1 max-w-xs mx-auto">
+              {hasActiveRubric
+                ? 'Click "New Cycle" above to set up your first evaluation year. All 4 quarterly periods will be created automatically.'
+                : 'First create a scoring rubric (Step 1 above), then come back here to create your first evaluation cycle.'}
+            </p>
           </div>
         ) : (
           <div className="space-y-3">
             {cycles.map(cycle => {
               const isExpanded = expandedCycle === cycle.id;
-              const mark = cycle.passing_mark;
+              const mark = parseFloat(String(cycle.passing_mark));
               const rows = cycleEligibility[cycle.id] ?? [];
               const eligibleCount = rows.filter(r => r.is_eligible).length;
               const totalCount    = rows.length;
 
               return (
-                <div key={cycle.id} className="border border-border rounded-2xl overflow-hidden">
+                <div key={cycle.id} className="border border-border rounded-2xl overflow-hidden bg-card">
+                  {/* Top row — clicking this expands/collapses the eligibility panel */}
                   <button
                     onClick={() => handleExpandCycle(cycle.id)}
-                    className="w-full flex items-center justify-between px-5 py-4 hover:bg-secondary/10 transition text-left"
+                    className="w-full flex items-center justify-between px-5 pt-4 pb-3 hover:bg-secondary/10 transition text-left"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-black text-foreground text-sm">{cycle.label}</span>
+                        <span className="font-bold text-foreground text-sm">{cycle.label}</span>
                         <span className="text-[10px] px-2 py-0.5 rounded-full border bg-primary/10 text-primary border-primary/20 font-bold">
-                          Passing: {mark}/5
-                        </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full border border-border text-muted-foreground">
-                          {cycle.completed_periods}/{cycle.period_count} quarters done
+                          Min score: {mark}/5
                         </span>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        Starts {new Date(cycle.start_date).toLocaleDateString()} · {cycle.startups_evaluated} startup{cycle.startups_evaluated !== 1 ? 's' : ''} evaluated
-                      </p>
+                      <div className="flex items-center gap-3 mt-1 flex-wrap">
+                        <span className="text-[11px] text-muted-foreground">
+                          {cycle.completed_periods}/4 quarters complete
+                        </span>
+                        <span className="text-[11px] text-muted-foreground hidden sm:block">·</span>
+                        <span className="text-[11px] text-muted-foreground hidden sm:block">
+                          {cycle.startups_evaluated} startup{cycle.startups_evaluated !== 1 ? 's' : ''} evaluated
+                        </span>
+                        <span className="text-[11px] text-muted-foreground hidden sm:block">·</span>
+                        <span className="text-[11px] text-muted-foreground hidden sm:block">
+                          Started {new Date(cycle.start_date).toLocaleDateString()}
+                        </span>
+                      </div>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
                       {isExpanded && totalCount > 0 && (
                         <span className="text-xs font-bold text-muted-foreground hidden sm:block">
-                          <span className="text-green-600">{eligibleCount}</span>/{totalCount} eligible
+                          <span className="text-green-600">{eligibleCount}</span>/{totalCount} qualify
                         </span>
                       )}
                       <ChevronRight size={16} className={cn('text-muted-foreground transition-transform', isExpanded && 'rotate-90')} />
                     </div>
                   </button>
 
-                  {/* Eligibility table */}
+                  {/* Quarter badges — separate row, outside the button to avoid nested-interactive issues */}
+                  <div className="px-5 pb-3 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] text-muted-foreground font-medium mr-0.5">Jump to quarter:</span>
+                    {[1, 2, 3, 4].map(q => {
+                      const matchedPeriod = periods.find(p => p.cycle_id === cycle.id && Number(p.quarter) === q);
+                      const status = q <= cycle.completed_periods ? 'done'
+                        : q === cycle.completed_periods + 1 ? 'active'
+                        : 'upcoming';
+                      return (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => {
+                            if (!matchedPeriod) return;
+                            handleExpandPeriod(matchedPeriod.id);
+                            setTimeout(() => {
+                              document.getElementById(`period-${matchedPeriod.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            }, 80);
+                          }}
+                          disabled={!matchedPeriod}
+                          title={matchedPeriod ? `Go to ${matchedPeriod.label}` : `Q${q} — period not found`}
+                          className={cn(
+                            'text-[10px] font-bold px-2 py-0.5 rounded-full border transition-all',
+                            matchedPeriod ? 'cursor-pointer hover:ring-2 hover:ring-primary/40' : 'cursor-not-allowed opacity-40',
+                            status === 'done' ? 'bg-green-100 text-green-700 border-green-200'
+                              : status === 'active' ? 'bg-primary/15 text-primary border-primary/30'
+                              : 'bg-secondary text-muted-foreground border-border'
+                          )}
+                        >
+                          Q{q}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Eligibility panel */}
                   {isExpanded && (
-                    <div className="border-t border-border px-5 py-5 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs font-bold text-muted-foreground uppercase tracking-wide">Competition Eligibility</p>
+                    <div className="border-t border-border px-5 py-5 space-y-4">
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <p className="text-sm font-bold text-foreground">Competition Eligibility</p>
+                          <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                            Startups that average {mark}/5 or above across all quarters can participate in competitions.
+                            Scores are calculated from the mentor assessments submitted each quarter.
+                          </p>
+                        </div>
                         <button
                           onClick={() => fetchCycleEligibility(cycle.id)}
                           disabled={eligLoading[cycle.id]}
-                          className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition disabled:opacity-50"
+                          className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition disabled:opacity-50 shrink-0"
                         >
                           <RefreshCw size={12} className={eligLoading[cycle.id] ? 'animate-spin' : ''} />
                           Refresh
@@ -2866,17 +2911,22 @@ function EvaluationsTab() {
                           <Loader2 size={18} className="animate-spin text-muted-foreground" />
                         </div>
                       ) : rows.length === 0 ? (
-                        <p className="text-sm text-muted-foreground text-center py-6">No startups evaluated in this cycle yet.</p>
+                        <div className="text-center py-8 border border-dashed border-border rounded-xl">
+                          <p className="text-sm text-muted-foreground">No assessments submitted yet for this cycle.</p>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            Scores will appear here once mentors start evaluating startups each quarter.
+                          </p>
+                        </div>
                       ) : (
                         <div className="overflow-x-auto rounded-xl border border-border">
                           <table className="w-full text-xs">
                             <thead className="bg-secondary/60">
                               <tr>
                                 <th className="px-3 py-2.5 text-left font-bold text-muted-foreground">Startup</th>
-                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Periods Evaluated</th>
-                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Avg Score</th>
-                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Required</th>
-                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Status</th>
+                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Quarters Scored</th>
+                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Average Score</th>
+                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Needed to Qualify</th>
+                                <th className="px-3 py-2.5 text-center font-bold text-muted-foreground">Competition Status</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-border">
@@ -2886,21 +2936,24 @@ function EvaluationsTab() {
                                     <p className="font-semibold text-foreground">{row.startup_name}</p>
                                     <p className="text-muted-foreground">{row.founder_name}</p>
                                   </td>
-                                  <td className="px-3 py-2.5 text-center text-muted-foreground">
-                                    {row.periods_evaluated} / {cycle.period_count}
+                                  <td className="px-3 py-2.5 text-center">
+                                    <span className={cn('font-semibold', row.periods_evaluated === cycle.period_count ? 'text-green-600' : 'text-muted-foreground')}>
+                                      {row.periods_evaluated}
+                                    </span>
+                                    <span className="text-muted-foreground"> / {cycle.period_count}</span>
                                   </td>
                                   <td className={cn('px-3 py-2.5 text-center font-bold', scoreColor(row.avg_score, mark))}>
-                                    {row.avg_score !== null ? row.avg_score.toFixed(2) : '—'}
+                                    {row.avg_score !== null ? `${row.avg_score.toFixed(2)}/5` : '—'}
                                   </td>
-                                  <td className="px-3 py-2.5 text-center text-muted-foreground">{mark.toFixed(1)}</td>
+                                  <td className="px-3 py-2.5 text-center text-muted-foreground">{mark.toFixed(1)}/5</td>
                                   <td className="px-3 py-2.5 text-center">
                                     {row.is_eligible ? (
                                       <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-green-50 text-green-700 border border-green-200 rounded-full font-bold text-[10px]">
-                                        <CheckCircle2 size={10} /> Eligible
+                                        <CheckCircle2 size={10} /> Qualifies
                                       </span>
                                     ) : (
                                       <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-50 text-red-600 border border-red-200 rounded-full font-bold text-[10px]">
-                                        <AlertCircle size={10} /> Not Eligible
+                                        <AlertCircle size={10} /> Does Not Qualify
                                       </span>
                                     )}
                                   </td>
@@ -2921,18 +2974,32 @@ function EvaluationsTab() {
 
       <div className="border-t border-border" />
 
-      {/* ── Section 2: Individual Periods ───────────────────────────────── */}
+      {/* ── Section 2: Quarterly Periods ────────────────────────────────── */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-xl font-black text-foreground">Evaluation Periods</h2>
-            <p className="text-sm text-muted-foreground mt-0.5">Track mentor submission compliance for each quarterly period.</p>
+            <button
+              onClick={() => setPeriodsDescOpen(v => !v)}
+              className="flex items-center gap-2 group text-left"
+            >
+              <h2 className="text-base font-bold text-foreground flex items-center gap-2">
+                <Activity className="w-4 h-4 text-primary shrink-0" /> Quarterly Check-ins
+              </h2>
+              <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${periodsDescOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {periodsDescOpen && (
+              <p className="text-xs text-muted-foreground mt-1 leading-relaxed max-w-2xl">
+                Each period is one quarter of an evaluation cycle. During a period: the startup submits a progress report,
+                then their assigned mentor scores them using the rubric.
+                Periods are created automatically when you start a cycle — you can also add standalone ones here.
+              </p>
+            )}
           </div>
           <button
             onClick={() => setCreatingPeriod(v => !v)}
             className="flex items-center gap-2 px-4 py-2 text-sm font-bold bg-secondary text-foreground border border-border rounded-xl hover:bg-secondary/80 transition shrink-0"
           >
-            <Plus size={15} /> New Period
+            <Plus size={15} /> Add Period
           </button>
         </div>
 
@@ -2945,34 +3012,39 @@ function EvaluationsTab() {
         )}
 
         {!loading && periods.length === 0 ? (
-          <div className="text-center py-10 border border-dashed border-border rounded-2xl">
-            <Calendar size={28} className="mx-auto text-muted-foreground mb-2" />
+          <div className="text-center py-10 border-2 border-dashed border-border rounded-2xl bg-secondary/10">
+            <Activity size={28} className="mx-auto text-muted-foreground/30 mb-2" />
             <p className="text-sm font-bold text-foreground">No periods yet</p>
-            <p className="text-xs text-muted-foreground mt-1">Periods are auto-created when you create a cycle, or add one manually above.</p>
+            <p className="text-xs text-muted-foreground mt-1 max-w-xs mx-auto">
+              Periods are created automatically when you create an evaluation cycle. You can also add a standalone period manually above.
+            </p>
           </div>
         ) : (
           <div className="space-y-3">
             {periods.map(period => {
               const open = isOpen(period);
+              const upcoming = new Date() < new Date(period.start_date);
               const submitted = Number(period.submitted_assessments);
               const total = Number(period.total_mentors);
               const pct = total > 0 ? Math.round((submitted / total) * 100) : 0;
               const isExpandedP = expandedPeriod === period.id;
 
               return (
-                <div key={period.id} className="border border-border rounded-2xl overflow-hidden">
+                <div key={period.id} id={`period-${period.id}`} className="border border-border rounded-2xl overflow-hidden bg-card">
                   <button
                     onClick={() => handleExpandPeriod(period.id)}
                     className="w-full flex items-center justify-between px-5 py-4 hover:bg-secondary/10 transition text-left"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-black text-foreground text-sm">{period.label}</span>
+                        <span className="font-bold text-foreground text-sm">{period.label}</span>
                         <span className={cn(
                           'text-[10px] font-bold px-2 py-0.5 rounded-full border',
-                          open ? 'bg-green-50 text-green-700 border-green-200' : 'bg-secondary text-muted-foreground border-border'
+                          open ? 'bg-green-50 text-green-700 border-green-200'
+                            : upcoming ? 'bg-blue-50 text-blue-700 border-blue-200'
+                            : 'bg-secondary text-muted-foreground border-border'
                         )}>
-                          {open ? 'Open' : new Date() < new Date(period.start_date) ? 'Upcoming' : 'Closed'}
+                          {open ? 'Open — Accepting Submissions' : upcoming ? 'Upcoming' : 'Closed'}
                         </span>
                         {period.rubric_name && (
                           <span className="text-[10px] text-muted-foreground border border-border px-2 py-0.5 rounded-full">
@@ -2980,28 +3052,48 @@ function EvaluationsTab() {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-muted-foreground mt-0.5">
+                      <p className="text-xs text-muted-foreground mt-1">
                         {new Date(period.start_date).toLocaleDateString()} – {new Date(period.end_date).toLocaleDateString()}
                       </p>
+                      {/* Submission progress bar */}
+                      {total > 0 && (
+                        <div className="flex items-center gap-2 mt-2">
+                          <div className="w-28 h-1.5 rounded-full bg-border overflow-hidden shrink-0">
+                            <div
+                              className={cn(
+                                'h-full rounded-full transition-all',
+                                pct === 100 ? 'bg-green-500' : pct > 50 ? 'bg-amber-500' : 'bg-red-400'
+                              )}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className={cn(
+                            'text-[11px] font-semibold',
+                            pct === 100 ? 'text-green-600' : pct > 50 ? 'text-amber-600' : 'text-red-600'
+                          )}>
+                            {submitted}/{total} mentor assessments submitted
+                          </span>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex items-center gap-4 shrink-0">
-                      <div className="text-right hidden sm:block">
-                        <p className="text-xs font-bold text-muted-foreground">Evaluated</p>
-                        <p className={cn('text-sm font-black', pct === 100 ? 'text-green-600' : pct > 50 ? 'text-amber-600' : 'text-red-600')}>
-                          {submitted}/{total}
-                        </p>
-                      </div>
-                      <ChevronRight size={16} className={cn('text-muted-foreground transition-transform', isExpandedP && 'rotate-90')} />
-                    </div>
+                    <ChevronRight size={16} className={cn('text-muted-foreground transition-transform shrink-0 ml-3', isExpandedP && 'rotate-90')} />
                   </button>
 
                   {isExpandedP && (
                     <div className="border-t border-border px-5 py-5 space-y-3">
-                      <div className="flex justify-end">
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <p className="text-sm font-bold text-foreground">Mentor & Startup Submission Status</p>
+                          <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                            Each row is one mentor–startup pair. For a complete quarter:
+                            (1) the startup must submit a progress report, and (2) the mentor must score the startup.
+                            Both columns should show green before this period closes.
+                          </p>
+                        </div>
                         <button
                           onClick={() => fetchCompliance(period.id)}
                           disabled={!!complianceLoading[period.id]}
-                          className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition disabled:opacity-50"
+                          className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition disabled:opacity-50 shrink-0"
                         >
                           <RefreshCw size={12} className={complianceLoading[period.id] ? 'animate-spin' : ''} />
                           Refresh

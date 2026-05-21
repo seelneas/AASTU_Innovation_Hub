@@ -6,6 +6,7 @@ const { generateAccessToken, generateRefreshToken, generateOTP } = require('../u
 const { blacklistToken } = require('../services/tokenBlacklist');
 const emailService = require('../services/emailService');
 const { validatePassword } = require('../utils/passwordPolicy');
+const { createNotificationInternal } = require('./notificationController');
 
 // Helper: store refresh token in DB
 async function storeRefreshToken(userId, refreshToken, req) {
@@ -792,7 +793,10 @@ exports.changePassword = async (req, res, next) => {
   }
 
   try {
-    const userResult = await db.query('SELECT password_hash FROM users WHERE id = $1', [req.user.user_id]);
+    const userResult = await db.query(
+      'SELECT password_hash, must_change_password, invited_by FROM users WHERE id = $1',
+      [req.user.user_id]
+    );
     if (!userResult.rows.length) {
       return res.status(404).json({
         success: false,
@@ -801,6 +805,7 @@ exports.changePassword = async (req, res, next) => {
     }
     const user = userResult.rows[0];
     const hasPassword = Boolean(user.password_hash);
+    const wasFirstLogin = user.must_change_password;
 
     if (hasPassword) {
       if (!current_password || typeof current_password !== 'string') {
@@ -840,6 +845,19 @@ exports.changePassword = async (req, res, next) => {
       [req.user.user_id]
     );
     await db.query('COMMIT');
+
+    if (wasFirstLogin && user.invited_by) {
+      const staffResult = await db.query('SELECT full_name, role FROM users WHERE id = $1', [req.user.user_id]);
+      if (staffResult.rows.length) {
+        const { full_name, role } = staffResult.rows[0];
+        await createNotificationInternal(
+          user.invited_by, 'success',
+          'Staff Account Activated',
+          `${full_name} has set their password and is now active on the platform as ${role}.`,
+          '/dashboard/coordinator?tab=staff'
+        );
+      }
+    }
 
     res.status(200).json({
       success: true,

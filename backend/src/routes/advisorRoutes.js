@@ -4,16 +4,8 @@ const authMiddleware = require('../middleware/authMiddleware');
 const roleGuard = require('../middleware/roleGuard');
 const ctrl = require('../controllers/advisorController');
 
-// Public: validate invite token + register via invite
-router.get('/invite/validate/:token', ctrl.validateInviteToken);
-router.post('/register', ctrl.registerViaInvite);
-
-// All other routes require auth
+// All routes require auth
 router.use(authMiddleware);
-
-// Coordinator: manage invites
-router.post('/invite', roleGuard(['CRD']), ctrl.generateInvite);
-router.get('/invites', roleGuard(['CRD']), ctrl.listInvites);
 
 // Advisor: profile management
 router.get('/profile', roleGuard(['ADV']), ctrl.getMyProfile);
