@@ -25,6 +25,14 @@ router.get('/my-startups', roleGuard(['ADV']), ctrl.getMyStartups);
 router.get('/projects', roleGuard(['ADV']), ctrl.browseIncubationProjects);
 router.post('/connections/offer', roleGuard(['ADV']), ctrl.requestToAdvise);
 
+// Meetings (advisor)
+router.post('/meetings', roleGuard(['ADV']), ctrl.scheduleMeeting);
+router.get('/meetings', roleGuard(['ADV']), ctrl.getMeetings);
+router.patch('/meetings/:id/cancel', roleGuard(['ADV']), ctrl.cancelMeeting);
+
+// Meetings (innovator view)
+router.get('/meetings/my-startup', roleGuard(['STU']), ctrl.getStartupMeetings);
+
 // Innovator: view and respond to advisor-initiated requests
 router.get('/connections/offers', roleGuard(['STU']), ctrl.getAdvisorOffers);
 router.patch('/connections/:id/respond', roleGuard(['STU']), ctrl.respondToAdvisorOffer);

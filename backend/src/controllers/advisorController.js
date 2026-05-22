@@ -423,7 +423,8 @@ exports.getMyStartups = async (req, res) => {
     // For advisor: accepted startup connections
     const result = await db.query(
       `SELECT ac.id AS connection_id, s.id AS startup_id, s.name AS startup_name,
-              s.department, s.pipeline_stage, s.pipeline_status,
+              s.department, s.pipeline_stage, s.pipeline_status, s.application_id,
+              s.notes AS description, s.budget_requested,
               u.full_name AS innovator_name, u.email AS innovator_email
        FROM advisor_connections ac
        JOIN startups s ON s.id = ac.startup_id
@@ -439,3 +440,146 @@ exports.getMyStartups = async (req, res) => {
   }
 };
 
+
+// ─── Advisor: Meetings ────────────────────────────────────────────────────────
+
+/**
+ * POST /api/v1/advisor/meetings
+ * Schedule a meeting with an innovator for a connected startup.
+ */
+exports.scheduleMeeting = async (req, res) => {
+  try {
+    const { startup_id, title, description, scheduled_at, duration_minutes, location } = req.body;
+
+    if (!startup_id || !title || !scheduled_at) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id, title, and scheduled_at are required.' } });
+    }
+
+    // Verify advisor is connected to this startup
+    const conn = await db.query(
+      `SELECT ac.id, s.user_id AS innovator_id, s.name AS startup_name, u.full_name AS advisor_name
+       FROM advisor_connections ac
+       JOIN startups s ON s.id = ac.startup_id
+       JOIN users u ON u.id = ac.advisor_id
+       WHERE ac.advisor_id = $1 AND ac.startup_id = $2 AND ac.status = 'accepted'`,
+      [req.user.id, startup_id]
+    );
+    if (conn.rows.length === 0) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You are not connected to this startup.' } });
+    }
+
+    const { innovator_id, startup_name, advisor_name } = conn.rows[0];
+
+    const result = await db.query(
+      `INSERT INTO advisor_meetings (advisor_id, startup_id, title, description, scheduled_at, duration_minutes, location)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING *`,
+      [req.user.id, startup_id, title, description || null, scheduled_at, duration_minutes || 60, location || null]
+    );
+
+    const meeting = result.rows[0];
+
+    // Notify the innovator
+    const meetingDate = new Date(scheduled_at).toLocaleString('en-US', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+      hour: '2-digit', minute: '2-digit',
+    });
+    await createNotificationInternal(
+      innovator_id,
+      'info',
+      `Meeting Scheduled — ${title}`,
+      `${advisor_name} has scheduled a meeting with you about "${startup_name}" on ${meetingDate}.${location ? ` Location: ${location}` : ''}`,
+      '/dashboard/innovator?tab=incubation&subtab=meetings'
+    );
+
+    res.status(201).json({ success: true, data: meeting });
+  } catch (err) {
+    console.error('Schedule meeting error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to schedule meeting.' } });
+  }
+};
+
+/**
+ * GET /api/v1/advisor/meetings?startup_id=xxx
+ * Get all meetings for a specific startup (advisor must be connected).
+ */
+exports.getMeetings = async (req, res) => {
+  try {
+    const { startup_id } = req.query;
+    if (!startup_id) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id is required.' } });
+    }
+
+    const result = await db.query(
+      `SELECT m.*, u.full_name AS advisor_name
+       FROM advisor_meetings m
+       JOIN users u ON u.id = m.advisor_id
+       WHERE m.advisor_id = $1 AND m.startup_id = $2
+       ORDER BY m.scheduled_at ASC`,
+      [req.user.id, startup_id]
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get meetings error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch meetings.' } });
+  }
+};
+
+/**
+ * PATCH /api/v1/advisor/meetings/:id/cancel
+ * Cancel a scheduled meeting.
+ */
+exports.cancelMeeting = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const result = await db.query(
+      `UPDATE advisor_meetings SET status = 'cancelled', updated_at = NOW()
+       WHERE id = $1 AND advisor_id = $2 AND status = 'scheduled'
+       RETURNING *`,
+      [id, req.user.id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Meeting not found or already cancelled.' } });
+    }
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Cancel meeting error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to cancel meeting.' } });
+  }
+};
+
+/**
+ * GET /api/v1/advisor/meetings/my-startup?startup_id=xxx
+ * Innovator: get all meetings scheduled for their startup.
+ */
+exports.getStartupMeetings = async (req, res) => {
+  try {
+    const { startup_id } = req.query;
+    if (!startup_id) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id is required.' } });
+    }
+
+    // Verify the requesting user owns this startup
+    const ownership = await db.query(
+      'SELECT id FROM startups WHERE id = $1 AND user_id = $2',
+      [startup_id, req.user.id]
+    );
+    if (ownership.rows.length === 0) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not your startup.' } });
+    }
+
+    const result = await db.query(
+      `SELECT m.*, u.full_name AS advisor_name, u.email AS advisor_email
+       FROM advisor_meetings m
+       JOIN users u ON u.id = m.advisor_id
+       WHERE m.startup_id = $1
+       ORDER BY m.scheduled_at ASC`,
+      [startup_id]
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get startup meetings error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch meetings.' } });
+  }
+};

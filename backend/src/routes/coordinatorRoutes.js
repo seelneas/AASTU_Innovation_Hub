@@ -20,6 +20,8 @@ router.patch('/startups/:id/graduate', ctrl.graduateStartup);
 // Competitions
 router.get('/competitions', ctrl.getCompetitions);
 router.post('/competitions', ctrl.createCompetition);
+router.patch('/competitions/:id', ctrl.updateCompetition);
+router.delete('/competitions/:id', ctrl.deleteCompetition);
 router.patch('/competitions/:id/grant-limit', ctrl.setCompetitionGrantLimit);
 router.patch('/competitions/:id/add-participant', ctrl.addParticipant);
 router.patch('/competitions/:id/select-winners', ctrl.selectWinners);

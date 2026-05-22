@@ -59,6 +59,48 @@ export async function requestToAdvise(startup_id: string, message?: string): Pro
   return res.data.data;
 }
 
+// ── Meetings ──────────────────────────────────────────────────────────────────
+
+export interface AdvisorMeeting {
+  id: string;
+  advisor_id: string;
+  startup_id: string;
+  title: string;
+  description: string | null;
+  scheduled_at: string;
+  duration_minutes: number;
+  location: string | null;
+  status: 'scheduled' | 'completed' | 'cancelled';
+  created_at: string;
+}
+
+export async function scheduleMeeting(data: {
+  startup_id: string;
+  title: string;
+  description?: string;
+  scheduled_at: string;
+  duration_minutes: number;
+  location?: string;
+}): Promise<AdvisorMeeting> {
+  const res = await api.post('/advisor/meetings', data);
+  return res.data.data;
+}
+
+export async function getMeetings(startupId: string): Promise<AdvisorMeeting[]> {
+  const res = await api.get('/advisor/meetings', { params: { startup_id: startupId } });
+  return res.data.data;
+}
+
+export async function cancelMeeting(meetingId: string): Promise<AdvisorMeeting> {
+  const res = await api.patch(`/advisor/meetings/${meetingId}/cancel`);
+  return res.data.data;
+}
+
+export async function getStartupMeetings(startupId: string): Promise<AdvisorMeeting[]> {
+  const res = await api.get('/advisor/meetings/my-startup', { params: { startup_id: startupId } });
+  return res.data.data;
+}
+
 // ── Innovator: View and respond to advisor-initiated requests ─────────────────
 
 export async function getAdvisorOffers(): Promise<AdvisorConnection[]> {

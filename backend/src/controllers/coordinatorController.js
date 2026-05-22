@@ -382,6 +382,67 @@ exports.createCompetition = async (req, res) => {
 };
 
 /**
+ * PATCH /api/v1/coordinator/competitions/:id
+ * Update name, description, date, or max_winners of a non-completed competition.
+ */
+exports.updateCompetition = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, description, date, max_winners } = req.body;
+
+    const existing = await db.query('SELECT * FROM competitions WHERE id = $1', [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Competition not found.' } });
+    }
+    if (existing.rows[0].winners_selected) {
+      return res.status(400).json({ success: false, error: { code: 'ALREADY_COMPLETED', message: 'Cannot edit a competition after winners have been selected.' } });
+    }
+
+    const result = await db.query(
+      `UPDATE competitions
+       SET name        = COALESCE($1, name),
+           description = COALESCE($2, description),
+           date        = COALESCE($3, date),
+           max_winners = COALESCE($4, max_winners),
+           updated_at  = NOW()
+       WHERE id = $5
+       RETURNING *`,
+      [name ?? null, description ?? null, date ?? null, max_winners ?? null, id]
+    );
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Update competition error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to update competition.' } });
+  }
+};
+
+/**
+ * DELETE /api/v1/coordinator/competitions/:id
+ * Delete a competition that has not yet had winners selected.
+ */
+exports.deleteCompetition = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const existing = await db.query('SELECT * FROM competitions WHERE id = $1', [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Competition not found.' } });
+    }
+    if (existing.rows[0].winners_selected) {
+      return res.status(400).json({ success: false, error: { code: 'ALREADY_COMPLETED', message: 'Cannot delete a competition after winners have been selected.' } });
+    }
+
+    await db.query('DELETE FROM competition_participants WHERE competition_id = $1', [id]);
+    await db.query('DELETE FROM competitions WHERE id = $1', [id]);
+
+    res.status(204).end();
+  } catch (err) {
+    console.error('Delete competition error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to delete competition.' } });
+  }
+};
+
+/**
  * PATCH /api/v1/coordinator/competitions/:id/grant-limit
  * Set or update the grant limit for a competition.
  * Body: { grant_limit }

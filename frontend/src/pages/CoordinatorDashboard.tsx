@@ -615,6 +615,16 @@ function CompetitionsTab() {
   const [savingLimitId, setSavingLimitId] = useState<string | null>(null);
   const [limitError, setLimitError] = useState('');
 
+  // Edit competition modal
+  const [editModal, setEditModal] = useState<Competition | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', description: '', date: '', max_winners: '3' });
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+
+  // Delete confirmation modal
+  const [deleteModal, setDeleteModal] = useState<Competition | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   // Add-participants modal state
   const [participantModal, setParticipantModal]         = useState<Competition | null>(null);
   const [allStartups, setAllStartups]                   = useState<PipelineItem[]>([]);
@@ -679,6 +689,52 @@ function CompetitionsTab() {
       setLimitError((e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || 'Failed to save limit.');
     } finally {
       setSavingLimitId(null);
+    }
+  };
+
+  const openEditModal = (c: Competition) => {
+    setEditModal(c);
+    setEditForm({
+      name: c.name,
+      description: c.description ?? '',
+      date: c.date.slice(0, 10),
+      max_winners: String(c.max_winners),
+    });
+    setSaveError('');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editModal) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      const updated = await coordinatorService.updateCompetition(editModal.id, {
+        name: editForm.name,
+        description: editForm.description || undefined,
+        date: editForm.date,
+        max_winners: parseInt(editForm.max_winners) || 3,
+      });
+      setComps(prev => prev.map(c => c.id === updated.id ? { ...c, ...updated } : c));
+      setEditModal(null);
+    } catch (e: unknown) {
+      setSaveError((e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || 'Failed to save changes.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteModal) return;
+    setDeleting(true);
+    try {
+      await coordinatorService.deleteCompetition(deleteModal.id);
+      setComps(prev => prev.filter(c => c.id !== deleteModal.id));
+      setDeleteModal(null);
+    } catch {
+      // silently fail — competition likely has participants
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -880,9 +936,29 @@ function CompetitionsTab() {
             <div key={c.id} className="bg-card rounded-xl border border-border p-5 hover:shadow-md hover:border-primary/30 transition-all duration-200">
               <div className="flex items-start justify-between mb-3 gap-2">
                 <h4 className="font-semibold text-foreground text-sm leading-tight">{c.name}</h4>
-                <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium shrink-0', compStatusStyle[c.status])}>
-                  {c.status}
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium', compStatusStyle[c.status])}>
+                    {c.status}
+                  </span>
+                  {!c.winners_selected && (
+                    <>
+                      <button
+                        onClick={() => openEditModal(c)}
+                        title="Edit competition"
+                        className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                      >
+                        <Settings2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setDeleteModal(c)}
+                        title="Delete competition"
+                        className="p-1.5 rounded-lg text-muted-foreground hover:text-red-500 hover:bg-red-50 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
               {c.description && <p className="text-xs text-muted-foreground mb-3">{c.description}</p>}
               <div className="grid grid-cols-3 gap-2 text-center mb-4">
@@ -1177,6 +1253,128 @@ function CompetitionsTab() {
                     );
                   })
                 )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ── Edit Competition Modal ──────────────────────────────────────── */}
+      <AnimatePresence>
+        {editModal && (
+          <motion.div
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+            onClick={() => setEditModal(null)}
+          >
+            <motion.form
+              initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
+              onClick={e => e.stopPropagation()}
+              onSubmit={handleSaveEdit}
+              className="bg-card rounded-2xl border border-border shadow-2xl w-full max-w-md p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-foreground">Edit Competition</h3>
+                <button type="button" onClick={() => setEditModal(null)} className="p-1 hover:bg-secondary rounded-lg">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs text-muted-foreground mb-1 block">Name *</label>
+                  <input
+                    required
+                    value={editForm.name}
+                    onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
+                    className="w-full px-3 py-2 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary bg-background"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-muted-foreground mb-1 block">Description</label>
+                  <input
+                    value={editForm.description}
+                    onChange={e => setEditForm(f => ({ ...f, description: e.target.value }))}
+                    className="w-full px-3 py-2 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary bg-background"
+                    placeholder="Optional"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs text-muted-foreground mb-1 block">Date *</label>
+                    <input
+                      required
+                      type="date"
+                      value={editForm.date}
+                      onChange={e => setEditForm(f => ({ ...f, date: e.target.value }))}
+                      className="w-full px-3 py-2 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary bg-background"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground mb-1 block">Max Winners</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={editForm.max_winners}
+                      onChange={e => setEditForm(f => ({ ...f, max_winners: e.target.value }))}
+                      className="w-full px-3 py-2 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary bg-background"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {saveError && <p className="text-xs text-red-500">{saveError}</p>}
+
+              <div className="flex gap-2 justify-end pt-1">
+                <button type="button" onClick={() => setEditModal(null)}
+                  className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-secondary transition-colors">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving}
+                  className="px-4 py-2 text-sm bg-primary text-white rounded-lg hover:bg-primary/90 disabled:opacity-50 flex items-center gap-2 transition-colors">
+                  {saving && <Loader2 className="w-3 h-3 animate-spin" />}
+                  Save Changes
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ── Delete Confirmation Modal ───────────────────────────────────── */}
+      <AnimatePresence>
+        {deleteModal && (
+          <motion.div
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+            onClick={() => setDeleteModal(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
+              onClick={e => e.stopPropagation()}
+              className="bg-card rounded-2xl border border-border shadow-2xl w-full max-w-sm p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-foreground">Delete Competition</h3>
+                <button onClick={() => setDeleteModal(null)} className="p-1 hover:bg-secondary rounded-lg">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Are you sure you want to delete <strong className="text-foreground">"{deleteModal.name}"</strong>?
+                This will also remove all participants. This action cannot be undone.
+              </p>
+              <div className="flex gap-2 justify-end">
+                <button onClick={() => setDeleteModal(null)}
+                  className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-secondary transition-colors">
+                  Cancel
+                </button>
+                <button onClick={handleDelete} disabled={deleting}
+                  className="px-4 py-2 text-sm bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50 flex items-center gap-2 transition-colors">
+                  {deleting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                  Delete
+                </button>
               </div>
             </motion.div>
           </motion.div>
