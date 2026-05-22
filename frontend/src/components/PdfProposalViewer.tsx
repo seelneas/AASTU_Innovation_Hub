@@ -1,22 +1,20 @@
-import { useState, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import SignatureCanvas from 'react-signature-canvas';
-import { useRef } from 'react';
 import {
   MessageSquare, Plus, Trash2, CheckCircle2, PenLine, Eraser,
-  Send, Loader2, AlertCircle, ChevronDown, Save, RotateCcw, Eye, Edit3, Download,
+  Send, Loader2, AlertCircle, ChevronDown, RotateCcw, Download, Upload, FileText,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { IncubationDocument, ProposalComment } from '@/types';
 import { useAuth } from '@/context/AuthContext';
-import { ScrollToSign } from './ScrollToSign';
-import { ProposalTemplate } from './DocumentTemplates';
 import {
-  saveDocument,
   submitProposalToAdvisor,
   saveAdvisorComments,
   signDocument,
+  uploadProposalPdf,
+  fetchPdfBlobUrl,
+  getProposalTemplatePath,
 } from '@/services/incubationDocService';
-import api from '@/lib/api';
 
 const MAX_REVISIONS = 15;
 
@@ -44,138 +42,158 @@ const PROPOSAL_SECTIONS = [
   '21. Declaration of Applicants',
 ];
 
-interface TeamMember { name: string; email: string; phone: string; role: string; }
+// ── PDF blob URL hook ──────────────────────────────────────────────────────────
+function usePdfBlobUrl(startupId: string, pdfFilePath: string | null | undefined) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
-// ── Proposal fill form ─────────────────────────────────────────────────────────
-function ProposalFillForm({
-  data,
-  onChange,
-}: {
-  data: Record<string, unknown>;
-  onChange: (k: string, v: unknown) => void;
-}) {
-  const members: TeamMember[] = Array.isArray(data.team_members)
-    ? (data.team_members as TeamMember[])
-    : [];
+  useEffect(() => {
+    if (!pdfFilePath) { setUrl(null); return; }
+    let blobUrl = '';
+    setLoading(true);
+    fetchPdfBlobUrl(`/incubation/documents/${startupId}/proposal/pdf`)
+      .then(u => { blobUrl = u; setUrl(u); })
+      .catch(() => setUrl(null))
+      .finally(() => setLoading(false));
+    return () => { if (blobUrl) URL.revokeObjectURL(blobUrl); };
+  }, [startupId, pdfFilePath]);
 
-  const addMember = () =>
-    onChange('team_members', [...members, { name: '', email: '', phone: '', role: '' }]);
-  const removeMember = (i: number) =>
-    onChange('team_members', members.filter((_, idx) => idx !== i));
-  const updateMember = (i: number, key: keyof TeamMember, val: string) => {
-    const rows = [...members];
-    rows[i] = { ...rows[i], [key]: val };
-    onChange('team_members', rows);
+  return { url, loading };
+}
+
+// ── Download PDF button ────────────────────────────────────────────────────────
+function DownloadProposalPdf({ startupId, fileName }: { startupId: string; fileName?: string | null }) {
+  const [loading, setLoading] = useState(false);
+
+  const handleDownload = async () => {
+    setLoading(true);
+    try {
+      const blobUrl = await fetchPdfBlobUrl(`/incubation/documents/${startupId}/proposal/pdf`);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName || 'AASTU_Detailed_Proposal.pdf';
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+    } catch { /* silent */ } finally {
+      setLoading(false);
+    }
   };
 
-  const textField = (key: string, label: string, hint?: string, rows = 4) => (
-    <div key={key} className="space-y-1.5">
-      <label className="block text-xs font-bold text-primary uppercase tracking-wide">{label}</label>
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-      <textarea
-        value={String(data[key] || '')}
-        onChange={e => onChange(key, e.target.value)}
-        rows={rows}
-        className="w-full px-3 py-2.5 border border-border rounded-xl text-sm bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-y"
-      />
-    </div>
+  return (
+    <button
+      onClick={handleDownload}
+      disabled={loading}
+      className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-lg text-xs font-medium hover:bg-secondary transition disabled:opacity-40"
+    >
+      {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+      Download PDF
+    </button>
   );
+}
+
+// ── PDF viewer panel ───────────────────────────────────────────────────────────
+function PdfViewerPanel({ startupId, pdfFilePath, pdfOriginalName }: {
+  startupId: string;
+  pdfFilePath: string | null | undefined;
+  pdfOriginalName?: string | null;
+}) {
+  const { url, loading } = usePdfBlobUrl(startupId, pdfFilePath);
 
   return (
-    <div className="space-y-6">
-
-      {/* Section 1: Team Members */}
-      <div className="space-y-2">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <p className="text-xs font-bold text-primary uppercase tracking-wide">1. Lead Applicant &amp; Team Members</p>
-            <p className="text-xs text-muted-foreground mt-0.5">Attach CV of each member (max 2 pages). Include supervisor name if students/alumni.</p>
-          </div>
-          <button
-            onClick={addMember}
-            className="flex items-center gap-1 text-xs text-primary font-medium hover:underline flex-shrink-0 mt-0.5"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Member
-          </button>
-        </div>
-
-        {members.length === 0 && (
-          <p className="text-xs text-muted-foreground italic py-2 px-3 border border-dashed border-border rounded-xl">
-            No team members added yet. Click "Add Member" to start.
-          </p>
-        )}
-
-        <div className="space-y-2">
-          {members.map((m, i) => (
-            <div key={i} className="p-3 border border-border rounded-xl bg-secondary/10 space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                {([
-                  { key: 'name' as const, placeholder: 'Full Name' },
-                  { key: 'email' as const, placeholder: 'Email Address' },
-                  { key: 'phone' as const, placeholder: 'Phone Number' },
-                  { key: 'role' as const, placeholder: 'Role in Team (e.g. Lead, Member)' },
-                ] as { key: keyof TeamMember; placeholder: string }[]).map(f => (
-                  <input
-                    key={f.key}
-                    type="text"
-                    value={m[f.key]}
-                    onChange={e => updateMember(i, f.key, e.target.value)}
-                    placeholder={f.placeholder}
-                    className="px-3 py-2 border border-border rounded-lg text-xs bg-background focus:border-primary focus:ring-1 focus:ring-primary/20 transition"
-                  />
-                ))}
-              </div>
-              <button
-                onClick={() => removeMember(i)}
-                className="flex items-center gap-1 text-xs text-red-400 hover:text-red-600 transition"
-              >
-                <Trash2 className="w-3.5 h-3.5" /> Remove
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Sections 2–20 */}
-      {textField('project_title', '2. Name / Title of the Innovation Incubation Project', undefined, 2)}
-      {textField('thematic_area', '3. Thematic Area of the Innovation Incubation Project', undefined, 2)}
-      {textField('summary_background', '4. Summary Background Context', 'Max. 150 words', 4)}
-      {textField('description_objectives', '5. Brief Description — Objectives, Core Functions, Main Components, Demand & Key Users', 'Max. 600 words', 6)}
-      {textField('innovation_novelty', '6. What Makes This Innovation New and Innovative?', 'Max. 100 words', 3)}
-      {textField('pilot_plan', '7. Where Will the Product / Service Be Piloted and Commercialized?', 'Max. 100 words', 3)}
-      {textField('market_comparison', '8. Similar Products / Services in the Market?', 'Max. 100 words', 3)}
-      {textField('feasibility', '9. Technical and Economic Feasibility', 'Max. 100 words', 3)}
-      {textField('expected_results', '10. Expected Results', 'Max. 100 words', 3)}
-      {textField('target_beneficiaries', '11. Target Beneficiaries', undefined, 3)}
-      {textField('beneficiary_needs', '12. How Does the Product / Service Address Beneficiary Needs?', 'Max. 100 words', 3)}
-      {textField('social_economic_outcomes', '13. Social, Economic and Development Outcomes', 'Max. 100 words', 3)}
-      {textField('expected_outputs', '14. Expected Outputs and Long-Term Impact', 'Max. 200 words', 4)}
-      {textField('success_measurement', '15. How Will You Measure Success?', undefined, 3)}
-      {textField('challenges_mitigation', '16. Unanticipated Challenges and Mitigation Strategies', 'Max. 100 words', 3)}
-      {textField('additional_info', '17. Additional Information', 'Max. 100 words (optional)', 3)}
-      {textField('budget_estimate', '18. Budget Estimate Summary', 'Brief summary — see Budget List document for full breakdown.', 3)}
-      {textField('schedule', '19. Schedule of Activities / Timetable', undefined, 4)}
-      {textField('references', '20. References', 'Optional', 3)}
-
-      {/* Section 21 — static declaration */}
-      <div className="space-y-1.5">
-        <p className="text-xs font-bold text-primary uppercase tracking-wide">21. Declaration of Applicants</p>
-        <div className="border-l-4 border-primary/60 pl-3 py-2.5 bg-secondary/20 rounded-r-xl">
-          <p className="text-xs text-muted-foreground italic leading-relaxed">
-            We declare that the information presented in this form and accompanying documents is true and verifiable.
-            We further understand that there is no legal recourse possible against the evaluation panel's decision,
-            including in the event of non-selection or rejection; or, if an award is made but we do not complete
-            the detailed work plan within the specified time-frame or it is considered of insufficient quality as
-            determined by the University.
+    <div className="border border-border rounded-xl overflow-hidden">
+      <div className="px-4 py-2.5 border-b border-border bg-secondary/20 flex items-center justify-between">
+        <div className="flex items-center gap-2 min-w-0">
+          <FileText className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide truncate">
+            {pdfOriginalName || 'Proposal Document'}
           </p>
         </div>
-        <p className="text-xs text-muted-foreground">Your digital signature in the "Preview &amp; Sign" tab constitutes your declaration.</p>
+        {pdfFilePath && <DownloadProposalPdf startupId={startupId} fileName={pdfOriginalName} />}
       </div>
+      {loading ? (
+        <div className="flex items-center justify-center h-48 text-muted-foreground gap-2 text-sm bg-secondary/10">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading PDF…
+        </div>
+      ) : url ? (
+        <iframe src={url} title="Proposal PDF" className="w-full bg-white" style={{ height: 560 }} />
+      ) : (
+        <div className="flex items-center justify-center h-48 text-muted-foreground text-sm bg-secondary/10">
+          PDF not available.
+        </div>
+      )}
     </div>
   );
 }
 
-// ── Standalone signature pad ──────────────────────────────────────────────────
+// ── PDF upload area ────────────────────────────────────────────────────────────
+function PdfUploadArea({ startupId, onUploaded, hasExisting }: {
+  startupId: string;
+  onUploaded: () => void;
+  hasExisting?: boolean;
+}) {
+  const [uploading, setUploading] = useState(false);
+  const [err, setErr] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type !== 'application/pdf') { setErr('Please select a PDF file.'); return; }
+    setUploading(true); setErr('');
+    try {
+      await uploadProposalPdf(startupId, file);
+      onUploaded();
+    } catch (ex: unknown) {
+      setErr(
+        (ex as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message
+        || 'Upload failed. Please try again.'
+      );
+    } finally { setUploading(false); if (e.target) e.target.value = ''; }
+  };
+
+  return (
+    <div className="border-2 border-dashed border-border rounded-xl p-8 text-center space-y-4 bg-secondary/10">
+      <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto">
+        <Upload className="w-6 h-6 text-primary" />
+      </div>
+      <div>
+        <p className="font-semibold text-foreground text-sm">
+          {hasExisting ? 'Replace Proposal PDF' : 'Upload your Proposal PDF'}
+        </p>
+        <p className="text-xs text-muted-foreground mt-1">
+          {hasExisting
+            ? 'Upload a revised PDF. This will replace the current file.'
+            : 'Download the official AASTU template, complete it, then upload your filled proposal.'}
+        </p>
+      </div>
+      <div className="flex flex-col sm:flex-row gap-3 justify-center">
+        {!hasExisting && (
+          <a
+            href={getProposalTemplatePath()}
+            download
+            className="flex items-center gap-2 px-4 py-2 border border-border rounded-xl text-xs font-medium hover:bg-secondary transition"
+          >
+            <Download className="w-3.5 h-3.5" /> Download Template
+          </a>
+        )}
+        <button
+          onClick={() => fileRef.current?.click()}
+          disabled={uploading}
+          className="flex items-center gap-2 px-5 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-bold hover:opacity-90 transition disabled:opacity-40"
+        >
+          {uploading
+            ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Uploading…</>
+            : <><Upload className="w-3.5 h-3.5" /> {hasExisting ? 'Replace PDF' : 'Choose PDF File'}</>
+          }
+        </button>
+      </div>
+      <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={handleFile} />
+      {err && <p className="text-xs text-red-500">{err}</p>}
+    </div>
+  );
+}
+
+// ── Standalone signature pad ───────────────────────────────────────────────────
 function SignaturePad({ label, onSign, existingSignature, disabled }: {
   label: string;
   onSign: (dataUrl: string) => void;
@@ -250,8 +268,6 @@ function SignaturePad({ label, onSign, existingSignature, disabled }: {
 // ── Advisor comment panel ──────────────────────────────────────────────────────
 function AdvisorCommentPanel({
   startupId,
-  proposalData,
-  innovatorSignature,
   existingComments,
   onSent,
   onSign,
@@ -259,8 +275,6 @@ function AdvisorCommentPanel({
   advisorSignature,
 }: {
   startupId: string;
-  proposalData: Record<string, unknown>;
-  innovatorSignature: string | null;
   existingComments: ProposalComment[];
   onSent: () => void;
   onSign: (dataUrl: string) => void;
@@ -394,17 +408,11 @@ function AdvisorCommentPanel({
       {mode === 'sign' && (
         <div className="space-y-3">
           <p className="text-xs text-muted-foreground">
-            Scroll through the full proposal below to confirm your review, then sign to approve. Signing automatically submits it to the mentor.
+            Review the proposal PDF above, then sign below to approve. Your signature will be embedded
+            in the document and it will be automatically submitted to the mentor.
           </p>
-          <ScrollToSign
-            documentContent={
-              <ProposalTemplate
-                data={proposalData}
-                innovatorSignature={innovatorSignature}
-                advisorSignature={null}
-              />
-            }
-            signerLabel="Sign as Advisor"
+          <SignaturePad
+            label="Sign as Advisor"
             onSign={onSign}
           />
         </div>
@@ -450,75 +458,14 @@ function RevisionBadge({ used }: { used: number }) {
   );
 }
 
-// ── Download PDF button ────────────────────────────────────────────────────────
-function DownloadProposalPdf({ startupId }: { startupId: string }) {
-  const [loading, setLoading] = useState(false);
-
-  const handleDownload = async () => {
-    setLoading(true);
-    try {
-      const res = await api.get(`/incubation/documents/${startupId}/proposal/pdf`, { responseType: 'blob' });
-      const url = URL.createObjectURL(res.data);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'AASTU_Detailed_Proposal.pdf';
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      // silent fail — user can try again
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <button
-      onClick={handleDownload}
-      disabled={loading}
-      className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-lg text-xs font-medium hover:bg-secondary transition disabled:opacity-40"
-    >
-      {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-      Download PDF
-    </button>
-  );
-}
-
-// ── Scrollable proposal preview panel ─────────────────────────────────────────
-function ProposalPreviewPanel({ data, innovatorSignature, advisorSignature, startupId }: {
-  data: Record<string, unknown>;
-  innovatorSignature?: string | null;
-  advisorSignature?: string | null;
-  startupId: string;
-}) {
-  return (
-    <div className="border border-border rounded-xl overflow-hidden bg-white">
-      <div className="px-4 py-2.5 border-b border-border bg-secondary/20 flex items-center justify-between">
-        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Proposal Document</p>
-        <DownloadProposalPdf startupId={startupId} />
-      </div>
-      <div className="p-5 overflow-y-auto" style={{ maxHeight: 540 }}>
-        <ProposalTemplate
-          data={data}
-          innovatorSignature={innovatorSignature}
-          advisorSignature={advisorSignature}
-        />
-      </div>
-    </div>
-  );
-}
-
 // ── Root component ─────────────────────────────────────────────────────────────
 interface Props { startupId: string; doc: IncubationDocument; onRefresh: () => void; }
 
 export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
   const { user } = useAuth();
-  const [formData, setFormData] = useState<Record<string, unknown>>(
-    doc.form_data && Object.keys(doc.form_data).length > 0 ? doc.form_data : {}
-  );
-  const [tab, setTab] = useState<'edit' | 'preview'>('edit');
-  const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState('');
+  const [showReupload, setShowReupload] = useState(false);
 
   const role = user?.role;
   const isInnovator = role === 'innovator';
@@ -529,6 +476,7 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
     : [];
   const revCount = doc.mentor_revision_count ?? 0;
 
+  const hasPdf = !!doc.pdf_file_path;
   const isSubmittedToAdvisor =
     doc.status === 'submitted_to_advisor' ||
     (doc.status === 'submitted' && doc.submitted_to === 'advisor');
@@ -538,26 +486,7 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
   const advisorSentBack = doc.status === 'revision_requested' && doc.mentor_revision_source !== 'mentor';
   const isEditable = isInnovator && (doc.status === 'draft' || doc.status === 'revision_requested');
 
-  const updateField = useCallback((k: string, v: unknown) => {
-    setFormData(prev => ({ ...prev, [k]: v }));
-  }, []);
-
-  const handleSave = async () => {
-    setSaving(true); setErr('');
-    try {
-      await saveDocument(startupId, 'detailed_proposal', formData);
-      onRefresh();
-    } catch (e: unknown) {
-      setErr(
-        (e as { response?: { data?: { error?: { message?: string } } } })
-          ?.response?.data?.error?.message || 'Save failed.'
-      );
-    } finally { setSaving(false); }
-  };
-
   const handleSubmitToAdvisor = async () => {
-    // Auto-save before submitting
-    try { await saveDocument(startupId, 'detailed_proposal', formData); } catch { /* ignore */ }
     setSubmitting(true); setErr('');
     try {
       await submitProposalToAdvisor(startupId);
@@ -584,8 +513,6 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
   };
 
   const handleInnovatorSign = async (dataUrl: string) => {
-    // Save current form data first, then sign
-    try { await saveDocument(startupId, 'detailed_proposal', formData); } catch { /* ignore */ }
     setErr('');
     try {
       await signDocument(startupId, 'detailed_proposal', dataUrl);
@@ -610,22 +537,24 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
       label: 'Draft',
       msg: isInnovator
         ? (doc.innovator_signed
-            ? 'Proposal signed. Switch to "Preview & Sign" then submit to your advisor.'
-            : 'Fill in all sections below, save your draft, then switch to "Preview & Sign" to read and sign before submitting.')
-        : 'Waiting for the innovator to complete and submit.',
+            ? 'Proposal signed. Click "Submit to Advisor for Review" when ready.'
+            : hasPdf
+              ? 'PDF uploaded. Sign the proposal below to proceed.'
+              : 'Download the AASTU template, fill it in, then upload your PDF.')
+        : 'Waiting for the innovator to upload and sign the proposal.',
     },
     submitted_to_advisor: {
       bg: 'bg-blue-50 border-blue-200 text-blue-700',
       label: 'Submitted to Advisor',
       msg: isAdvisor
-        ? 'Review the proposal document. Use "Request Revisions" to send comments back, or "Sign & Approve" to forward it to the mentor.'
+        ? 'Review the uploaded proposal PDF. Use "Request Revisions" to send comments back, or "Sign & Approve" to forward it to the mentor.'
         : 'Your signed proposal is awaiting advisor review.',
     },
     submitted: {
       bg: 'bg-blue-50 border-blue-200 text-blue-700',
       label: 'Submitted to Advisor',
       msg: isAdvisor
-        ? 'Review the proposal document. Request revisions or sign to approve.'
+        ? 'Review the uploaded proposal PDF. Request revisions or sign to approve.'
         : 'Your signed proposal is awaiting advisor review.',
     },
     revision_requested: {
@@ -633,10 +562,10 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
       label: mentorSentBack ? 'Returned by Mentor' : 'Revision Needed',
       msg: mentorSentBack
         ? (isInnovator
-            ? 'Your mentor returned the proposal. Revise the sections, then sign and resubmit to your advisor.'
+            ? 'Your mentor returned the proposal. Upload a revised PDF, then sign and resubmit to your advisor.'
             : 'The mentor returned this proposal. Awaiting innovator revision.')
         : (isInnovator
-            ? `Your advisor left ${comments.length} comment(s). Address the feedback, then resubmit.`
+            ? `Your advisor left ${comments.length} comment(s). Address the feedback, upload a revised PDF, then resubmit.`
             : 'Comments sent. Waiting for the innovator to revise and resubmit.'),
     },
     advisor_approved: {
@@ -693,99 +622,67 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
         <AdvisorCommentDisplay comments={comments} />
       )}
 
-      {/* ── INNOVATOR: Edit / Preview & Sign flow ─────────────────────────────── */}
+      {/* ── INNOVATOR: editable state ─────────────────────────────────────────── */}
       {isEditable && (
         <div className="space-y-4">
-          {/* Tab bar */}
-          <div className="flex gap-1 bg-secondary/30 border border-border rounded-xl p-1">
-            {([
-              { key: 'edit' as const,    label: 'Edit Proposal',    icon: Edit3 },
-              { key: 'preview' as const, label: 'Preview & Sign', icon: Eye },
-            ]).map(({ key, label, icon: Icon }) => (
-              <button
-                key={key}
-                onClick={() => setTab(key)}
-                className={cn(
-                  'flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition',
-                  tab === key
-                    ? 'bg-card shadow-sm text-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                <Icon className="w-4 h-4" /> {label}
-              </button>
-            ))}
-          </div>
-
-          {/* Edit tab */}
-          {tab === 'edit' && (
-            <div className="space-y-5">
-              <ProposalFillForm data={formData} onChange={updateField} />
-              {err && (
-                <p className="text-xs text-red-500 flex items-center gap-1">
-                  <AlertCircle className="w-3.5 h-3.5" />{err}
-                </p>
-              )}
-              <div className="flex items-center gap-3 pt-2 border-t border-border">
-                <button
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="flex items-center gap-2 px-5 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition disabled:opacity-40"
-                >
-                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                  Save Draft
-                </button>
-                <p className="text-xs text-muted-foreground">
-                  Switch to "Preview &amp; Sign" when ready to sign and submit.
-                </p>
-              </div>
-            </div>
+          {/* No PDF yet — show upload area */}
+          {!hasPdf && (
+            <PdfUploadArea
+              startupId={startupId}
+              onUploaded={onRefresh}
+              hasExisting={false}
+            />
           )}
 
-          {/* Preview & Sign tab */}
-          {tab === 'preview' && (
-            <div className="space-y-4">
-              {!doc.innovator_signed ? (
-                <>
+          {/* PDF uploaded */}
+          {hasPdf && (
+            <>
+              <PdfViewerPanel
+                startupId={startupId}
+                pdfFilePath={doc.pdf_file_path}
+                pdfOriginalName={doc.pdf_original_name}
+              />
+
+              {/* Re-upload option */}
+              {!doc.innovator_signed && (
+                <div className="flex items-center justify-end">
+                  <button
+                    onClick={() => setShowReupload(v => !v)}
+                    className="text-xs text-muted-foreground hover:text-foreground transition underline"
+                  >
+                    {showReupload ? 'Cancel' : 'Replace PDF'}
+                  </button>
+                </div>
+              )}
+              {showReupload && (
+                <PdfUploadArea
+                  startupId={startupId}
+                  onUploaded={() => { setShowReupload(false); onRefresh(); }}
+                  hasExisting
+                />
+              )}
+
+              {/* Sign section */}
+              {!doc.innovator_signed && !showReupload && (
+                <div className="space-y-3 pt-2 border-t border-border">
                   <p className="text-xs text-muted-foreground">
-                    Review the complete proposal below. Scroll to the very bottom to unlock the signature pad.
-                    Your signature confirms the content is accurate before it goes to your advisor.
+                    Review the PDF above, then sign below to confirm the content is accurate before submitting to your advisor.
                   </p>
                   {err && (
                     <p className="text-xs text-red-500 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5" />{err}
                     </p>
                   )}
-                  <ScrollToSign
-                    documentContent={
-                      <ProposalTemplate
-                        data={formData}
-                        innovatorSignature={null}
-                        advisorSignature={null}
-                      />
-                    }
-                    signerLabel="Sign as Innovator"
+                  <SignaturePad
+                    label="Sign as Innovator"
                     onSign={handleInnovatorSign}
                   />
-                </>
-              ) : (
-                <div className="space-y-4">
-                  {/* Read-only preview with innovator sig */}
-                  <div className="border border-border rounded-xl overflow-hidden bg-white">
-                    <div className="px-4 py-2.5 border-b border-border bg-secondary/20 flex items-center justify-between">
-                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Proposal Preview</p>
-                      <DownloadProposalPdf startupId={startupId} />
-                    </div>
-                    <div className="p-5 overflow-y-auto" style={{ maxHeight: 420 }}>
-                      <ProposalTemplate
-                        data={formData}
-                        innovatorSignature={doc.innovator_signature_data}
-                        advisorSignature={null}
-                      />
-                    </div>
-                  </div>
+                </div>
+              )}
 
-                  {/* Signed confirmation */}
+              {/* Signed — ready to submit */}
+              {doc.innovator_signed && (
+                <div className="space-y-3 pt-2 border-t border-border">
                   <div className="flex items-center gap-3 p-3 bg-green-50 border border-green-200 rounded-xl">
                     <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0" />
                     <div>
@@ -822,33 +719,29 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
                   </button>
                 </div>
               )}
-            </div>
+            </>
           )}
         </div>
       )}
 
-      {/* ── INNOVATOR: non-editable read-only view (submitted / approved) ─────── */}
+      {/* ── INNOVATOR: non-editable read-only view ─────────────────────────────── */}
       {isInnovator && !isEditable && (
-        <ProposalPreviewPanel
-          data={doc.form_data || {}}
-          innovatorSignature={doc.innovator_signature_data}
-          advisorSignature={isMentorApproved ? doc.advisor_signature_data : null}
+        <PdfViewerPanel
           startupId={startupId}
+          pdfFilePath={doc.pdf_file_path}
+          pdfOriginalName={doc.pdf_original_name}
         />
       )}
 
-      {/* ── ADVISOR: Review flow (proposal submitted for their review) ───────── */}
+      {/* ── ADVISOR: Review flow ──────────────────────────────────────────────── */}
       {isAdvisor && isSubmittedToAdvisor && (
         <div className="space-y-4">
-          {/* Scrollable proposal view */}
-          <ProposalPreviewPanel
-            data={doc.form_data || {}}
-            innovatorSignature={doc.innovator_signature_data}
-            advisorSignature={null}
+          <PdfViewerPanel
             startupId={startupId}
+            pdfFilePath={doc.pdf_file_path}
+            pdfOriginalName={doc.pdf_original_name}
           />
 
-          {/* Action panel */}
           <div className="border-t border-border pt-4">
             <h4 className="text-sm font-bold text-foreground mb-3">Your Review Action</h4>
             {err && (
@@ -858,8 +751,6 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
             )}
             <AdvisorCommentPanel
               startupId={startupId}
-              proposalData={doc.form_data || {}}
-              innovatorSignature={doc.innovator_signature_data}
               existingComments={comments}
               onSent={onRefresh}
               onSign={handleAdvisorSign}
@@ -870,7 +761,7 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
         </div>
       )}
 
-      {/* ── ADVISOR: Approved state ───────────────────────────────────────────── */}
+      {/* ── ADVISOR: Approved / sent to mentor / mentor approved ─────────────── */}
       {isAdvisor && (isAdvisorApproved || doc.status === 'sent_to_mentor' || isMentorApproved) && (
         <div className="space-y-4">
           <div className="flex items-center gap-3 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 rounded-xl">
@@ -886,22 +777,20 @@ export function PdfProposalViewer({ startupId, doc, onRefresh }: Props) {
               )}
             </div>
           </div>
-          <ProposalPreviewPanel
-            data={doc.form_data || {}}
-            innovatorSignature={doc.innovator_signature_data}
-            advisorSignature={doc.advisor_signature_data}
+          <PdfViewerPanel
             startupId={startupId}
+            pdfFilePath={doc.pdf_file_path}
+            pdfOriginalName={doc.pdf_original_name}
           />
         </div>
       )}
 
-      {/* ── All roles: sent_to_mentor / mentor_approved — show with both sigs ── */}
+      {/* ── All other roles: sent_to_mentor / mentor_approved ─────────────────── */}
       {!isInnovator && !isAdvisor && (doc.status === 'sent_to_mentor' || isMentorApproved) && (
-        <ProposalPreviewPanel
-          data={doc.form_data || {}}
-          innovatorSignature={doc.innovator_signature_data}
-          advisorSignature={doc.advisor_signature_data}
+        <PdfViewerPanel
           startupId={startupId}
+          pdfFilePath={doc.pdf_file_path}
+          pdfOriginalName={doc.pdf_original_name}
         />
       )}
 
