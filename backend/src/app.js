@@ -78,6 +78,7 @@ app.use('/api/v1/investor', require('./routes/investorRoutes'));
 app.use('/api/v1/admin', require('./routes/adminRoutes'));
 app.use('/api/v1/projects', require('./routes/projectRoutes'));
 app.use('/api/v1/ai', require('./routes/aiRoutes'));
+app.use('/api/v1/chat', require('./routes/chatRoutes'));
 
 // 404 Handler
 app.use((req, res) => {
