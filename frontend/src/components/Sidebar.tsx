@@ -8,10 +8,11 @@ import {
   BarChart3, Crown, ChevronLeft, ChevronRight, X,
   Bell, Settings, User, LogOut, FileEdit, CalendarRange, UserCog,
   BookOpen, Calendar, Package, Star, Trophy, UserCircle, Link2, DollarSign, FileText,
-  Building2, Handshake,
+  Building2, Handshake, MessageSquare,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useNotifications } from '@/context/NotificationContext';
+import { useSocket } from '@/context/SocketContext';
 
 // Nav item types
 type LinkItem    = { type?: never;      label: string; path: string; icon: React.ElementType; urgent?: boolean };
@@ -29,6 +30,7 @@ const roleNavItems: Record<string, NavItem[]> = {
     { label: 'Advisors',      path: '/dashboard/innovator/advisors',         icon: Link2 },
     { label: 'Events',        path: '/dashboard/innovator?tab=events',       icon: Calendar },
     { label: 'Resources',     path: '/dashboard/innovator?tab=resources',    icon: Package },
+    { label: 'Messages',      path: '/messages',                             icon: MessageSquare },
     { label: 'Notifications', path: '/notifications',                        icon: Bell },
   ],
 
@@ -38,6 +40,7 @@ const roleNavItems: Record<string, NavItem[]> = {
     { label: 'My Startups',      path: '/dashboard/mentor?tab=startups',           icon: Users },
     { label: 'Events',           path: '/dashboard/mentor?tab=events',             icon: Calendar },
     { label: 'Resource Listings', path: '/dashboard/mentor?tab=resource-listings', icon: Briefcase },
+    { label: 'Messages',         path: '/messages',                                icon: MessageSquare },
     { label: 'Notifications',    path: '/notifications',                           icon: Bell },
   ],
 
@@ -81,6 +84,7 @@ const roleNavItems: Record<string, NavItem[]> = {
         { label: 'Users',    path: '/dashboard/coordinator?tab=users',    icon: Users },
       ],
     },
+    { label: 'Messages',      path: '/messages',      icon: MessageSquare },
     { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 
@@ -90,7 +94,7 @@ const roleNavItems: Record<string, NavItem[]> = {
     { label: 'Connections',    path: '/dashboard/advisor?tab=connections', icon: Link2 },
     { label: 'My Startups',    path: '/dashboard/advisor?tab=startups',   icon: Users },
     { label: 'Documents',      path: '/dashboard/advisor?tab=documents',  icon: FileText },
-    { label: 'My Profile',     path: '/dashboard/advisor/profile',        icon: UserCircle },
+    { label: 'Messages',      path: '/messages',                         icon: MessageSquare },
     { label: 'Notifications',  path: '/notifications',                    icon: Bell },
   ],
 
@@ -103,6 +107,7 @@ const roleNavItems: Record<string, NavItem[]> = {
     { label: 'Invest. Interests', path: '/dashboard/uil?tab=investor-interests',     icon: Handshake },
     { label: 'Agreements',       path: '/dashboard/uil?tab=agreements',              icon: FileText },
     { label: 'Award Letters',    path: '/dashboard/uil?tab=award-letters',           icon: Trophy },
+    { label: 'Messages',         path: '/messages',                                  icon: MessageSquare },
     { label: 'Notifications',    path: '/notifications',                             icon: Bell },
   ],
 
@@ -113,6 +118,7 @@ const roleNavItems: Record<string, NavItem[]> = {
     { label: 'Profit Share',  path: '/dashboard/vp?tab=profit',       icon: Crown },
     { label: 'Agreements',    path: '/dashboard/vp?tab=agreements',   icon: FileText },
     { label: 'Award Letters', path: '/dashboard/vp?tab=award-letters', icon: Trophy },
+    { label: 'Messages',      path: '/messages',                       icon: MessageSquare },
     { label: 'Notifications', path: '/notifications',                  icon: Bell },
   ],
 
@@ -121,6 +127,7 @@ const roleNavItems: Record<string, NavItem[]> = {
     { label: 'Impact',        path: '/dashboard/president?tab=impact',     icon: BarChart3 },
     { label: 'Performance',   path: '/dashboard/president?tab=performance', icon: Crown },
     { label: 'Stories',       path: '/dashboard/president?tab=stories',    icon: Users },
+    { label: 'Messages',      path: '/messages',                           icon: MessageSquare },
     { label: 'Notifications', path: '/notifications',                      icon: Bell },
   ],
 
@@ -155,6 +162,7 @@ const roleColors: Record<string, string> = {
 const INCUBATION_ONLY_LABELS = new Set(['Incubation', 'Advisors']);
 const PROTOTYPE_ONLY_LABELS  = new Set(['Resources']);
 const NOTIFICATIONS_PATH     = '/notifications';
+const MESSAGES_PATH          = '/messages';
 
 // Returns true if a link's path matches the current location
 function isLinkActive(link: LinkItem, pathname: string, search: string): boolean {
@@ -172,6 +180,7 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
   const { user, logout } = useAuth();
   const location = useLocation();
   const { unreadCount } = useNotifications();
+  const { unreadMessageCount } = useSocket();
   const [collapsed, setCollapsed]     = useState(false);
   const [openGroups, setOpenGroups]   = useState<Set<string>>(new Set());
   const [innovatorStage, setInnovatorStage]   = useState<number | null>(null);
@@ -264,10 +273,13 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
 
   // Renders a single link row (shared by flat links and group children)
   const renderLink = (item: LinkItem, indent = false) => {
-    const active     = isLinkActive(item, location.pathname, location.search);
-    const notifBadge = item.path === NOTIFICATIONS_PATH ? unreadCount : 0;
+    const active      = isLinkActive(item, location.pathname, location.search);
+    const notifBadge  = item.path === NOTIFICATIONS_PATH ? unreadCount : 0;
+    const msgBadge    = item.path === MESSAGES_PATH ? unreadMessageCount : 0;
     const mentorBadge = user.role === 'mentor' ? (mentorBadges[item.label] ?? 0) : 0;
-    const badgeCount  = item.path === NOTIFICATIONS_PATH ? notifBadge : mentorBadge;
+    const badgeCount  = item.path === NOTIFICATIONS_PATH ? notifBadge
+                      : item.path === MESSAGES_PATH      ? msgBadge
+                      : mentorBadge;
 
     const linkClass = cn(
       'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 w-full',

@@ -1,9 +1,14 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { User, Mail, Phone, Building2, GraduationCap, ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react';
+import {
+  User, Mail, Phone, Building2, GraduationCap, ShieldCheck, CheckCircle2, AlertCircle,
+  Loader2, Save, Plus, X, LinkedinIcon, Briefcase,
+} from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { userService } from '@/services/userService';
 import { applicationService } from '@/services/applicationService';
+import { getMyAdvisorProfile, updateMyAdvisorProfile } from '@/services/advisorService';
+import type { AdvisorProfile as AdvisorProfileType } from '@/types';
 import {
   AASTU_COLLEGES,
   getDepartmentsForCollege,
@@ -29,6 +34,7 @@ const inputCls =
 export function Profile() {
   const { user, refreshUser } = useAuth();
   const isInnovator = user?.role === 'innovator';
+  const isAdvisor = user?.role === 'advisor';
   const [applicantType, setApplicantType] = useState<'student' | 'staff' | null>(null);
   const isStudentInnovator = applicantType !== 'staff';
   const [editMode, setEditMode] = useState(false);
@@ -41,6 +47,21 @@ export function Profile() {
   const [saving, setSaving] = useState(false);
   const [loadingApp, setLoadingApp] = useState(isInnovator);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Advisor-specific state
+  const [advisorProfile, setAdvisorProfile] = useState<Partial<AdvisorProfileType>>({
+    bio: '',
+    expertise_areas: [],
+    linkedin_url: '',
+    institution: '',
+    years_experience: 0,
+    is_available: true,
+  });
+  const [loadingAdvisor, setLoadingAdvisor] = useState(isAdvisor);
+  const [savingAdvisor, setSavingAdvisor] = useState(false);
+  const [savedAdvisor, setSavedAdvisor] = useState(false);
+  const [advisorError, setAdvisorError] = useState('');
+  const [newTag, setNewTag] = useState('');
 
   useEffect(() => {
     if (!isInnovator) {
@@ -98,6 +119,14 @@ export function Profile() {
       mounted = false;
     };
   }, [isInnovator, user?.id]);
+
+  useEffect(() => {
+    if (!isAdvisor) return;
+    getMyAdvisorProfile()
+      .then(p => setAdvisorProfile(p))
+      .catch(() => {})
+      .finally(() => setLoadingAdvisor(false));
+  }, [isAdvisor]);
 
   const handleEdit = () => {
     setFeedback(null);
@@ -191,6 +220,33 @@ export function Profile() {
       setFeedback({ type: 'error', message: 'Failed to save changes. Please try again.' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const addTag = () => {
+    const tag = newTag.trim();
+    if (!tag) return;
+    setAdvisorProfile(prev => ({ ...prev, expertise_areas: [...(prev.expertise_areas || []), tag] }));
+    setNewTag('');
+  };
+
+  const removeTag = (idx: number) => {
+    setAdvisorProfile(prev => ({ ...prev, expertise_areas: prev.expertise_areas?.filter((_, i) => i !== idx) }));
+  };
+
+  const handleSaveAdvisor = async () => {
+    setSavingAdvisor(true);
+    setSavedAdvisor(false);
+    setAdvisorError('');
+    try {
+      const updated = await updateMyAdvisorProfile(advisorProfile);
+      setAdvisorProfile(updated);
+      setSavedAdvisor(true);
+      setTimeout(() => setSavedAdvisor(false), 2500);
+    } catch (e: unknown) {
+      setAdvisorError((e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || 'Failed to save advisor profile.');
+    } finally {
+      setSavingAdvisor(false);
     }
   };
 
@@ -457,6 +513,132 @@ export function Profile() {
           </div>
         )}
       </motion.div>
+
+      {/* Advisor-specific section */}
+      {isAdvisor && (
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2 }}
+          className="bg-card rounded-xl border border-border p-6"
+        >
+          <h3 className="font-semibold text-foreground mb-5">Advisor Profile</h3>
+
+          {loadingAdvisor ? (
+            <div className="flex items-center justify-center py-10">
+              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {/* Availability toggle */}
+              <div className="flex items-center justify-between p-4 rounded-xl bg-secondary/30 border border-border">
+                <div>
+                  <p className="text-sm font-semibold text-foreground">Available for Connections</p>
+                  <p className="text-xs text-muted-foreground">Innovators can send you connection requests when enabled.</p>
+                </div>
+                <button
+                  onClick={() => setAdvisorProfile(prev => ({ ...prev, is_available: !prev.is_available }))}
+                  className={cn('relative w-12 h-6 rounded-full transition-colors duration-200',
+                    advisorProfile.is_available ? 'bg-primary' : 'bg-border'
+                  )}
+                >
+                  <span className={cn('absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200',
+                    advisorProfile.is_available ? 'translate-x-7' : 'translate-x-1'
+                  )} />
+                </button>
+              </div>
+
+              {/* Institution */}
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5 flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5" /> Institution
+                </label>
+                <input
+                  type="text" value={advisorProfile.institution || ''}
+                  onChange={e => setAdvisorProfile(prev => ({ ...prev, institution: e.target.value }))}
+                  placeholder="e.g. Addis Ababa University"
+                  className="w-full px-4 py-2.5 border border-border rounded-lg text-sm text-foreground bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                />
+              </div>
+
+              {/* Years of experience */}
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5 flex items-center gap-1.5">
+                  <Briefcase className="w-3.5 h-3.5" /> Years of Experience
+                </label>
+                <input
+                  type="number" min={0} max={60}
+                  value={advisorProfile.years_experience || 0}
+                  onChange={e => setAdvisorProfile(prev => ({ ...prev, years_experience: parseInt(e.target.value) || 0 }))}
+                  className="w-full px-4 py-2.5 border border-border rounded-lg text-sm text-foreground bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                />
+              </div>
+
+              {/* LinkedIn */}
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5 flex items-center gap-1.5">
+                  <LinkedinIcon className="w-3.5 h-3.5" /> LinkedIn URL
+                </label>
+                <input
+                  type="url" value={advisorProfile.linkedin_url || ''}
+                  onChange={e => setAdvisorProfile(prev => ({ ...prev, linkedin_url: e.target.value }))}
+                  placeholder="https://linkedin.com/in/yourprofile"
+                  className="w-full px-4 py-2.5 border border-border rounded-lg text-sm text-foreground bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                />
+              </div>
+
+              {/* Bio */}
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">Bio</label>
+                <textarea
+                  value={advisorProfile.bio || ''} rows={4}
+                  onChange={e => setAdvisorProfile(prev => ({ ...prev, bio: e.target.value }))}
+                  placeholder="Describe your background, what you can offer startups, and your areas of focus..."
+                  className="w-full px-4 py-2.5 border border-border rounded-lg text-sm text-foreground bg-background placeholder:text-muted-foreground/50 focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none"
+                />
+              </div>
+
+              {/* Expertise tags */}
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1.5">Expertise Areas</label>
+                <div className="flex flex-wrap gap-2 mb-2">
+                  {(advisorProfile.expertise_areas || []).map((tag, i) => (
+                    <span key={i} className="inline-flex items-center gap-1 px-3 py-1 bg-primary/10 text-primary rounded-full text-xs font-medium">
+                      {tag}
+                      <button onClick={() => removeTag(i)} className="hover:text-red-500 transition">
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text" value={newTag}
+                    onChange={e => setNewTag(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), addTag())}
+                    placeholder="e.g. FinTech, AgriTech, Blockchain..."
+                    className="flex-1 px-4 py-2 border border-border rounded-lg text-sm text-foreground bg-background focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+                  />
+                  <button onClick={addTag}
+                    className="flex items-center gap-1 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-bold hover:opacity-90 transition">
+                    <Plus className="w-3.5 h-3.5" /> Add
+                  </button>
+                </div>
+              </div>
+
+              {advisorError && <p className="text-xs text-red-500">{advisorError}</p>}
+
+              <div className="flex justify-end">
+                <button onClick={handleSaveAdvisor} disabled={savingAdvisor}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-lg text-sm font-bold hover:opacity-90 transition disabled:opacity-40">
+                  {savingAdvisor ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  {savedAdvisor ? 'Saved!' : 'Save Advisor Profile'}
+                </button>
+              </div>
+            </div>
+          )}
+        </motion.div>
+      )}
     </div>
   );
 }

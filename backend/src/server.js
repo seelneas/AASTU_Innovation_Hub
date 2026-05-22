@@ -1,6 +1,7 @@
 require('dotenv').config();
 const app = require('./app');
 const http = require('http');
+const { initSocket } = require('./socket/socketServer');
 const { verifySmtpConnection } = require('./services/emailService');
 const { initEmailTransport } = require('./services/emailService');
 const { startWindowAutomationJob } = require('./jobs/windowAutomationJob');
@@ -14,6 +15,7 @@ const { startDraftCleanupJob } = require('./jobs/draftCleanupJob');
 const PORT = process.env.PORT || 3000;
 
 const server = http.createServer(app);
+initSocket(server);
 
 server.listen(PORT, async () => {
   console.log(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);

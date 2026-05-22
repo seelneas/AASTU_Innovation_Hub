@@ -30,9 +30,10 @@ import { TermsOfService } from '@/pages/legal/TermsOfService';
 import { ProfitShareAgreement } from '@/pages/legal/ProfitShareAgreement';
 import { InnovatorGuide } from '@/pages/guide/InnovatorGuide';
 import { BrowseAdvisors } from '@/pages/BrowseAdvisors';
-import { AdvisorProfile } from '@/pages/AdvisorProfile';
 import { ToastProvider } from '@/context/ToastContext';
 import { NotificationProvider } from '@/context/NotificationContext';
+import { SocketProvider } from '@/context/SocketContext';
+import { MessagesPage } from '@/pages/MessagesPage';
 
 import { ToastContainer } from '@/components/Toast';
 import type { UserRole } from '@/types';
@@ -149,7 +150,6 @@ function AppRoutes() {
           <Route path="/dashboard/mentor" element={<ProtectedRoute allowedRoles={['mentor']}><MentorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/coordinator" element={<ProtectedRoute allowedRoles={['coordinator']}><CoordinatorDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/advisor" element={<ProtectedRoute allowedRoles={['advisor']}><AdvisorDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/advisor/profile" element={<ProtectedRoute allowedRoles={['advisor']}><AdvisorProfile /></ProtectedRoute>} />
           <Route path="/dashboard/uil" element={<ProtectedRoute allowedRoles={['uil']}><UILDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/vp" element={<ProtectedRoute allowedRoles={['vp']}><VPDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/president" element={<ProtectedRoute allowedRoles={['president']}><PresidentDashboard /></ProtectedRoute>} />
@@ -157,6 +157,7 @@ function AppRoutes() {
           <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
           <Route path="/notifications" element={<ProtectedRoute><Notifications /></ProtectedRoute>} />
+          <Route path="/messages" element={<ProtectedRoute><MessagesPage /></ProtectedRoute>} />
         </Route>
 
         {/* Fallback */}
@@ -178,8 +179,10 @@ function App() {
         <AuthProvider>
           <BrowserRouter>
             <NotificationProvider>
-              <AppRoutes />
-              <GlobalToasts />
+              <SocketProvider>
+                <AppRoutes />
+                <GlobalToasts />
+              </SocketProvider>
             </NotificationProvider>
           </BrowserRouter>
         </AuthProvider>
