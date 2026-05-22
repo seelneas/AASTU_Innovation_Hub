@@ -23,7 +23,6 @@ import { getDocuments, getAwardLetter, fetchPdfBlobUrl } from '@/services/incuba
 import { getGrants, createGrantRequest, submitEvidence } from '@/services/grantService';
 import type { AwardLetter } from '@/types';
 import { IncubationDocumentForm } from '@/components/IncubationDocumentForm';
-import { DocStatusBadge } from '@/components/ScrollToSign';
 import type { IncubationDocument, GrantSummary } from '@/types';
 import { listRequests, createRequest, resubmitRequest, listResourceListings, type ResourceRequest, type ResourceListing } from '@/services/resourceService';
 import {
@@ -87,12 +86,6 @@ function findActivePeriod(
 }
 
 // ── Incubation View ───────────────────────────────────────────────────────────
-
-const DOC_LABELS: Record<string, string> = {
-  detailed_proposal: 'Detailed Proposal',
-  agreement_letter: 'Agreement Letter',
-  budget_list: 'Budget List',
-};
 
 function IncubationView({ startupId, isWinner }: { startupId: string | null; isWinner: boolean }) {
   const [docs, setDocs] = useState<IncubationDocument[]>([]);
@@ -406,28 +399,6 @@ function IncubationView({ startupId, isWinner }: { startupId: string | null; isW
 
       {subTab === 'documents' && isWinner && (
         <div className="space-y-4">
-          {/* Doc status cards */}
-          <div className="grid md:grid-cols-3 gap-4">
-            {docs.map(doc => (
-              <div key={doc.id} className="bg-card border border-border rounded-2xl p-4">
-                <div className="flex items-center gap-3 mb-3">
-                  <FileText className="w-5 h-5 text-primary flex-shrink-0" />
-                  <p className="font-semibold text-sm text-foreground">{DOC_LABELS[doc.doc_type]}</p>
-                </div>
-                <DocStatusBadge status={doc.status} />
-                {doc.mentor_comments && doc.status === 'revision_requested' && (
-                  <p className="text-xs text-amber-600 mt-2 leading-relaxed">"{doc.mentor_comments}"</p>
-                )}
-                {doc.doc_type === 'detailed_proposal' && (
-                  <div className="mt-2 space-y-1 text-xs text-muted-foreground">
-                    <p>{doc.innovator_signed ? '✓ You signed' : '○ Your signature pending'}</p>
-                    <p>{doc.advisor_signed ? '✓ Advisor signed' : '○ Advisor signature pending'}</p>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-
           {/* Award letter card */}
           {awardLetter ? (
             <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-2xl p-4">

@@ -1,4 +1,4 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { useAuth, getDashboardPath } from '@/context/AuthContext';
 import { Eye, EyeOff, Mail, Lock, ArrowRight, GraduationCap, ArrowLeft, CheckCircle2 } from 'lucide-react';
@@ -14,6 +14,7 @@ export function Login() {
   const { login } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // Load remembered email
   useEffect(() => {
@@ -22,6 +23,21 @@ export function Login() {
       setEmail(savedEmail);
     }
   }, []);
+
+  useEffect(() => {
+    const error = searchParams.get('error');
+    if (!error) return;
+    if (error === 'institutional_email_required') {
+      addToast(
+        'error',
+        'Google sign-in is only for AASTU accounts (@aastu.edu.et or @aastustudent.edu.et).'
+      );
+    } else if (error === 'google_auth_failed') {
+      addToast('error', 'Google sign-in failed. Please try again or use your email and password.');
+    }
+    searchParams.delete('error');
+    setSearchParams(searchParams, { replace: true });
+  }, [searchParams, setSearchParams, addToast]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -210,6 +226,9 @@ export function Login() {
             </svg>
             Sign in with Google
           </button>
+          <p className="text-center text-xs text-muted-foreground -mt-2 mb-4">
+            Google sign-in: @aastu.edu.et or @aastustudent.edu.et only
+          </p>
 
           {/* <div className="relative my-6">
             <div className="absolute inset-0 flex items-center">

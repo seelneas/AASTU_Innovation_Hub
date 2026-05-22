@@ -1,6 +1,17 @@
 const passport = require('passport');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const db = require('./db');
+const {
+  isAllowedInstitutionalEmail,
+  ALLOWED_EMAIL_MESSAGE,
+} = require('../utils/emailPolicy');
+
+function rejectInstitutionalEmail(done) {
+  return done(null, false, {
+    code: 'INSTITUTIONAL_EMAIL_REQUIRED',
+    message: ALLOWED_EMAIL_MESSAGE,
+  });
+}
 
 passport.use(new GoogleStrategy({
     clientID: process.env.GOOGLE_CLIENT_ID,
@@ -10,14 +21,26 @@ passport.use(new GoogleStrategy({
   },
   async (accessToken, refreshToken, profile, done) => {
     const { id, displayName, emails, photos } = profile;
-    const email = emails[0].value;
-    const profile_picture = photos[0].value;
+    const rawEmail = emails?.[0]?.value;
+    const email = rawEmail ? String(rawEmail).trim().toLowerCase() : '';
+    const profile_picture = photos?.[0]?.value || null;
+
+    if (!email) {
+      return rejectInstitutionalEmail(done);
+    }
+
+    if (!isAllowedInstitutionalEmail(email)) {
+      return rejectInstitutionalEmail(done);
+    }
 
     try {
       // 1. Check if user already exists
       let user = await db.query('SELECT * FROM users WHERE google_id = $1 OR email = $2', [id, email]);
 
       if (user.rows.length > 0) {
+        if (!isAllowedInstitutionalEmail(user.rows[0].email)) {
+          return rejectInstitutionalEmail(done);
+        }
         // If user exists but no google_id, update it
         if (!user.rows[0].google_id) {
           await db.query(

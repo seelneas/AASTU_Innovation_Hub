@@ -431,6 +431,9 @@ export function Register() {
             </svg>
             Sign Up with Google
           </button>
+          <p className="text-center text-xs text-muted-foreground mt-1.5">
+            Google sign-in: @aastu.edu.et or @aastustudent.edu.et only
+          </p>
 
           <p className="text-center text-sm text-muted-foreground mt-6">
             Already have an account?{' '}

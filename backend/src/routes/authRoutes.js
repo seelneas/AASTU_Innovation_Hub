@@ -48,12 +48,26 @@ router.post('/forgot-password', authController.forgotPassword);
 router.post('/reset-password', authController.resetPassword);
 router.post('/change-password', authMiddleware, authController.changePassword);
 
+const frontendUrl = () => process.env.FRONTEND_URL || 'http://localhost:5173';
+
 // Google Auth
 router.get('/google', passport.authenticate('google', { scope: ['profile', 'email'] }));
 
-router.get('/google/callback', 
-  passport.authenticate('google', { session: false, failureRedirect: `${process.env.FRONTEND_URL || 'http://localhost:5173'}/login?error=google_auth_failed` }),
-  authController.googleCallback
-);
+router.get('/google/callback', (req, res, next) => {
+  passport.authenticate('google', { session: false }, (err, user, info) => {
+    if (err) {
+      return next(err);
+    }
+    if (!user) {
+      const errorCode =
+        info?.code === 'INSTITUTIONAL_EMAIL_REQUIRED'
+          ? 'institutional_email_required'
+          : 'google_auth_failed';
+      return res.redirect(`${frontendUrl()}/login?error=${errorCode}`);
+    }
+    req.user = user;
+    return next();
+  })(req, res, next);
+}, authController.googleCallback);
 
 module.exports = router;

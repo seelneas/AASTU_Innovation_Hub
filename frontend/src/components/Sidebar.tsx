@@ -81,12 +81,7 @@ const roleNavItems: Record<string, NavItem[]> = {
         { label: 'Users',    path: '/dashboard/coordinator?tab=users',    icon: Users },
       ],
     },
-    {
-      type: 'group', label: 'Communication', icon: Bell,
-      children: [
-        { label: 'Notifications', path: '/notifications', icon: Bell },
-      ],
-    },
+    { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 
   advisor: [
