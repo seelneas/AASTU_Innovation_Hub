@@ -25,6 +25,7 @@ import type { AdvisorConnection, IncubationDocument, AwardLetter, IncubationProj
 import { cn } from '@/lib/utils';
 import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
 import { hasApplicationAreas } from '@/lib/applicationAreas';
+import { TasksPanel } from '@/components/TasksPanel';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -584,7 +585,7 @@ function ConnectionsView() {
 
 // ── Advisor Startup Detail (full page) ────────────────────────────────────────
 
-type DetailTab = 'overview' | 'application' | 'documents' | 'meetings';
+type DetailTab = 'overview' | 'application' | 'documents' | 'meetings' | 'tasks';
 
 const DURATION_OPTIONS = [
   { label: '30 min',  value: 30 },
@@ -594,7 +595,13 @@ const DURATION_OPTIONS = [
 ];
 
 function AdvisorStartupDetail({ startup, onBack }: { startup: AdvisorStartup; onBack: () => void }) {
-  const [tab, setTab]               = useState<DetailTab>('overview');
+  const [searchParams]              = useSearchParams();
+  const initialSubtab: DetailTab    = (() => {
+    const p = searchParams.get('subtab') || searchParams.get('panel') || 'overview';
+    const valid: DetailTab[] = ['overview', 'application', 'documents', 'meetings', 'tasks'];
+    return valid.includes(p as DetailTab) ? (p as DetailTab) : 'overview';
+  })();
+  const [tab, setTab]               = useState<DetailTab>(initialSubtab);
   const [appDetail, setAppDetail]   = useState<ApplicationDetail | null>(null);
   const [loadingApp, setLoadingApp] = useState(true);
   const [docs, setDocs]             = useState<IncubationDocument[]>([]);
@@ -691,6 +698,7 @@ function AdvisorStartupDetail({ startup, onBack }: { startup: AdvisorStartup; on
     { id: 'application', label: 'Application' },
     { id: 'documents',   label: 'Documents' },
     { id: 'meetings',    label: 'Meetings' },
+    { id: 'tasks',       label: 'Tasks' },
   ];
 
   const statusColor = cn(
@@ -1125,82 +1133,202 @@ function AdvisorStartupDetail({ startup, onBack }: { startup: AdvisorStartup; on
             </div>
           )}
 
+          {/* ── Tasks tab ──────────────────────────────────────────── */}
+          {tab === 'tasks' && (
+            <TasksPanel startupId={startup.startup_id} />
+          )}
+
         </div>
       </div>
     </motion.div>
   );
 }
 
-// ── Startups ──────────────────────────────────────────────────────────────────
+// ── Startups + Connection Requests ────────────────────────────────────────────
 
 function StartupsView() {
   const [startups, setStartups] = useState<AdvisorStartup[]>([]);
   const [loading, setLoading]   = useState(true);
   const [selected, setSelected] = useState<AdvisorStartup | null>(null);
+  const [searchParams]          = useSearchParams();
+  const startupIdParam          = searchParams.get('startup');
+
+  // Connection requests state
+  const [connections, setConnections] = useState<AdvisorConnection[]>([]);
+  const [responding, setResponding]   = useState<string | null>(null);
 
   useEffect(() => {
-    getAdvisorStartups()
-      .then((data) => setStartups(data as AdvisorStartup[]))
-      .finally(() => setLoading(false));
-  }, []);
+    Promise.all([
+      getAdvisorStartups().then(data => {
+        setStartups(data as AdvisorStartup[]);
+        if (startupIdParam) {
+          const found = data.find((x: AdvisorStartup) => x.startup_id === startupIdParam);
+          if (found) setSelected(found);
+        }
+      }),
+      getIncomingConnections().then(data => setConnections(data as AdvisorConnection[])),
+    ]).finally(() => setLoading(false));
+  }, [startupIdParam]);
+
+  const handleRespond = async (id: string, status: 'accepted' | 'declined') => {
+    setResponding(id);
+    try {
+      await respondConnection(id, status);
+      setConnections(prev => prev.filter(c => c.id !== id));
+      if (status === 'accepted') {
+        const data = await getAdvisorStartups();
+        setStartups(data as AdvisorStartup[]);
+      }
+    } catch { /* ignore */ }
+    finally { setResponding(null); }
+  };
 
   if (loading) return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
 
   if (selected) {
-    return <AdvisorStartupDetail startup={selected} onBack={() => setSelected(null)} />;
+    return (
+      <AdvisorStartupDetail
+        startup={selected}
+        onBack={() => {
+          setSelected(null);
+          const params = new URLSearchParams(window.location.search);
+          params.delete('startup');
+          params.delete('subtab');
+          params.delete('panel');
+          window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+        }}
+      />
+    );
   }
 
+  const pending = connections.filter(c => c.status === 'pending');
+
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
-      <div>
-        <h2 className="text-xl font-black text-foreground">My Startups</h2>
-        <p className="text-sm text-muted-foreground mt-0.5">Click a startup to view its details, application, and incubation documents.</p>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
+      {/* My Startups */}
+      <div className="space-y-5">
+        <div>
+          <h2 className="text-xl font-black text-foreground">My Startups</h2>
+          <p className="text-sm text-muted-foreground mt-0.5">Click a startup to view its details, application, and incubation documents.</p>
+        </div>
+
+        {startups.length === 0 ? (
+          <div className="text-center py-20 bg-card border border-dashed border-border rounded-2xl">
+            <Building2 className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+            <p className="text-muted-foreground font-medium text-sm">No accepted connections yet.</p>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {startups.map((s, i) => (
+              <motion.button
+                key={s.startup_id}
+                initial={{ opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.07 }}
+                onClick={() => setSelected(s)}
+                className="text-left bg-card border border-border rounded-2xl p-5 space-y-3 hover:border-primary/50 hover:shadow-md transition-all group w-full"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center text-primary font-bold text-sm flex-shrink-0">
+                    {s.startup_name.slice(0, 2).toUpperCase()}
+                  </div>
+                  <span className="text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest bg-secondary/50 text-muted-foreground">
+                    Stage {s.pipeline_stage}
+                  </span>
+                </div>
+                <div>
+                  <p className="font-black text-foreground group-hover:text-primary transition-colors">{s.startup_name}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">{s.innovator_name}</p>
+                  <p className="text-xs text-muted-foreground">{s.department}</p>
+                </div>
+                <div className="pt-1 border-t border-border flex items-center justify-between">
+                  <span className={cn(
+                    'text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest',
+                    s.pipeline_status === 'incubating'
+                      ? 'bg-green-100 text-green-700'
+                      : s.pipeline_status === 'competition_winner'
+                        ? 'bg-blue-100 text-blue-700'
+                        : 'bg-amber-100 text-amber-700'
+                  )}>
+                    {s.pipeline_status.replace(/_/g, ' ')}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
+                </div>
+              </motion.button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {startups.length === 0 ? (
-        <div className="text-center py-20 bg-card border border-dashed border-border rounded-2xl">
-          <Building2 className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
-          <p className="text-muted-foreground font-medium text-sm">No accepted connections yet.</p>
-        </div>
-      ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {startups.map((s, i) => (
-            <motion.button
-              key={s.startup_id}
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.07 }}
-              onClick={() => setSelected(s)}
-              className="text-left bg-card border border-border rounded-2xl p-5 space-y-3 hover:border-primary/50 hover:shadow-md transition-all group"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center text-primary font-bold text-sm flex-shrink-0">
-                  {s.startup_name.slice(0, 2).toUpperCase()}
+      {/* Connection Requests */}
+      {pending.length > 0 && (
+        <div className="space-y-4 pt-4 border-t border-border">
+          <div>
+            <h2 className="text-xl font-black text-foreground">Connection Requests ({pending.length})</h2>
+            <p className="text-sm text-muted-foreground mt-0.5">Review and respond to advising requests from innovators.</p>
+          </div>
+          <div className="space-y-3">
+            {pending.map((conn, i) => (
+              <motion.div key={conn.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
+                className="bg-card border border-border rounded-2xl p-5">
+                <div className="flex flex-col md:flex-row md:items-start gap-4">
+                  <div className="flex items-start gap-4 flex-1 min-w-0">
+                    <div className="w-11 h-11 bg-primary/10 rounded-xl flex items-center justify-center text-primary font-bold text-sm flex-shrink-0">
+                      {(conn.innovator_name || 'IN').slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-bold text-foreground">{conn.innovator_name}</p>
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <p className="text-xs text-muted-foreground">{conn.startup_name} · {conn.startup_department}</p>
+                        {conn.pipeline_status && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full font-black uppercase bg-blue-100 text-blue-700">
+                            {stageLabel[conn.pipeline_status] ?? conn.pipeline_status}
+                          </span>
+                        )}
+                      </div>
+                      {conn.project_title && <p className="mt-2 text-sm font-semibold text-foreground">{conn.project_title}</p>}
+                      {conn.startup_description && (
+                        <p className="mt-1 text-xs text-muted-foreground leading-relaxed line-clamp-3">{conn.startup_description}</p>
+                      )}
+                      {hasApplicationAreas(conn.application_area) && (
+                        <div className="mt-2 space-y-1">
+                          <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Application Area</p>
+                          <ApplicationAreasDisplay value={conn.application_area} />
+                        </div>
+                      )}
+                      {conn.general_objective && (
+                        <div className="mt-2.5 space-y-0.5">
+                          <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">General Objective</p>
+                          <p className="text-xs text-foreground leading-relaxed">{conn.general_objective}</p>
+                        </div>
+                      )}
+                      {conn.specific_objectives && (
+                        <div className="mt-2 space-y-0.5">
+                          <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Specific Objectives</p>
+                          <p className="text-xs text-foreground leading-relaxed">{conn.specific_objectives}</p>
+                        </div>
+                      )}
+                      {conn.message && (
+                        <div className="mt-2 p-3 bg-secondary/30 rounded-xl text-xs text-muted-foreground italic">
+                          "{conn.message}"
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex gap-2 flex-shrink-0 self-end md:self-start">
+                    <button onClick={() => handleRespond(conn.id, 'accepted')} disabled={responding === conn.id}
+                      className="flex items-center gap-1 px-3 py-2 bg-green-100 text-green-700 rounded-xl text-xs font-bold hover:bg-green-600 hover:text-white transition disabled:opacity-40">
+                      {responding === conn.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />} Accept
+                    </button>
+                    <button onClick={() => handleRespond(conn.id, 'declined')} disabled={responding === conn.id}
+                      className="flex items-center gap-1 px-3 py-2 bg-red-100 text-red-700 rounded-xl text-xs font-bold hover:bg-red-600 hover:text-white transition disabled:opacity-40">
+                      <XCircle className="w-3.5 h-3.5" /> Decline
+                    </button>
+                  </div>
                 </div>
-                <span className="text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest bg-secondary/50 text-muted-foreground">
-                  Stage {s.pipeline_stage}
-                </span>
-              </div>
-              <div>
-                <p className="font-black text-foreground group-hover:text-primary transition-colors">{s.startup_name}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">{s.innovator_name}</p>
-                <p className="text-xs text-muted-foreground">{s.department}</p>
-              </div>
-              <div className="pt-1 border-t border-border flex items-center justify-between">
-                <span className={cn(
-                  'text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest',
-                  s.pipeline_status === 'incubating'
-                    ? 'bg-green-100 text-green-700'
-                    : s.pipeline_status === 'competition_winner'
-                      ? 'bg-blue-100 text-blue-700'
-                      : 'bg-amber-100 text-amber-700'
-                )}>
-                  {s.pipeline_status.replace(/_/g, ' ')}
-                </span>
-                <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
-              </div>
-            </motion.button>
-          ))}
+              </motion.div>
+            ))}
+          </div>
         </div>
       )}
     </motion.div>
@@ -1231,9 +1359,8 @@ export function AdvisorDashboard() {
         <OverviewView userName={firstName} startupCount={startups.length} pendingConnections={pendingConnections} startups={startups} />
       )}
       {activeTab === 'projects'     && <BrowseProjectsView />}
-      {activeTab === 'connections'  && <ConnectionsView />}
       {activeTab === 'startups'     && <StartupsView />}
-      {!['overview', 'projects', 'connections', 'startups'].includes(activeTab) && (
+      {!['overview', 'projects', 'startups'].includes(activeTab) && (
         <OverviewView userName={firstName} startupCount={startups.length} pendingConnections={pendingConnections} startups={startups} />
       )}
     </div>
