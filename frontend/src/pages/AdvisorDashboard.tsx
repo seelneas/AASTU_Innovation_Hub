@@ -1724,12 +1724,13 @@ export function AdvisorDashboard() {
 
   return (
     <div className="space-y-6">
-      {activeTab === 'overview'   && <OverviewView userName={firstName} startupCount={startups.length} pendingConnections={pendingConnections} startups={startups} />}
-      {activeTab === 'projects'   && <BrowseProjectsView />}
-      {activeTab === 'startups'   && <StartupsView />}
-      {activeTab === 'resources'  && <ResourcesView />}
-      {activeTab === 'reviews'    && <DocumentReviewsView />}
-      {!['overview', 'projects', 'startups', 'resources', 'reviews'].includes(activeTab) && (
+      {activeTab === 'overview'     && <OverviewView userName={firstName} startupCount={startups.length} pendingConnections={pendingConnections} startups={startups} />}
+      {activeTab === 'projects'     && <BrowseProjectsView />}
+      {activeTab === 'startups'     && <StartupsView />}
+      {activeTab === 'connections'  && <ConnectionsView />}
+      {activeTab === 'resources'    && <ResourcesView />}
+      {activeTab === 'reviews'      && <DocumentReviewsView />}
+      {!['overview', 'projects', 'startups', 'connections', 'resources', 'reviews'].includes(activeTab) && (
         <OverviewView userName={firstName} startupCount={startups.length} pendingConnections={pendingConnections} startups={startups} />
       )}
     </div>

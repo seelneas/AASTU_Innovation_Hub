@@ -149,6 +149,18 @@ function resolveActionLabel(
   if (text.includes('advisor assigned') || text.includes('new startup assigned')) {
     return 'View assigned startups';
   }
+  if (text.includes('submitted for review') || text.includes('review submitted')) {
+    return r === 'advisor' || r === 'adv' ? 'Review submitted document' : 'View submission';
+  }
+  if (text.includes('advisor feedback received') || text.includes('advisor commented')) {
+    return 'View feedback';
+  }
+  if (text.includes('replied to review') || text.includes('replied on')) {
+    return 'View reply';
+  }
+  if (text.includes('new resource available')) {
+    return 'View resources';
+  }
   if (text.includes('ready for graduation') || text.includes('startup ready for graduation')) {
     return 'Advance startup in pipeline';
   }
@@ -198,7 +210,9 @@ function resolveActionLabel(
   if (path.includes('tab=startup')) return 'Open startup dashboard';
   if (path.includes('tab=pipeline')) return 'Open pipeline';
   if (path.includes('tab=window')) return 'Manage application window';
-  if (path.includes('tab=connections')) return 'View connections';
+  if (path.includes('tab=connections')) return 'Review connection requests';
+  if (path.includes('tab=reviews')) return 'Open document reviews';
+  if (path.includes('tab=resources') && (r === 'advisor' || r === 'adv')) return 'Manage resources';
   if (path.includes('tab=startups')) return 'View my startups';
   if (path.includes('tab=projects')) return 'Browse projects';
   if (path.includes('tab=budgets')) return 'Review budgets';
@@ -318,8 +332,17 @@ export function resolveNotificationDestination(
     if (text.includes('connection') || text.includes('advising request')) {
       return '/dashboard/advisor?tab=connections';
     }
-    if (text.includes('document') || text.includes('proposal') || text.includes('agreement')) {
-      return '/dashboard/advisor?tab=documents';
+    if (
+      text.includes('submitted for review') ||
+      text.includes('replied to review') ||
+      text.includes('replied on') ||
+      text.includes('feedback received') ||
+      text.includes('review submitted')
+    ) {
+      return '/dashboard/advisor?tab=reviews';
+    }
+    if (text.includes('resource') && !text.includes('resource request')) {
+      return '/dashboard/advisor?tab=resources';
     }
     if (text.includes('assigned') || text.includes('startup')) {
       return '/dashboard/advisor?tab=startups';
@@ -359,7 +382,7 @@ export function resolveNotificationDestination(
     const home = resolved.split('?')[0];
     if (home === ROLE_HOME.mentor) return '/dashboard/mentor?tab=assessments';
     if (home === ROLE_HOME.coordinator) return '/dashboard/coordinator?tab=assignments';
-    if (home === ROLE_HOME.advisor) return '/dashboard/advisor?tab=documents';
+    if (home === ROLE_HOME.advisor) return '/dashboard/advisor?tab=connections';
     if (home === ROLE_HOME.innovator) return '/dashboard/innovator';
   }
 

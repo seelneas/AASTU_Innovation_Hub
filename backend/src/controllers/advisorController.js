@@ -622,10 +622,10 @@ exports.uploadResource = async (req, res) => {
     if (startup.rows.length > 0) {
       await createNotificationInternal(
         startup.rows[0].user_id,
-        'resource_uploaded',
+        'info',
         'New Resource Available',
         `Your advisor uploaded a new ${resource_type}: "${title}"`,
-        `/dashboard/innovator?tab=incubation&subTab=development`
+        `/dashboard/innovator?tab=incubation&subtab=development`
       );
     }
 
@@ -763,10 +763,10 @@ exports.commentOnReview = async (req, res) => {
     const row = review.rows[0];
     await createNotificationInternal(
       row.innovator_id,
-      'review_comment',
+      'info',
       'Advisor Feedback Received',
       `Your advisor commented on "${row.title}"`,
-      `/dashboard/innovator?tab=incubation&subTab=development`
+      `/dashboard/innovator?tab=incubation&subtab=development`
     );
 
     res.status(201).json({ success: true, data: newComment.rows[0] });
@@ -844,10 +844,10 @@ exports.submitDocumentReview = async (req, res) => {
       const startup = await db.query('SELECT name FROM startups WHERE id = $1', [startup_id]);
       await createNotificationInternal(
         advisor_id,
-        'review_submitted',
+        'info',
         'Document Submitted for Review',
         `${startup.rows[0]?.name ?? 'A startup'} submitted "${title}" for your feedback`,
-        `/dashboard/advisor`
+        `/dashboard/advisor?tab=reviews`
       );
     }
 
@@ -932,10 +932,10 @@ exports.replyToReview = async (req, res) => {
     if (row.advisor_id) {
       await createNotificationInternal(
         row.advisor_id,
-        'review_reply',
+        'info',
         'Innovator Replied to Review',
         `The innovator replied on "${row.title}"`,
-        `/dashboard/advisor`
+        `/dashboard/advisor?tab=reviews`
       );
     }
 
