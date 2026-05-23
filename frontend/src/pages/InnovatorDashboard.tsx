@@ -36,6 +36,7 @@ import { getWindowStatus, type WindowStatus } from '@/services/windowService';
 import { getOpenCompetitions, registerForCompetition, unregisterFromCompetition, type InnovatorCompetition, type EligibilityDetail } from '@/services/competitionService';
 import { getStartupMeetings, type AdvisorMeeting } from '@/services/advisorService';
 import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
+import { TasksPanel } from '@/components/TasksPanel';
 
 console.log('[InnovatorDashboard] File loaded and executing');
 
@@ -94,12 +95,12 @@ function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: str
   const [grantSummary, setGrantSummary] = useState<GrantSummary | null>(null);
   const [awardLetter, setAwardLetter] = useState<AwardLetter | null>(null);
   const [loadingDocs, setLoadingDocs] = useState(true);
-  const validSubTabs = ['development', 'documents', 'grants', 'meetings'] as const;
+  const validSubTabs = ['development', 'documents', 'grants', 'meetings', 'tasks'] as const;
   const defaultSubTab = isWinner ? 'documents' : 'development';
   const resolvedInitial = validSubTabs.includes(initialSubTab as typeof validSubTabs[number])
     ? (initialSubTab as typeof validSubTabs[number])
     : defaultSubTab;
-  const [subTab, setSubTab] = useState<'development' | 'documents' | 'grants' | 'meetings'>(resolvedInitial);
+  const [subTab, setSubTab] = useState<'development' | 'documents' | 'grants' | 'meetings' | 'tasks'>(resolvedInitial);
   const [meetings, setMeetings] = useState<AdvisorMeeting[]>([]);
   const [loadingMeetings, setLoadingMeetings] = useState(true);
   const [showGrantForm, setShowGrantForm] = useState(false);
@@ -206,7 +207,7 @@ function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: str
     finally { setRefreshingGrants(false); }
   };
 
-  const handleSubTabChange = (tab: 'development' | 'documents' | 'grants' | 'meetings') => {
+  const handleSubTabChange = (tab: 'development' | 'documents' | 'grants' | 'meetings' | 'tasks') => {
     setSubTab(tab);
     if (tab === 'grants' && startupId) {
       refreshGrants();
@@ -327,6 +328,12 @@ function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: str
           {meetings.filter(m => m.status === 'scheduled' && new Date(m.scheduled_at) >= new Date()).length > 0 && (
             <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
           )}
+        </button>
+        <button onClick={() => handleSubTabChange('tasks')}
+          className={cn('px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors',
+            subTab === 'tasks' ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'
+          )}>
+          Tasks
         </button>
       </div>
 
@@ -843,6 +850,11 @@ function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: str
             </div>
           )}
         </div>
+      )}
+
+      {/* ── Tasks sub-tab ────────────────────────────────────────────── */}
+      {subTab === 'tasks' && startupId && (
+        <TasksPanel startupId={startupId} />
       )}
     </div>
   );
