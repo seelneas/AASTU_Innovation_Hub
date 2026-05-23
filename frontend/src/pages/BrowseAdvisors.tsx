@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   Search, Briefcase, Building2, Linkedin, Users,
-  CheckCircle2, Clock, XCircle, Send, X, Loader2
+  CheckCircle2, Clock, XCircle, Send, X, Loader2, MessageSquare
 } from 'lucide-react';
 import {
   listAvailableAdvisors, requestConnection, getMyConnections,
@@ -20,6 +20,7 @@ const statusConfig = {
 
 export function BrowseAdvisors() {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const [advisors, setAdvisors] = useState<AdvisorProfile[]>([]);
   const [connections, setConnections] = useState<AdvisorConnection[]>([]);
   const [offers, setOffers] = useState<AdvisorConnection[]>([]);
@@ -224,9 +225,18 @@ export function BrowseAdvisors() {
                     <p className="text-xs text-muted-foreground">{conn.advisor_email}</p>
                     {conn.message && <p className="text-xs text-muted-foreground mt-1 italic">"{conn.message}"</p>}
                   </div>
-                  <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase flex-shrink-0', cfg.color)}>
-                    <Icon className="w-3 h-3" /> {cfg.label}
-                  </span>
+                  {conn.status === 'accepted' ? (
+                    <button
+                      onClick={() => navigate(`/messages?u=${conn.advisor_id}`)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded-xl text-xs font-bold hover:bg-primary/90 transition flex-shrink-0"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" /> Message
+                    </button>
+                  ) : (
+                    <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase flex-shrink-0', cfg.color)}>
+                      <Icon className="w-3 h-3" /> {cfg.label}
+                    </span>
+                  )}
                 </motion.div>
               );
             })
