@@ -6,7 +6,8 @@ import {
   FileText, ChevronRight, Clock, User, AlertCircle,
   CheckCircle2, XCircle, Loader2, FolderOpen,
   FileEdit, Send, Eye, Download, Plus,
-  Package, BarChart2, Crown, UserPlus, UserMinus
+  Package, BarChart2, Crown, UserPlus, UserMinus,
+  CalendarClock, MapPin
 } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
@@ -33,6 +34,7 @@ import { ProgressReportForm } from '@/components/ProgressReportForm';
 import { AssessmentDetailCard } from '@/components/AssessmentDetailCard';
 import { getWindowStatus, type WindowStatus } from '@/services/windowService';
 import { getOpenCompetitions, registerForCompetition, unregisterFromCompetition, type InnovatorCompetition, type EligibilityDetail } from '@/services/competitionService';
+import { getStartupMeetings, type AdvisorMeeting } from '@/services/advisorService';
 import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
 
 console.log('[InnovatorDashboard] File loaded and executing');
@@ -87,12 +89,19 @@ function findActivePeriod(
 
 // ── Incubation View ───────────────────────────────────────────────────────────
 
-function IncubationView({ startupId, isWinner }: { startupId: string | null; isWinner: boolean }) {
+function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: string | null; isWinner: boolean; initialSubTab?: string }) {
   const [docs, setDocs] = useState<IncubationDocument[]>([]);
   const [grantSummary, setGrantSummary] = useState<GrantSummary | null>(null);
   const [awardLetter, setAwardLetter] = useState<AwardLetter | null>(null);
   const [loadingDocs, setLoadingDocs] = useState(true);
-  const [subTab, setSubTab] = useState<'development' | 'documents' | 'grants'>(isWinner ? 'documents' : 'development');
+  const validSubTabs = ['development', 'documents', 'grants', 'meetings'] as const;
+  const defaultSubTab = isWinner ? 'documents' : 'development';
+  const resolvedInitial = validSubTabs.includes(initialSubTab as typeof validSubTabs[number])
+    ? (initialSubTab as typeof validSubTabs[number])
+    : defaultSubTab;
+  const [subTab, setSubTab] = useState<'development' | 'documents' | 'grants' | 'meetings'>(resolvedInitial);
+  const [meetings, setMeetings] = useState<AdvisorMeeting[]>([]);
+  const [loadingMeetings, setLoadingMeetings] = useState(true);
   const [showGrantForm, setShowGrantForm] = useState(false);
   const [grantForm, setGrantForm] = useState({ amount: '', purpose: '' });
   const [submittingGrant, setSubmittingGrant] = useState(false);
@@ -147,6 +156,14 @@ function IncubationView({ startupId, isWinner }: { startupId: string | null; isW
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
+  useEffect(() => {
+    if (!startupId) { setLoadingMeetings(false); return; }
+    getStartupMeetings(startupId)
+      .then(setMeetings)
+      .catch(() => {})
+      .finally(() => setLoadingMeetings(false));
+  }, [startupId]);
+
   const allDocsApproved = docs.length === 3 && docs.every(d => ['approved', 'mentor_approved'].includes(d.status));
 
   const handleGrantSubmit = async () => {
@@ -189,7 +206,7 @@ function IncubationView({ startupId, isWinner }: { startupId: string | null; isW
     finally { setRefreshingGrants(false); }
   };
 
-  const handleSubTabChange = (tab: 'development' | 'documents' | 'grants') => {
+  const handleSubTabChange = (tab: 'development' | 'documents' | 'grants' | 'meetings') => {
     setSubTab(tab);
     if (tab === 'grants' && startupId) {
       refreshGrants();
@@ -302,6 +319,15 @@ function IncubationView({ startupId, isWinner }: { startupId: string | null; isW
             </button>
           </>
         )}
+        <button onClick={() => handleSubTabChange('meetings')}
+          className={cn('px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5',
+            subTab === 'meetings' ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'
+          )}>
+          Meetings
+          {meetings.filter(m => m.status === 'scheduled' && new Date(m.scheduled_at) >= new Date()).length > 0 && (
+            <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+          )}
+        </button>
       </div>
 
       {subTab === 'development' && (
@@ -720,6 +746,100 @@ function IncubationView({ startupId, isWinner }: { startupId: string | null; isW
                   </button>
                 </div>
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── Meetings sub-tab ───────────────────────────────────────────── */}
+      {subTab === 'meetings' && (
+        <div className="space-y-4">
+          <div className="bg-gradient-to-r from-primary/10 to-blue-500/10 border border-primary/20 rounded-2xl p-6">
+            <div className="flex items-center gap-3 mb-1">
+              <div className="w-10 h-10 bg-primary/15 rounded-xl flex items-center justify-center">
+                <CalendarClock className="w-5 h-5 text-primary" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-foreground">Advisor Meetings</h3>
+                <p className="text-xs text-muted-foreground">Meetings scheduled by your advisor</p>
+              </div>
+            </div>
+          </div>
+
+          {loadingMeetings ? (
+            <div className="flex items-center justify-center py-16">
+              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+            </div>
+          ) : meetings.length === 0 ? (
+            <div className="text-center py-16 border border-dashed border-border rounded-2xl">
+              <CalendarClock className="w-10 h-10 text-muted-foreground/20 mx-auto mb-3" />
+              <p className="text-sm text-muted-foreground">No meetings scheduled yet.</p>
+              <p className="text-xs text-muted-foreground/70 mt-1">Your advisor will schedule meetings from their dashboard.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {meetings.map(m => {
+                const date = new Date(m.scheduled_at);
+                const isPast = date < new Date();
+                const isUpcoming = m.status === 'scheduled' && !isPast;
+                return (
+                  <div key={m.id} className={cn(
+                    'flex items-start gap-4 p-4 rounded-2xl border',
+                    m.status === 'cancelled' ? 'border-border bg-secondary/10 opacity-60'
+                      : isPast ? 'border-border bg-secondary/20'
+                      : 'border-primary/20 bg-primary/5'
+                  )}>
+                    {/* Date block */}
+                    <div className={cn(
+                      'shrink-0 w-12 text-center rounded-xl py-1.5',
+                      isUpcoming ? 'bg-primary/10' : 'bg-secondary'
+                    )}>
+                      <p className={cn('text-lg font-black leading-none', isUpcoming ? 'text-primary' : 'text-muted-foreground')}>
+                        {date.getDate()}
+                      </p>
+                      <p className="text-[10px] font-semibold text-muted-foreground uppercase">
+                        {date.toLocaleString('en-US', { month: 'short' })}
+                      </p>
+                    </div>
+
+                    {/* Info */}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-bold text-foreground">{m.title}</p>
+                        <span className={cn(
+                          'text-[10px] px-2 py-0.5 rounded-full font-black uppercase',
+                          m.status === 'cancelled' ? 'bg-red-100 text-red-600'
+                            : isPast ? 'bg-secondary text-muted-foreground'
+                            : 'bg-green-100 text-green-700'
+                        )}>
+                          {m.status === 'cancelled' ? 'Cancelled' : isPast ? 'Past' : 'Upcoming'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Scheduled by <span className="font-semibold">{(m as AdvisorMeeting & { advisor_name?: string }).advisor_name ?? 'your advisor'}</span>
+                      </p>
+                      <div className="flex items-center gap-3 mt-1 flex-wrap">
+                        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                          <Clock className="w-3 h-3" />
+                          {date.toLocaleString('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
+                          {' · '}
+                          {m.duration_minutes >= 60
+                            ? `${m.duration_minutes / 60}h${m.duration_minutes % 60 ? ` ${m.duration_minutes % 60}m` : ''}`
+                            : `${m.duration_minutes} min`}
+                        </span>
+                        {m.location && (
+                          <span className="flex items-center gap-1 text-xs text-muted-foreground truncate max-w-xs">
+                            <MapPin className="w-3 h-3 shrink-0" /> {m.location}
+                          </span>
+                        )}
+                      </div>
+                      {m.description && (
+                        <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed italic">"{m.description}"</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -1599,6 +1719,7 @@ export function InnovatorDashboard() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'overview';
+  const activeSubTab = searchParams.get('subtab') ?? undefined;
 
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -1680,7 +1801,7 @@ export function InnovatorDashboard() {
       {activeTab === 'overview' && <OverviewView stats={stats} user={user} windowStatus={windowStatus} allApplications={allApplications} />}
       {activeTab === 'events' && <EventsView pipelineStage={pipelineStage} />}
       {activeTab === 'resources' && <ResourcesView startupId={startupId} pipelineStage={pipelineStage} />}
-      {activeTab === 'incubation' && <IncubationView startupId={startupId} isWinner={approvedApp?.is_competition_winner ?? false} />}
+      {activeTab === 'incubation' && <IncubationView startupId={startupId} isWinner={approvedApp?.is_competition_winner ?? false} initialSubTab={activeSubTab} />}
       {activeTab === 'competitions' && <CompetitionsView />}
 
       {!['overview', 'startup', 'events', 'resources', 'incubation', 'competitions'].includes(activeTab) && (

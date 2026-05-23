@@ -136,6 +136,15 @@ export const coordinatorService = {
     return res.data.data;
   },
 
+  async updateCompetition(competitionId: string, data: { name?: string; description?: string; date?: string; max_winners?: number }): Promise<Competition> {
+    const res = await api.patch(`/coordinator/competitions/${competitionId}`, data);
+    return res.data.data;
+  },
+
+  async deleteCompetition(competitionId: string): Promise<void> {
+    await api.delete(`/coordinator/competitions/${competitionId}`);
+  },
+
   async setCompetitionGrantLimit(competitionId: string, grant_limit: number): Promise<Competition> {
     const res = await api.patch(`/coordinator/competitions/${competitionId}/grant-limit`, { grant_limit });
     return res.data.data;
