@@ -173,6 +173,9 @@ function resolveActionLabel(
   }
   if (text.includes('registered for competition')) return 'View competition registration';
   if (text.includes('investor application approved')) return 'View investor applications';
+  if (text.includes('new investment interest') || text.includes('expressed interest in your startup')) {
+    return 'Reply to investor';
+  }
   if (text.includes('investor interest') || text.includes('investment interest')) {
     return 'Review investor interests';
   }
@@ -217,6 +220,7 @@ function resolveActionLabel(
   if (path.includes('tab=projects')) return 'Browse projects';
   if (path.includes('tab=budgets')) return 'Review budgets';
   if (path.includes('tab=agreements')) return 'Review agreements';
+  if (path.startsWith('/messages') && path.includes('u=')) return 'Open conversation';
   if (path.includes('tab=investor-applications')) return 'Review investor applications';
   if (path.includes('tab=investor-interests')) return 'View investor interests';
   if (path.includes('tab=interests')) return 'My investment interests';

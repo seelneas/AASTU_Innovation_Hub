@@ -156,6 +156,16 @@ async function canMessage(callerRole, callerId, targetId, targetRole) {
         );
         if (r.rowCount > 0) return true;
       }
+      // Can message an investor who expressed interest in their startup
+      if (targetRole === 'INV') {
+        const r = await db.query(
+          `SELECT 1 FROM investor_interests ii
+           JOIN startups s ON s.id = ii.startup_id
+           WHERE s.user_id = $1 AND ii.investor_id = $2`,
+          [callerId, targetId]
+        );
+        if (r.rowCount > 0) return true;
+      }
       return false;
     }
 
@@ -183,6 +193,20 @@ async function canMessage(callerRole, callerId, targetId, targetRole) {
            JOIN startups s ON s.id = ac.startup_id
            WHERE ac.advisor_id = $1 AND s.user_id = $2 AND ac.status = 'accepted'`,
           [callerId, targetId]
+        );
+        if (r.rowCount > 0) return true;
+      }
+      return false;
+    }
+
+    case 'INV': {
+      // Can message UIL, CRD
+      if (targetRole === 'UIL' || targetRole === 'CRD') return true;
+      // Can message any incubating startup founder (stage 4+)
+      if (targetRole === 'STU') {
+        const r = await db.query(
+          `SELECT 1 FROM startups s WHERE s.user_id = $1 AND s.pipeline_stage >= 4`,
+          [targetId]
         );
         if (r.rowCount > 0) return true;
       }
@@ -343,7 +367,7 @@ exports.getEligibleUsers = async (req, res) => {
 
     switch (callerRole) {
       case 'STU': {
-        // CRD users + assigned mentor + accepted advisors
+        // CRD users + assigned mentor + accepted advisors + investors who expressed interest
         const r = await db.query(
           `SELECT DISTINCT u.id, u.full_name, u.role FROM users u
            WHERE u.id != $1 AND (
@@ -357,6 +381,11 @@ exports.getEligibleUsers = async (req, res) => {
                SELECT ac.advisor_id FROM advisor_connections ac
                JOIN startups s ON s.id = ac.startup_id
                WHERE s.user_id = $1 AND ac.status = 'accepted'
+             )
+             OR u.id IN (
+               SELECT ii.investor_id FROM investor_interests ii
+               JOIN startups s ON s.id = ii.startup_id
+               WHERE s.user_id = $1
              )
            ) ${search ? 'AND u.full_name ILIKE $2' : ''}
            ORDER BY u.full_name LIMIT 50`,
@@ -393,6 +422,24 @@ exports.getEligibleUsers = async (req, res) => {
                SELECT s.user_id FROM advisor_connections ac
                JOIN startups s ON s.id = ac.startup_id
                WHERE ac.advisor_id = $1 AND ac.status = 'accepted'
+             )
+           ) ${search ? 'AND u.full_name ILIKE $2' : ''}
+           ORDER BY u.full_name LIMIT 50`,
+          search ? [callerId, search] : [callerId]
+        );
+        userIds = r.rows;
+        break;
+      }
+
+      case 'INV': {
+        // UIL, CRD, and founders of startups seeking investment
+        const r = await db.query(
+          `SELECT DISTINCT u.id, u.full_name, u.role FROM users u
+           WHERE u.id != $1 AND (
+             u.role IN ('UIL', 'CRD')
+             OR u.id IN (
+               SELECT s.user_id FROM startups s
+               WHERE s.pipeline_stage >= 4
              )
            ) ${search ? 'AND u.full_name ILIKE $2' : ''}
            ORDER BY u.full_name LIMIT 50`,

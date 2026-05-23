@@ -153,14 +153,18 @@ const investorDocStorage = multer.diskStorage({
 });
 
 const investorDocFileFilter = (_req, file, cb) => {
-  const allowed = [
+  const allowedMimes = [
     'application/pdf',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/msword',
+    'application/octet-stream',
     'image/jpeg',
     'image/png',
     'image/jpg',
   ];
-  if (allowed.includes(file.mimetype)) {
+  const allowedExts = ['.pdf', '.docx', '.doc', '.jpg', '.jpeg', '.png'];
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (allowedMimes.includes(file.mimetype) || allowedExts.includes(ext)) {
     cb(null, true);
   } else {
     cb(new Error('Invalid file type. Allowed: PDF, DOCX, PNG, JPG.'), false);

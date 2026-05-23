@@ -156,7 +156,7 @@ export function ApplyAsInvestor() {
         )}
       </div>
       <input ref={fileRefs[field as keyof typeof fileRefs]} type="file" className="hidden"
-        accept={accept || '.pdf,.docx,.jpg,.jpeg,.png'}
+        accept={accept || '.pdf,.docx,.doc,.jpg,.jpeg,.png,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,image/jpeg,image/png'}
         onChange={e => setFile(field, e.target.files?.[0] || null)} />
       {errors[field] && <p className="text-xs text-red-500 mt-1">{errors[field]}</p>}
     </div>
@@ -384,11 +384,11 @@ export function ApplyAsInvestor() {
               <div className="p-3 bg-muted border border-border rounded-xl text-xs text-muted-foreground">
                 Required documents are marked with <span className="text-red-500">*</span>. Accepted formats: PDF, DOCX, PNG, JPG (max 10 MB each).
               </div>
-              <FileUploadField field="business_registration" label="Business Registration Certificate" required accept=".pdf,.docx" />
-              <FileUploadField field="tin_certificate" label="TIN Certificate" required accept=".pdf,.docx" />
-              <FileUploadField field="letter_of_intent" label="Letter of Intent to Invest" required accept=".pdf,.docx" />
-              <FileUploadField field="company_profile" label="Company Profile / Brochure" accept=".pdf,.docx" />
-              <FileUploadField field="representative_id" label="Representative's National ID / Passport" accept=".pdf,.jpg,.jpeg,.png" />
+              <FileUploadField field="business_registration" label="Business Registration Certificate" required accept=".pdf,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword" />
+              <FileUploadField field="tin_certificate" label="TIN Certificate" required accept=".pdf,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword" />
+              <FileUploadField field="letter_of_intent" label="Letter of Intent to Invest" required accept=".pdf,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword" />
+              <FileUploadField field="company_profile" label="Company Profile / Brochure" accept=".pdf,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword" />
+              <FileUploadField field="representative_id" label="Representative's National ID / Passport" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" />
             </div>
           )}
 

@@ -140,6 +140,7 @@ const roleNavItems: Record<string, NavItem[]> = {
     { label: 'My Interests',    path: '/dashboard/investor?tab=interests', icon: Handshake },
     { type: 'divider', label: 'Account' },
     { label: 'Company Profile', path: '/dashboard/investor?tab=profile',   icon: UserCircle },
+    { label: 'Messages',        path: '/messages',                         icon: MessageSquare },
     { label: 'Notifications',   path: '/notifications',                    icon: Bell },
   ],
 };
