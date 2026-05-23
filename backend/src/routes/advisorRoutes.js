@@ -40,9 +40,10 @@ router.patch('/connections/:id/respond', roleGuard(['STU']), ctrl.respondToAdvis
 
 // ── Resource Library ─────────────────────────────────────────────────────────
 router.post('/resources', roleGuard(['ADV']), handleResourceUpload, ctrl.uploadResource);
+router.post('/resources/link', roleGuard(['ADV']), ctrl.addVideoLink);
 router.get('/resources', roleGuard(['ADV']), ctrl.getMyResources);
-router.delete('/resources/:id', roleGuard(['ADV']), ctrl.deleteResource);
 router.get('/resources/startup', roleGuard(['STU']), ctrl.getStartupResources);
+router.delete('/resources/:id', roleGuard(['ADV']), ctrl.deleteResource);
 
 // ── BD Document Reviews ──────────────────────────────────────────────────────
 // Advisor

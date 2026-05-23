@@ -121,10 +121,11 @@ export interface AdvisorResource {
   startup_id: string;
   title: string;
   description: string | null;
-  resource_type: 'video' | 'document';
-  file_url: string;
-  file_name: string;
+  resource_type: 'video' | 'document' | 'video_link';
+  file_url: string | null;
+  file_name: string | null;
   file_size_bytes: number | null;
+  video_url: string | null;
   advisor_name?: string;
   startup_name?: string;
   created_at: string;
@@ -151,6 +152,16 @@ export async function uploadResource(data: {
 
 export async function getAdvisorResources(startupId?: string): Promise<AdvisorResource[]> {
   const res = await api.get('/advisor/resources', { params: startupId ? { startup_id: startupId } : {} });
+  return res.data.data;
+}
+
+export async function addVideoLink(data: {
+  startup_id: string;
+  title: string;
+  description?: string;
+  video_url: string;
+}): Promise<AdvisorResource> {
+  const res = await api.post('/advisor/resources/link', data);
   return res.data.data;
 }
 

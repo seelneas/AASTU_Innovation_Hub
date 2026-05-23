@@ -7,7 +7,7 @@ import {
   CheckCircle2, XCircle, Loader2, FolderOpen,
   FileEdit, Send, Eye, Download, Plus,
   Package, BarChart2, Crown, UserPlus, UserMinus,
-  CalendarClock, MapPin, Video, MessageSquare,
+  CalendarClock, MapPin, Video, MessageSquare, ExternalLink,
 } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
@@ -17,6 +17,7 @@ import { applicationService } from '@/services/applicationService';
 import type { DashboardStats, ApplicationSummary, ApplicationDetail } from '@/services/applicationService';
 import { cn } from '@/lib/utils';
 import { getFileUrl } from '@/lib/api';
+import { getYouTubeId, getYouTubeThumbnail, getYouTubeEmbedUrl } from '@/lib/youtube';
 import {
   listEvents, registerForEvent, cancelRegistration,
   type EventItem,
@@ -138,6 +139,7 @@ function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: str
   const [bdReplyText, setBdReplyText] = useState('');
   const [bdReplyFile, setBdReplyFile] = useState<File | null>(null);
   const [bdReplySubmitting, setBdReplySubmitting] = useState(false);
+  const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
 
   const fetchAwardLetter = useCallback(async () => {
     if (!startupId) return;
@@ -446,30 +448,76 @@ function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: str
                 <p className="text-sm text-muted-foreground">No resources uploaded yet. Your advisor will add videos and documents here.</p>
               </div>
             ) : (
-              <div className="grid md:grid-cols-2 gap-3">
-                {bdResources.map(r => (
-                  <div key={r.id} className="flex gap-3 p-4 bg-secondary/20 rounded-xl border border-border">
-                    <div className={cn('w-9 h-9 rounded-lg flex items-center justify-center shrink-0',
-                      r.resource_type === 'video' ? 'bg-purple-100' : 'bg-blue-100')}>
-                      {r.resource_type === 'video'
-                        ? <Video className="w-4 h-4 text-purple-600" />
-                        : <FileText className="w-4 h-4 text-blue-600" />}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-foreground truncate">{r.title}</p>
-                      {r.description && <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{r.description}</p>}
-                      <div className="flex items-center gap-3 mt-2">
-                        <span className="text-[10px] text-muted-foreground">{r.advisor_name}</span>
-                        <a href={getFileUrl(r.file_url)}
-                          target="_blank" rel="noopener noreferrer"
-                          className="flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline">
-                          <Download className="w-3 h-3" />
-                          {r.resource_type === 'video' ? 'Watch' : 'Download'}
-                        </a>
+              <div className="grid md:grid-cols-2 gap-4">
+                {bdResources.map(r => {
+                  const ytId = r.resource_type === 'video_link' && r.video_url ? getYouTubeId(r.video_url) : null;
+                  const isPlaying = playingVideoId === r.id;
+                  return (
+                    <div key={r.id} className="bg-secondary/20 rounded-xl border border-border overflow-hidden">
+                      {/* YouTube embed area */}
+                      {ytId && (
+                        <div className="relative w-full aspect-video bg-black">
+                          {isPlaying ? (
+                            <iframe
+                              src={getYouTubeEmbedUrl(ytId)}
+                              title={r.title}
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                              allowFullScreen
+                              className="absolute inset-0 w-full h-full"
+                            />
+                          ) : (
+                            <>
+                              <img
+                                src={getYouTubeThumbnail(ytId)}
+                                alt={r.title}
+                                className="w-full h-full object-cover"
+                              />
+                              <button
+                                onClick={() => setPlayingVideoId(r.id)}
+                                className="absolute inset-0 flex items-center justify-center group"
+                                aria-label="Play video"
+                              >
+                                <div className="w-16 h-16 bg-red-600 rounded-full flex items-center justify-center shadow-2xl transition-transform group-hover:scale-110">
+                                  <div className="w-0 h-0 border-t-[12px] border-t-transparent border-l-[22px] border-l-white border-b-[12px] border-b-transparent ml-1.5" />
+                                </div>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      {/* Card body */}
+                      <div className="p-3 flex gap-3">
+                        {!ytId && (
+                          <div className={cn('w-9 h-9 rounded-lg flex items-center justify-center shrink-0',
+                            r.resource_type === 'video' ? 'bg-purple-100' : 'bg-blue-100')}>
+                            {r.resource_type === 'video'
+                              ? <Video className="w-4 h-4 text-purple-600" />
+                              : <FileText className="w-4 h-4 text-blue-600" />}
+                          </div>
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-semibold text-foreground truncate">{r.title}</p>
+                          {r.description && <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{r.description}</p>}
+                          <div className="flex items-center gap-3 mt-1.5">
+                            <span className="text-[10px] text-muted-foreground">{r.advisor_name}</span>
+                            {r.resource_type === 'video_link' && r.video_url ? (
+                              <a href={r.video_url} target="_blank" rel="noopener noreferrer"
+                                className="flex items-center gap-1 text-[10px] font-semibold text-red-500 hover:underline">
+                                <ExternalLink className="w-3 h-3" /> Open on YouTube
+                              </a>
+                            ) : r.file_url ? (
+                              <a href={getFileUrl(r.file_url)} target="_blank" rel="noopener noreferrer"
+                                className="flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline">
+                                <Download className="w-3 h-3" />
+                                {r.resource_type === 'video' ? 'Download Video' : 'Download'}
+                              </a>
+                            ) : null}
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

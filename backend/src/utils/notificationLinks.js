@@ -213,13 +213,19 @@ function resolveNotificationLink({ link, title = '', message = '', role = '' }) 
     if (text.includes('connection') || text.includes('advising request')) {
       return '/dashboard/advisor?tab=connections';
     }
-    if (text.includes('document') || text.includes('proposal') || text.includes('agreement') || text.includes('award')) {
-      return '/dashboard/advisor?tab=documents';
+    if (
+      text.includes('submitted for review') ||
+      text.includes('replied to review') ||
+      text.includes('replied on') ||
+      text.includes('feedback received') ||
+      text.includes('review submitted')
+    ) {
+      return '/dashboard/advisor?tab=reviews';
+    }
+    if (text.includes('resource') && !text.includes('resource request')) {
+      return '/dashboard/advisor?tab=resources';
     }
     if (text.includes('assigned') || text.includes('startup')) {
-      return '/dashboard/advisor?tab=startups';
-    }
-    if (text.includes('grant') && text.includes('disburse')) {
       return '/dashboard/advisor?tab=startups';
     }
   }
@@ -271,7 +277,7 @@ function resolveNotificationLink({ link, title = '', message = '', role = '' }) 
     const home = resolved.split('?')[0];
     if (home === ROLE_HOME.MTR) return '/dashboard/mentor?tab=assessments';
     if (home === ROLE_HOME.CRD) return '/dashboard/coordinator?tab=assignments';
-    if (home === ROLE_HOME.ADV) return '/dashboard/advisor?tab=documents';
+    if (home === ROLE_HOME.ADV) return '/dashboard/advisor?tab=connections';
     if (home === ROLE_HOME.STU) return '/dashboard/innovator';
   }
 

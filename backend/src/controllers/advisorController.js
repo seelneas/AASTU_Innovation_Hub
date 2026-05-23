@@ -622,10 +622,10 @@ exports.uploadResource = async (req, res) => {
     if (startup.rows.length > 0) {
       await createNotificationInternal(
         startup.rows[0].user_id,
-        'resource_uploaded',
+        'info',
         'New Resource Available',
         `Your advisor uploaded a new ${resource_type}: "${title}"`,
-        `/dashboard/innovator?tab=incubation&subTab=development`
+        `/dashboard/innovator?tab=incubation&subtab=development`
       );
     }
 
@@ -633,6 +633,57 @@ exports.uploadResource = async (req, res) => {
   } catch (err) {
     console.error('Upload resource error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to upload resource.' } });
+  }
+};
+
+// Advisor adds a YouTube/video link resource (no file upload)
+exports.addVideoLink = async (req, res) => {
+  try {
+    const { startup_id, title, description, video_url } = req.body;
+    if (!startup_id || !title || !video_url) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id, title, and video_url are required.' } });
+    }
+
+    // Basic YouTube URL validation
+    const ytMatch = video_url.match(
+      /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/
+    );
+    if (!ytMatch) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Only YouTube URLs are supported (youtube.com or youtu.be).' } });
+    }
+
+    // Verify advisor is connected to this startup
+    const conn = await db.query(
+      `SELECT id FROM advisor_connections WHERE advisor_id = $1 AND startup_id = $2 AND status = 'accepted'`,
+      [req.user.id, startup_id]
+    );
+    if (conn.rows.length === 0) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You are not connected to this startup.' } });
+    }
+
+    const result = await db.query(
+      `INSERT INTO advisor_resources (advisor_id, startup_id, title, description, resource_type, video_url)
+       VALUES ($1, $2, $3, $4, 'video_link', $5)
+       RETURNING *`,
+      [req.user.id, startup_id, title, description || null, video_url]
+    );
+
+    // Notify innovator
+    const startup = await db.query('SELECT user_id, name FROM startups WHERE id = $1', [startup_id]);
+    if (startup.rows.length > 0) {
+      await createNotificationInternal(
+        startup.rows[0].user_id,
+        'info',
+        'New Video Resource Available',
+        `Your advisor shared a video: "${title}"`,
+        `/dashboard/innovator?tab=incubation&subtab=development`
+      );
+    }
+
+    res.status(201).json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Add video link error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to add video link.' } });
   }
 };
 
@@ -763,10 +814,10 @@ exports.commentOnReview = async (req, res) => {
     const row = review.rows[0];
     await createNotificationInternal(
       row.innovator_id,
-      'review_comment',
+      'info',
       'Advisor Feedback Received',
       `Your advisor commented on "${row.title}"`,
-      `/dashboard/innovator?tab=incubation&subTab=development`
+      `/dashboard/innovator?tab=incubation&subtab=development`
     );
 
     res.status(201).json({ success: true, data: newComment.rows[0] });
@@ -844,10 +895,10 @@ exports.submitDocumentReview = async (req, res) => {
       const startup = await db.query('SELECT name FROM startups WHERE id = $1', [startup_id]);
       await createNotificationInternal(
         advisor_id,
-        'review_submitted',
+        'info',
         'Document Submitted for Review',
         `${startup.rows[0]?.name ?? 'A startup'} submitted "${title}" for your feedback`,
-        `/dashboard/advisor`
+        `/dashboard/advisor?tab=reviews`
       );
     }
 
@@ -932,10 +983,10 @@ exports.replyToReview = async (req, res) => {
     if (row.advisor_id) {
       await createNotificationInternal(
         row.advisor_id,
-        'review_reply',
+        'info',
         'Innovator Replied to Review',
         `The innovator replied on "${row.title}"`,
-        `/dashboard/advisor`
+        `/dashboard/advisor?tab=reviews`
       );
     }
 
