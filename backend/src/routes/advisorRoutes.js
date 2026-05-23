@@ -3,6 +3,7 @@ const router = express.Router();
 const authMiddleware = require('../middleware/authMiddleware');
 const roleGuard = require('../middleware/roleGuard');
 const ctrl = require('../controllers/advisorController');
+const { handleResourceUpload, handleBdReviewUpload } = require('../middleware/fileUpload');
 
 // All routes require auth
 router.use(authMiddleware);
@@ -36,5 +37,20 @@ router.get('/meetings/my-startup', roleGuard(['STU']), ctrl.getStartupMeetings);
 // Innovator: view and respond to advisor-initiated requests
 router.get('/connections/offers', roleGuard(['STU']), ctrl.getAdvisorOffers);
 router.patch('/connections/:id/respond', roleGuard(['STU']), ctrl.respondToAdvisorOffer);
+
+// ── Resource Library ─────────────────────────────────────────────────────────
+router.post('/resources', roleGuard(['ADV']), handleResourceUpload, ctrl.uploadResource);
+router.get('/resources', roleGuard(['ADV']), ctrl.getMyResources);
+router.delete('/resources/:id', roleGuard(['ADV']), ctrl.deleteResource);
+router.get('/resources/startup', roleGuard(['STU']), ctrl.getStartupResources);
+
+// ── BD Document Reviews ──────────────────────────────────────────────────────
+// Advisor
+router.get('/bd-reviews', roleGuard(['ADV']), ctrl.getReviewSubmissions);
+router.post('/bd-reviews/:id/comment', roleGuard(['ADV']), handleBdReviewUpload, ctrl.commentOnReview);
+// Innovator
+router.post('/bd-reviews', roleGuard(['STU']), handleBdReviewUpload, ctrl.submitDocumentReview);
+router.get('/bd-reviews/mine', roleGuard(['STU']), ctrl.getMyReviewSubmissions);
+router.post('/bd-reviews/:id/reply', roleGuard(['STU']), handleBdReviewUpload, ctrl.replyToReview);
 
 module.exports = router;

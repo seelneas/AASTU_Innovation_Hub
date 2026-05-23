@@ -193,4 +193,113 @@ const handleInvestorDocUpload = (req, res, next) => {
   });
 };
 
-module.exports = { handleUploadErrors, handleEvidenceUpload, handleInvestorDocUpload };
+// ── Advisor resource uploads (videos + documents) ────────────────────────────
+
+const resourcesDir = path.join(__dirname, '../../uploads/resources');
+if (!fs.existsSync(resourcesDir)) {
+  fs.mkdirSync(resourcesDir, { recursive: true });
+}
+
+const resourceStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, resourcesDir),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    cb(null, `${req.user.id}-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`);
+  },
+});
+
+const resourceFileFilter = (_req, file, cb) => {
+  const allowed = [
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/msword',
+    'application/vnd.ms-excel',
+    'video/mp4',
+    'video/webm',
+    'video/ogg',
+    'video/quicktime',
+  ];
+  if (allowed.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Invalid file type. Allowed: PDF, DOCX, XLSX, MP4, WEBM, OGG, MOV.'), false);
+  }
+};
+
+const resourceMulter = multer({
+  storage: resourceStorage,
+  fileFilter: resourceFileFilter,
+  limits: { fileSize: 200 * 1024 * 1024 }, // 200 MB for videos
+}).single('file');
+
+const handleResourceUpload = (req, res, next) => {
+  resourceMulter(req, res, (err) => {
+    if (err instanceof multer.MulterError) {
+      const msg = err.code === 'LIMIT_FILE_SIZE' ? 'File must be under 200 MB.' : err.message;
+      return res.status(400).json({ success: false, error: { code: 'UPLOAD_ERROR', message: msg } });
+    } else if (err) {
+      return res.status(400).json({ success: false, error: { code: 'UPLOAD_ERROR', message: err.message } });
+    }
+    next();
+  });
+};
+
+// ── BD review document uploads (innovator submits for advisor review) ─────────
+
+const bdReviewsDir = path.join(__dirname, '../../uploads/bd-reviews');
+if (!fs.existsSync(bdReviewsDir)) {
+  fs.mkdirSync(bdReviewsDir, { recursive: true });
+}
+
+const bdReviewStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, bdReviewsDir),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    cb(null, `${req.user.id}-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`);
+  },
+});
+
+const bdReviewFileFilter = (_req, file, cb) => {
+  const allowed = [
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/msword',
+    'application/vnd.ms-excel',
+    'image/jpeg',
+    'image/png',
+    'image/jpg',
+  ];
+  if (allowed.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Invalid file type. Allowed: PDF, DOCX, XLSX, PNG, JPG.'), false);
+  }
+};
+
+const bdReviewMulter = multer({
+  storage: bdReviewStorage,
+  fileFilter: bdReviewFileFilter,
+  limits: { fileSize: 20 * 1024 * 1024 }, // 20 MB
+}).single('file');
+
+const handleBdReviewUpload = (req, res, next) => {
+  bdReviewMulter(req, res, (err) => {
+    if (err instanceof multer.MulterError) {
+      const msg = err.code === 'LIMIT_FILE_SIZE' ? 'File must be under 20 MB.' : err.message;
+      return res.status(400).json({ success: false, error: { code: 'UPLOAD_ERROR', message: msg } });
+    } else if (err) {
+      return res.status(400).json({ success: false, error: { code: 'UPLOAD_ERROR', message: err.message } });
+    }
+    next();
+  });
+};
+
+module.exports = {
+  handleUploadErrors,
+  handleEvidenceUpload,
+  handleInvestorDocUpload,
+  handleResourceUpload,
+  handleBdReviewUpload,
+};

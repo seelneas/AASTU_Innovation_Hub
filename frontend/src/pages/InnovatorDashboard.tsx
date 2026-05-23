@@ -7,7 +7,7 @@ import {
   CheckCircle2, XCircle, Loader2, FolderOpen,
   FileEdit, Send, Eye, Download, Plus,
   Package, BarChart2, Crown, UserPlus, UserMinus,
-  CalendarClock, MapPin
+  CalendarClock, MapPin, Video, MessageSquare,
 } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
@@ -16,6 +16,7 @@ import { useAuth } from '@/context/AuthContext';
 import { applicationService } from '@/services/applicationService';
 import type { DashboardStats, ApplicationSummary, ApplicationDetail } from '@/services/applicationService';
 import { cn } from '@/lib/utils';
+import { getFileUrl } from '@/lib/api';
 import {
   listEvents, registerForEvent, cancelRegistration,
   type EventItem,
@@ -34,7 +35,11 @@ import { ProgressReportForm } from '@/components/ProgressReportForm';
 import { AssessmentDetailCard } from '@/components/AssessmentDetailCard';
 import { getWindowStatus, type WindowStatus } from '@/services/windowService';
 import { getOpenCompetitions, registerForCompetition, unregisterFromCompetition, type InnovatorCompetition, type EligibilityDetail } from '@/services/competitionService';
-import { getStartupMeetings, type AdvisorMeeting } from '@/services/advisorService';
+import {
+  getStartupMeetings, getStartupResources, getMyReviewSubmissions,
+  submitDocumentReview, replyToReview,
+  type AdvisorMeeting, type AdvisorResource, type BdDocumentReview,
+} from '@/services/advisorService';
 import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
 import { TasksPanel } from '@/components/TasksPanel';
 
@@ -120,6 +125,19 @@ function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: str
   const [refreshingGrants, setRefreshingGrants] = useState(false);
   const [checkingAward, setCheckingAward] = useState(false);
   const [awardError, setAwardError] = useState<string | null>(null);
+  // Business Development
+  const [bdResources, setBdResources] = useState<AdvisorResource[]>([]);
+  const [bdReviews, setBdReviews] = useState<BdDocumentReview[]>([]);
+  const [bdLoading, setBdLoading] = useState(false);
+  const [bdReviewForm, setBdReviewForm] = useState({ title: '', description: '', file: null as File | null });
+  const [bdSubmitting, setBdSubmitting] = useState(false);
+  const [bdError, setBdError] = useState<string | null>(null);
+  const [bdSuccess, setBdSuccess] = useState<string | null>(null);
+  const [bdShowSubmit, setBdShowSubmit] = useState(false);
+  const [bdReplyTarget, setBdReplyTarget] = useState<string | null>(null);
+  const [bdReplyText, setBdReplyText] = useState('');
+  const [bdReplyFile, setBdReplyFile] = useState<File | null>(null);
+  const [bdReplySubmitting, setBdReplySubmitting] = useState(false);
 
   const fetchAwardLetter = useCallback(async () => {
     if (!startupId) return;
@@ -165,7 +183,63 @@ function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: str
       .finally(() => setLoadingMeetings(false));
   }, [startupId]);
 
+  const loadBdData = useCallback(async () => {
+    if (!startupId) return;
+    setBdLoading(true);
+    try {
+      const [res, rev] = await Promise.all([
+        getStartupResources(startupId),
+        getMyReviewSubmissions(startupId),
+      ]);
+      setBdResources(res);
+      setBdReviews(rev);
+    } catch { /* best-effort */ }
+    finally { setBdLoading(false); }
+  }, [startupId]);
+
+  useEffect(() => {
+    if (subTab === 'development') loadBdData();
+  }, [subTab, loadBdData]);
+
   const allDocsApproved = docs.length === 3 && docs.every(d => ['approved', 'mentor_approved'].includes(d.status));
+
+  const handleBdSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!startupId || !bdReviewForm.file || !bdReviewForm.title) {
+      setBdError('Title and file are required.');
+      return;
+    }
+    setBdSubmitting(true);
+    setBdError(null);
+    try {
+      await submitDocumentReview({ startup_id: startupId, title: bdReviewForm.title, description: bdReviewForm.description, file: bdReviewForm.file });
+      setBdReviewForm({ title: '', description: '', file: null });
+      setBdShowSubmit(false);
+      setBdSuccess('Document submitted for review.');
+      setTimeout(() => setBdSuccess(null), 4000);
+      await loadBdData();
+    } catch {
+      setBdError('Failed to submit document. Please try again.');
+    } finally {
+      setBdSubmitting(false);
+    }
+  };
+
+  const handleBdReply = async (reviewId: string) => {
+    if (!bdReplyText.trim()) return;
+    setBdReplySubmitting(true);
+    try {
+      await replyToReview(reviewId, bdReplyText.trim(), bdReplyFile ?? undefined);
+      setBdReplyText('');
+      setBdReplyFile(null);
+      setBdReplyTarget(null);
+      await loadBdData();
+    } catch {
+      setBdError('Failed to post reply.');
+    } finally {
+      setBdReplySubmitting(false);
+    }
+  };
 
   const handleGrantSubmit = async () => {
     if (!startupId || !grantForm.amount || !grantForm.purpose) return;
@@ -346,75 +420,201 @@ function IncubationView({ startupId, isWinner, initialSubTab }: { startupId: str
                 <BarChart2 className="w-5 h-5 text-primary" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-foreground">Business Development & Investor Network</h3>
+                <h3 className="text-lg font-bold text-foreground">Business Development</h3>
                 <p className="text-xs text-muted-foreground">
-                  {isWinner
-                    ? 'You have won the competition. Alongside your incubation documents and grant funding, prepare your business for investor introductions and graduation.'
-                    : 'You are in the incubation stage. Focus on building your business, connecting with investors, and preparing for graduation.'}
+                  Access resources uploaded by your advisor and submit documents for expert feedback.
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Graduation readiness checklist */}
+          {bdError && <div className="bg-destructive/10 border border-destructive/30 rounded-xl p-3 text-sm text-destructive">{bdError}</div>}
+          {bdSuccess && <div className="bg-primary/10 border border-primary/30 rounded-xl p-3 text-sm text-primary font-medium">{bdSuccess}</div>}
+
+          {/* Resource Library */}
           <div className="bg-card border border-border rounded-2xl p-5">
             <h4 className="text-sm font-bold text-foreground mb-4 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-primary" /> Graduation Readiness Checklist
+              <FolderOpen className="w-4 h-4 text-primary" /> Advisor Resources
             </h4>
-            <div className="space-y-3">
-              {[
-                { label: 'Develop a validated business model canvas', sub: 'Define value proposition, customer segments, and revenue streams.' },
-                { label: 'Prepare a pitch deck for investors', sub: 'Cover problem, solution, market size, traction, team, and financials.' },
-                { label: 'Build financial projections (3-year)', sub: 'Revenue forecast, operating costs, break-even analysis.' },
-                { label: 'Register your business entity', sub: 'Obtain business license and tax registration with relevant authorities.' },
-                { label: 'Document your IP and product roadmap', sub: 'Protect inventions and outline short and long-term development plans.' },
-                ...(isWinner ? [
-                  { label: 'Submit all three incubation documents', sub: 'Detailed Proposal, Agreement Letter, and Budget List must be approved.' },
-                  { label: 'Request and track grant funding', sub: 'Use your awarded grant responsibly and submit evidence of expenditure.' },
-                ] : []),
-              ].map((item, i) => (
-                <div key={i} className="flex items-start gap-3 p-3 bg-secondary/30 rounded-xl">
-                  <div className="w-6 h-6 rounded-full border-2 border-border flex items-center justify-center shrink-0 mt-0.5">
-                    <span className="text-[10px] font-bold text-muted-foreground">{i + 1}</span>
+            {bdLoading ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="w-5 h-5 animate-spin text-primary" />
+              </div>
+            ) : bdResources.length === 0 ? (
+              <div className="flex flex-col items-center py-8 text-center">
+                <FolderOpen className="w-8 h-8 text-muted-foreground/20 mb-2" />
+                <p className="text-sm text-muted-foreground">No resources uploaded yet. Your advisor will add videos and documents here.</p>
+              </div>
+            ) : (
+              <div className="grid md:grid-cols-2 gap-3">
+                {bdResources.map(r => (
+                  <div key={r.id} className="flex gap-3 p-4 bg-secondary/20 rounded-xl border border-border">
+                    <div className={cn('w-9 h-9 rounded-lg flex items-center justify-center shrink-0',
+                      r.resource_type === 'video' ? 'bg-purple-100' : 'bg-blue-100')}>
+                      {r.resource_type === 'video'
+                        ? <Video className="w-4 h-4 text-purple-600" />
+                        : <FileText className="w-4 h-4 text-blue-600" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-foreground truncate">{r.title}</p>
+                      {r.description && <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{r.description}</p>}
+                      <div className="flex items-center gap-3 mt-2">
+                        <span className="text-[10px] text-muted-foreground">{r.advisor_name}</span>
+                        <a href={getFileUrl(r.file_url)}
+                          target="_blank" rel="noopener noreferrer"
+                          className="flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline">
+                          <Download className="w-3 h-3" />
+                          {r.resource_type === 'video' ? 'Watch' : 'Download'}
+                        </a>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm font-semibold text-foreground">{item.label}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">{item.sub}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Investor connection guidance */}
+          {/* Document Review */}
           <div className="bg-card border border-border rounded-2xl p-5">
-            <h4 className="text-sm font-bold text-foreground mb-4 flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-amber-500" /> Investor & Partner Introductions
-            </h4>
-            <p className="text-sm text-muted-foreground mb-4">
-              The AASTU IIC coordinator connects incubation-stage startups with potential investors and industry partners.
-              To request an introduction, reach out through your advisor or contact the coordination office directly.
-            </p>
-            <div className="grid md:grid-cols-2 gap-4">
-              {[
-                { title: 'Angel Investors', desc: 'Early-stage funding from individual investors. Suitable for seed rounds under 2M ETB.' },
-                { title: 'Venture Capital', desc: 'Institutional funding for scalable startups with proven traction and growth potential.' },
-                { title: 'Industry Partners', desc: 'Strategic partnerships with companies for market access, mentorship, and co-development.' },
-                { title: 'Government Grants', desc: 'Non-dilutive funding from government innovation funds and export development programs.' },
-              ].map(card => (
-                <div key={card.title} className="bg-secondary/20 rounded-xl p-4 border border-border">
-                  <p className="text-sm font-semibold text-foreground">{card.title}</p>
-                  <p className="text-xs text-muted-foreground mt-1">{card.desc}</p>
+            <div className="flex items-center justify-between mb-4">
+              <h4 className="text-sm font-bold text-foreground flex items-center gap-2">
+                <Send className="w-4 h-4 text-primary" /> Document Review
+              </h4>
+              <button onClick={() => setBdShowSubmit(s => !s)}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-xs font-semibold hover:opacity-90 transition">
+                <Plus className="w-3.5 h-3.5" /> Submit Document
+              </button>
+            </div>
+
+            {bdShowSubmit && (
+              <form onSubmit={handleBdSubmit} className="mb-5 space-y-3 bg-secondary/20 rounded-xl p-4 border border-border">
+                <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">New Submission</p>
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">Title *</label>
+                  <input value={bdReviewForm.title} onChange={e => setBdReviewForm(f => ({ ...f, title: e.target.value }))} required
+                    placeholder="e.g. Business Plan Draft v2"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none" />
                 </div>
-              ))}
-            </div>
-            <div className="mt-4 bg-primary/5 border border-primary/20 rounded-xl p-4">
-              <p className="text-xs text-primary font-semibold">How to get connected</p>
-              <p className="text-xs text-muted-foreground mt-1">
-                Contact your assigned advisor or the IIC coordination office to schedule an investor introduction session.
-                Make sure your pitch deck and financial projections are ready before the meeting.
-              </p>
-            </div>
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">Description</label>
+                  <textarea value={bdReviewForm.description} onChange={e => setBdReviewForm(f => ({ ...f, description: e.target.value }))} rows={2}
+                    placeholder="What feedback are you looking for?"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">File * (PDF, DOCX, XLSX, PNG, JPG — max 20 MB)</label>
+                  <input type="file" required onChange={e => setBdReviewForm(f => ({ ...f, file: e.target.files?.[0] ?? null }))}
+                    accept=".pdf,.docx,.xlsx,.doc,.xls,.png,.jpg,.jpeg"
+                    className="w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20 cursor-pointer" />
+                </div>
+                <div className="flex gap-2">
+                  <button type="submit" disabled={bdSubmitting}
+                    className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-semibold hover:opacity-90 transition disabled:opacity-50">
+                    {bdSubmitting ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Submitting…</> : <><Send className="w-3.5 h-3.5" /> Submit</>}
+                  </button>
+                  <button type="button" onClick={() => setBdShowSubmit(false)}
+                    className="px-3 py-2 rounded-xl border border-border text-xs font-medium text-muted-foreground hover:bg-secondary/50 transition">
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {bdLoading ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="w-5 h-5 animate-spin text-primary" />
+              </div>
+            ) : bdReviews.length === 0 ? (
+              <div className="flex flex-col items-center py-8 text-center">
+                <Send className="w-8 h-8 text-muted-foreground/20 mb-2" />
+                <p className="text-sm text-muted-foreground">No documents submitted yet. Submit a document for your advisor to review.</p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {bdReviews.map(review => {
+                  const statusColors: Record<string, string> = {
+                    pending: 'bg-amber-100 text-amber-700',
+                    in_review: 'bg-blue-100 text-blue-700',
+                    reviewed: 'bg-green-100 text-green-700',
+                    revision_requested: 'bg-orange-100 text-orange-700',
+                  };
+                  const statusLabels: Record<string, string> = {
+                    pending: 'Pending', in_review: 'In Review', reviewed: 'Reviewed', revision_requested: 'Revision Needed',
+                  };
+                  return (
+                    <div key={review.id} className="border border-border rounded-xl overflow-hidden">
+                      <div className="flex items-center gap-3 p-4">
+                        <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                          <FileText className="w-4 h-4 text-primary" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-bold text-foreground truncate">{review.title}</p>
+                          {review.advisor_name && <p className="text-xs text-muted-foreground">Assigned to: {review.advisor_name}</p>}
+                        </div>
+                        <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0', statusColors[review.status] ?? 'bg-secondary text-muted-foreground')}>
+                          {statusLabels[review.status] ?? review.status}
+                        </span>
+                      </div>
+
+                      {/* Comments thread */}
+                      {review.comments.length > 0 && (
+                        <div className="border-t border-border px-4 py-3 space-y-3 bg-secondary/10">
+                          {review.comments.map(c => (
+                            <div key={c.id} className={cn('flex gap-2.5', c.author_role === 'innovator' ? 'flex-row-reverse' : '')}>
+                              <div className={cn('w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-[9px] font-bold',
+                                c.author_role === 'advisor' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground border border-border')}>
+                                {c.author_role === 'advisor' ? 'AD' : 'ME'}
+                              </div>
+                              <div className={cn('max-w-[80%] rounded-xl px-3 py-2 text-xs',
+                                c.author_role === 'advisor' ? 'bg-primary/10 text-foreground' : 'bg-secondary text-foreground')}>
+                                <p>{c.comment}</p>
+                                {c.file_url && (
+                                  <a href={getFileUrl(c.file_url!)}
+                                    target="_blank" rel="noopener noreferrer"
+                                    className="flex items-center gap-1 mt-1 text-[10px] font-semibold text-primary hover:underline">
+                                    <Download className="w-3 h-3" /> {c.file_name}
+                                  </a>
+                                )}
+                                <p className="text-[10px] text-muted-foreground mt-1">{new Date(c.created_at).toLocaleString()}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Reply form */}
+                      <div className="border-t border-border p-4">
+                        {bdReplyTarget === review.id ? (
+                          <div className="space-y-2">
+                            <textarea value={bdReplyText} onChange={e => setBdReplyText(e.target.value)} rows={2}
+                              placeholder="Write a reply…"
+                              className="w-full px-3 py-2 rounded-xl border border-border bg-background text-xs text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none" />
+                            <input type="file" onChange={e => setBdReplyFile(e.target.files?.[0] ?? null)}
+                              accept=".pdf,.docx,.xlsx,.png,.jpg"
+                              className="text-xs text-muted-foreground file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/10 file:text-primary cursor-pointer" />
+                            <div className="flex gap-2">
+                              <button onClick={() => handleBdReply(review.id)} disabled={bdReplySubmitting || !bdReplyText.trim()}
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-xs font-semibold hover:opacity-90 transition disabled:opacity-50">
+                                {bdReplySubmitting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />} Send
+                              </button>
+                              <button onClick={() => { setBdReplyTarget(null); setBdReplyText(''); setBdReplyFile(null); }}
+                                className="px-2 py-1.5 rounded-lg border border-border text-xs font-medium text-muted-foreground hover:bg-secondary/50 transition">
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button onClick={() => setBdReplyTarget(review.id)}
+                            className="text-xs font-semibold text-primary hover:underline flex items-center gap-1">
+                            <MessageSquare className="w-3.5 h-3.5" /> Reply
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Path to graduation */}

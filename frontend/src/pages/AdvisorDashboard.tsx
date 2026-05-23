@@ -5,7 +5,9 @@ import {
   Building2, Users, CheckCircle2, Clock, XCircle,
   FileText, Loader2, ChevronRight, ChevronLeft,
   Briefcase, Search, Send, X, BookOpen, Download, AlertCircle,
-  CalendarPlus, CalendarClock, MapPin, Trash2
+  CalendarPlus, CalendarClock, MapPin, Trash2,
+  Upload, Video, FolderOpen, MessageSquare, RefreshCw, Plus,
+  ChevronDown, ChevronUp, ExternalLink,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { InlineNotifications } from '@/components/InlineNotifications';
@@ -14,8 +16,10 @@ import {
   getAdvisorStartups, getIncomingConnections, respondConnection,
   browseIncubationProjects, requestToAdvise,
   scheduleMeeting, getMeetings, cancelMeeting,
+  uploadResource, getAdvisorResources, deleteResource,
+  getReviewSubmissions, commentOnReview,
 } from '@/services/advisorService';
-import type { AdvisorMeeting } from '@/services/advisorService';
+import type { AdvisorMeeting, AdvisorResource, BdDocumentReview } from '@/services/advisorService';
 import {
   getDocuments, getAwardLetter, getAwardLetterPdfUrl, fetchPdfBlobUrl,
 } from '@/services/incubationDocService';
@@ -23,6 +27,7 @@ import { applicationService } from '@/services/applicationService';
 import type { ApplicationDetail } from '@/services/applicationService';
 import type { AdvisorConnection, IncubationDocument, AwardLetter, IncubationProject } from '@/types';
 import { cn } from '@/lib/utils';
+import { getFileUrl } from '@/lib/api';
 import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
 import { hasApplicationAreas } from '@/lib/applicationAreas';
 import { TasksPanel } from '@/components/TasksPanel';
@@ -1335,6 +1340,370 @@ function StartupsView() {
   );
 }
 
+// ── Resource Library View ─────────────────────────────────────────────────────
+
+function ResourcesView() {
+  const [startups, setStartups] = useState<AdvisorStartup[]>([]);
+  const [resources, setResources] = useState<AdvisorResource[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [selectedStartup, setSelectedStartup] = useState<string>('');
+  const [form, setForm] = useState({ title: '', description: '', resource_type: 'document' as 'video' | 'document', file: null as File | null });
+  const [showForm, setShowForm] = useState(false);
+
+  useEffect(() => {
+    Promise.all([
+      getAdvisorStartups().then(s => {
+        setStartups(s as AdvisorStartup[]);
+      }),
+      getAdvisorResources().then(r => setResources(r)),
+    ]).catch(() => setError('Failed to load data.')).finally(() => setLoading(false));
+  }, []);
+
+  const filtered = selectedStartup ? resources.filter(r => r.startup_id === selectedStartup) : resources;
+
+  async function handleUpload(e: React.FormEvent) {
+    e.preventDefault();
+    if (!form.file || !form.title || !selectedStartup) {
+      setError('Please select a startup, enter a title, and choose a file.');
+      return;
+    }
+    setUploading(true);
+    setError(null);
+    try {
+      const newRes = await uploadResource({ startup_id: selectedStartup, title: form.title, description: form.description, resource_type: form.resource_type, file: form.file });
+      setResources(prev => [newRes, ...prev]);
+      setForm({ title: '', description: '', resource_type: 'document', file: null });
+      setShowForm(false);
+      setSuccess('Resource uploaded successfully.');
+      setTimeout(() => setSuccess(null), 4000);
+    } catch {
+      setError('Upload failed. Please try again.');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    try {
+      await deleteResource(id);
+      setResources(prev => prev.filter(r => r.id !== id));
+    } catch {
+      setError('Failed to delete resource.');
+    }
+  }
+
+  const formatSize = (bytes: number | null) => {
+    if (!bytes) return '';
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  if (loading) return (
+    <div className="flex items-center justify-center py-20">
+      <Loader2 className="w-6 h-6 animate-spin text-primary" />
+    </div>
+  );
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-2xl font-bold text-foreground">Resource Library</h2>
+          <p className="text-sm text-muted-foreground mt-0.5">Upload videos and documents to help your startups grow.</p>
+        </div>
+        <button onClick={() => setShowForm(f => !f)}
+          className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-semibold hover:opacity-90 transition">
+          <Plus className="w-4 h-4" /> Upload Resource
+        </button>
+      </div>
+
+      {error && <div className="bg-destructive/10 border border-destructive/30 rounded-xl p-3 text-sm text-destructive">{error}</div>}
+      {success && <div className="bg-primary/10 border border-primary/30 rounded-xl p-3 text-sm text-primary font-medium">{success}</div>}
+
+      {showForm && (
+        <form onSubmit={handleUpload} className="bg-card border border-border rounded-2xl p-6 space-y-4">
+          <h3 className="text-sm font-bold text-foreground">New Resource</h3>
+          <div className="grid md:grid-cols-2 gap-4">
+            <div>
+              <label className="text-xs font-semibold text-muted-foreground mb-1 block">Startup *</label>
+              <select value={selectedStartup} onChange={e => setSelectedStartup(e.target.value)} required
+                className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none">
+                <option value="">Select a startup…</option>
+                {startups.map(s => <option key={s.startup_id} value={s.startup_id}>{s.startup_name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-muted-foreground mb-1 block">Type *</label>
+              <select value={form.resource_type} onChange={e => setForm(f => ({ ...f, resource_type: e.target.value as 'video' | 'document' }))}
+                className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none">
+                <option value="document">Document (PDF, DOCX, XLSX)</option>
+                <option value="video">Video (MP4, WEBM, MOV)</option>
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <label className="text-xs font-semibold text-muted-foreground mb-1 block">Title *</label>
+              <input value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} required
+                placeholder="e.g. Business Model Canvas Template"
+                className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none" />
+            </div>
+            <div className="md:col-span-2">
+              <label className="text-xs font-semibold text-muted-foreground mb-1 block">Description</label>
+              <textarea value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} rows={2}
+                placeholder="Brief description of what this resource covers…"
+                className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none" />
+            </div>
+            <div className="md:col-span-2">
+              <label className="text-xs font-semibold text-muted-foreground mb-1 block">File *</label>
+              <input type="file" required onChange={e => setForm(f => ({ ...f, file: e.target.files?.[0] ?? null }))}
+                accept={form.resource_type === 'video' ? 'video/mp4,video/webm,video/ogg,video/quicktime' : '.pdf,.docx,.xlsx,.doc,.xls'}
+                className="w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20 cursor-pointer" />
+              <p className="text-xs text-muted-foreground mt-1">Max size: {form.resource_type === 'video' ? '200 MB' : '10 MB'}</p>
+            </div>
+          </div>
+          <div className="flex gap-3 pt-2">
+            <button type="submit" disabled={uploading}
+              className="flex items-center gap-2 px-5 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-semibold hover:opacity-90 transition disabled:opacity-50">
+              {uploading ? <><Loader2 className="w-4 h-4 animate-spin" /> Uploading…</> : <><Upload className="w-4 h-4" /> Upload</>}
+            </button>
+            <button type="button" onClick={() => setShowForm(false)}
+              className="px-4 py-2 rounded-xl border border-border text-sm font-medium text-muted-foreground hover:bg-secondary/50 transition">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Filter */}
+      <div className="flex items-center gap-3">
+        <select value={selectedStartup} onChange={e => setSelectedStartup(e.target.value)}
+          className="px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none">
+          <option value="">All Startups</option>
+          {startups.map(s => <option key={s.startup_id} value={s.startup_id}>{s.startup_name}</option>)}
+        </select>
+        <span className="text-xs text-muted-foreground">{filtered.length} resource{filtered.length !== 1 ? 's' : ''}</span>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="bg-card border border-border rounded-2xl p-12 flex flex-col items-center text-center">
+          <FolderOpen className="w-10 h-10 text-muted-foreground/30 mb-3" />
+          <p className="text-sm font-semibold text-foreground">No resources yet</p>
+          <p className="text-xs text-muted-foreground mt-1">Upload your first resource to help a startup.</p>
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-2 gap-4">
+          {filtered.map(r => (
+            <motion.div key={r.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+              className="bg-card border border-border rounded-2xl p-5 flex gap-4">
+              <div className={cn('w-10 h-10 rounded-xl flex items-center justify-center shrink-0',
+                r.resource_type === 'video' ? 'bg-purple-100' : 'bg-blue-100')}>
+                {r.resource_type === 'video'
+                  ? <Video className="w-5 h-5 text-purple-600" />
+                  : <FileText className="w-5 h-5 text-blue-600" />}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-foreground truncate">{r.title}</p>
+                <p className="text-xs text-muted-foreground truncate">{r.startup_name}</p>
+                {r.description && <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{r.description}</p>}
+                <div className="flex items-center gap-3 mt-2">
+                  <span className="text-[10px] text-muted-foreground">{formatSize(r.file_size_bytes)}</span>
+                  <a href={getFileUrl(r.file_url)}
+                    target="_blank" rel="noopener noreferrer"
+                    className="flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline">
+                    <ExternalLink className="w-3 h-3" /> Open
+                  </a>
+                </div>
+              </div>
+              <button onClick={() => handleDelete(r.id)}
+                className="text-muted-foreground hover:text-destructive transition shrink-0 self-start">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </motion.div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ── Document Reviews View ─────────────────────────────────────────────────────
+
+const reviewStatusConfig: Record<string, { label: string; color: string }> = {
+  pending:            { label: 'Pending',           color: 'bg-amber-100 text-amber-700' },
+  in_review:          { label: 'In Review',         color: 'bg-blue-100 text-blue-700' },
+  reviewed:           { label: 'Reviewed',          color: 'bg-green-100 text-green-700' },
+  revision_requested: { label: 'Revision Needed',   color: 'bg-orange-100 text-orange-700' },
+};
+
+function DocumentReviewsView() {
+  const [reviews, setReviews] = useState<BdDocumentReview[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [commenting, setCommenting] = useState<string | null>(null);
+  const [comment, setComment] = useState('');
+  const [commentStatus, setCommentStatus] = useState<'in_review' | 'reviewed' | 'revision_requested'>('reviewed');
+  const [commentFile, setCommentFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getReviewSubmissions()
+      .then(setReviews)
+      .catch(() => setError('Failed to load submissions.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function handleComment(reviewId: string) {
+    if (!comment.trim()) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await commentOnReview(reviewId, comment.trim(), commentStatus, commentFile ?? undefined);
+      const updated = await getReviewSubmissions();
+      setReviews(updated);
+      setComment('');
+      setCommentFile(null);
+      setCommenting(null);
+    } catch {
+      setError('Failed to post comment.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (loading) return (
+    <div className="flex items-center justify-center py-20">
+      <Loader2 className="w-6 h-6 animate-spin text-primary" />
+    </div>
+  );
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold text-foreground">Document Reviews</h2>
+        <p className="text-sm text-muted-foreground mt-0.5">Review documents submitted by your startups and provide feedback.</p>
+      </div>
+
+      {error && <div className="bg-destructive/10 border border-destructive/30 rounded-xl p-3 text-sm text-destructive">{error}</div>}
+
+      {reviews.length === 0 ? (
+        <div className="bg-card border border-border rounded-2xl p-12 flex flex-col items-center text-center">
+          <MessageSquare className="w-10 h-10 text-muted-foreground/30 mb-3" />
+          <p className="text-sm font-semibold text-foreground">No submissions yet</p>
+          <p className="text-xs text-muted-foreground mt-1">Your startups haven't submitted any documents for review.</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {reviews.map(review => {
+            const isExpanded = expanded === review.id;
+            const statusCfg = reviewStatusConfig[review.status] ?? { label: review.status, color: 'bg-secondary text-muted-foreground' };
+            return (
+              <div key={review.id} className="bg-card border border-border rounded-2xl overflow-hidden">
+                {/* Header row */}
+                <button className="w-full flex items-center gap-4 p-5 hover:bg-secondary/30 transition text-left"
+                  onClick={() => setExpanded(isExpanded ? null : review.id)}>
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+                    <FileText className="w-5 h-5 text-primary" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-foreground truncate">{review.title}</p>
+                    <p className="text-xs text-muted-foreground">{review.startup_name} · {review.innovator_name}</p>
+                  </div>
+                  <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0', statusCfg.color)}>{statusCfg.label}</span>
+                  {isExpanded ? <ChevronUp className="w-4 h-4 text-muted-foreground shrink-0" /> : <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />}
+                </button>
+
+                {isExpanded && (
+                  <div className="border-t border-border p-5 space-y-4">
+                    {review.description && (
+                      <p className="text-sm text-muted-foreground">{review.description}</p>
+                    )}
+                    <a href={getFileUrl(review.file_url)}
+                      target="_blank" rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-4 py-2 bg-primary/10 text-primary rounded-xl text-sm font-semibold hover:bg-primary/20 transition">
+                      <Download className="w-4 h-4" /> {review.file_name}
+                    </a>
+
+                    {/* Comment thread */}
+                    {review.comments.length > 0 && (
+                      <div className="space-y-3">
+                        <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Comments</p>
+                        {review.comments.map(c => (
+                          <div key={c.id} className={cn('flex gap-3', c.author_role === 'advisor' ? 'flex-row-reverse' : '')}>
+                            <div className={cn('w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold',
+                              c.author_role === 'advisor' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-foreground')}>
+                              {c.author_role === 'advisor' ? 'ME' : 'IN'}
+                            </div>
+                            <div className={cn('max-w-[80%] rounded-2xl px-4 py-2.5 text-sm',
+                              c.author_role === 'advisor' ? 'bg-primary/10 text-foreground' : 'bg-secondary text-foreground')}>
+                              <p>{c.comment}</p>
+                              {c.file_url && (
+                                <a href={getFileUrl(c.file_url!)}
+                                  target="_blank" rel="noopener noreferrer"
+                                  className="flex items-center gap-1 mt-1.5 text-xs font-semibold text-primary hover:underline">
+                                  <Download className="w-3 h-3" /> {c.file_name}
+                                </a>
+                              )}
+                              <p className="text-[10px] text-muted-foreground mt-1">{new Date(c.created_at).toLocaleString()}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Comment form */}
+                    {commenting === review.id ? (
+                      <div className="space-y-3 bg-secondary/20 rounded-xl p-4">
+                        <div className="flex gap-3">
+                          <div>
+                            <label className="text-xs font-semibold text-muted-foreground mb-1 block">Set Status</label>
+                            <select value={commentStatus} onChange={e => setCommentStatus(e.target.value as typeof commentStatus)}
+                              className="px-3 py-1.5 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:ring-2 focus:ring-primary/20">
+                              <option value="in_review">In Review</option>
+                              <option value="reviewed">Reviewed ✓</option>
+                              <option value="revision_requested">Needs Revision</option>
+                            </select>
+                          </div>
+                        </div>
+                        <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3}
+                          placeholder="Write your feedback…"
+                          className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none" />
+                        <div>
+                          <label className="text-xs font-semibold text-muted-foreground mb-1 block">Attach file (optional)</label>
+                          <input type="file" onChange={e => setCommentFile(e.target.files?.[0] ?? null)}
+                            accept=".pdf,.docx,.xlsx,.png,.jpg"
+                            className="text-xs text-muted-foreground file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/10 file:text-primary cursor-pointer" />
+                        </div>
+                        <div className="flex gap-2">
+                          <button onClick={() => handleComment(review.id)} disabled={submitting || !comment.trim()}
+                            className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-semibold hover:opacity-90 transition disabled:opacity-50">
+                            {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />} Post Feedback
+                          </button>
+                          <button onClick={() => { setCommenting(null); setComment(''); setCommentFile(null); }}
+                            className="px-3 py-2 rounded-xl border border-border text-xs font-medium text-muted-foreground hover:bg-secondary/50 transition">
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button onClick={() => setCommenting(review.id)}
+                        className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-semibold hover:opacity-90 transition">
+                        <MessageSquare className="w-4 h-4" /> Add Feedback
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
 // ── Root ──────────────────────────────────────────────────────────────────────
 
 export function AdvisorDashboard() {
@@ -1355,12 +1724,12 @@ export function AdvisorDashboard() {
 
   return (
     <div className="space-y-6">
-      {activeTab === 'overview' && (
-        <OverviewView userName={firstName} startupCount={startups.length} pendingConnections={pendingConnections} startups={startups} />
-      )}
-      {activeTab === 'projects'     && <BrowseProjectsView />}
-      {activeTab === 'startups'     && <StartupsView />}
-      {!['overview', 'projects', 'startups'].includes(activeTab) && (
+      {activeTab === 'overview'   && <OverviewView userName={firstName} startupCount={startups.length} pendingConnections={pendingConnections} startups={startups} />}
+      {activeTab === 'projects'   && <BrowseProjectsView />}
+      {activeTab === 'startups'   && <StartupsView />}
+      {activeTab === 'resources'  && <ResourcesView />}
+      {activeTab === 'reviews'    && <DocumentReviewsView />}
+      {!['overview', 'projects', 'startups', 'resources', 'reviews'].includes(activeTab) && (
         <OverviewView userName={firstName} startupCount={startups.length} pendingConnections={pendingConnections} startups={startups} />
       )}
     </div>
