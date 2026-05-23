@@ -14,8 +14,9 @@ export function MessagesPage() {
   const [showNewChat, setShowNewChat] = useState(false);
   const [listRefreshSignal, setListRefreshSignal] = useState(0);
 
-  // Support deep-linking via ?c=<conversationId>
+  // Support deep-linking via ?c=<conversationId> or ?u=<userId>
   const convIdParam = searchParams.get('c');
+  const userIdParam = searchParams.get('u');
 
   useEffect(() => {
     if (convIdParam && (!selectedConv || selectedConv.id !== convIdParam)) {
@@ -31,7 +32,7 @@ export function MessagesPage() {
     setSearchParams({ c: conv.id }, { replace: true });
   }, [setSearchParams]);
 
-  const handleNewChat = async (targetUserId: string) => {
+  const handleNewChat = useCallback(async (targetUserId: string) => {
     setShowNewChat(false);
     try {
       const conv = await messageService.createOrFindDM(targetUserId);
@@ -41,7 +42,13 @@ export function MessagesPage() {
     } catch (err: unknown) {
       console.error(err instanceof Error ? err.message : 'Could not start conversation.');
     }
-  };
+  }, [socket, handleSelect]);
+
+  useEffect(() => {
+    if (userIdParam) {
+      handleNewChat(userIdParam);
+    }
+  }, [userIdParam, handleNewChat]);
 
   return (
     <div className="flex h-[calc(100vh-64px)] bg-background">

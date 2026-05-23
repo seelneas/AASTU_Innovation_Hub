@@ -3,8 +3,6 @@ import { notificationService, type NotificationItem } from '@/services/notificat
 import {
   getToastedNotificationIds,
   markNotificationsToasted,
-  seedExistingUnreadWithoutToasts,
-  clearNotificationToastState,
 } from '@/lib/notificationToasts';
 import { useAuth } from './AuthContext';
 import { useToast } from '@/hooks/useToast';
@@ -31,6 +29,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const { addToast } = useToast();
   const [unreadCount, setUnreadCount] = useState(0);
   const userIdRef = useRef<string | null>(null);
+  const isFirstPollRef = useRef(true);
 
   const pollUnreadAndToast = useCallback(async () => {
     if (!isAuthenticated || !user?.id) return;
@@ -44,7 +43,11 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       const unread = res.data.filter((n) => !n.is_read);
       const unreadIds = unread.map((n) => n.id);
 
-      if (seedExistingUnreadWithoutToasts(user.id, unreadIds)) {
+      if (isFirstPollRef.current) {
+        if (unreadIds.length) {
+          markNotificationsToasted(user.id, unreadIds);
+        }
+        isFirstPollRef.current = false;
         return;
       }
 
@@ -74,11 +77,12 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     if (!isAuthenticated) {
       setUnreadCount(0);
       userIdRef.current = null;
+      isFirstPollRef.current = true;
       return;
     }
 
     if (user?.id && userIdRef.current && userIdRef.current !== user.id) {
-      clearNotificationToastState(userIdRef.current);
+      isFirstPollRef.current = true;
     }
     userIdRef.current = user?.id ?? null;
 

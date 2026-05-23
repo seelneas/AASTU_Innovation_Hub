@@ -91,7 +91,6 @@ const roleNavItems: Record<string, NavItem[]> = {
   advisor: [
     { label: 'Dashboard',      path: '/dashboard/advisor',                icon: LayoutDashboard },
     { label: 'Browse Projects', path: '/dashboard/advisor?tab=projects',  icon: BookOpen },
-    { label: 'Connections',    path: '/dashboard/advisor?tab=connections', icon: Link2 },
     { label: 'My Startups',    path: '/dashboard/advisor?tab=startups',   icon: Users },
     { label: 'Messages',      path: '/messages',                         icon: MessageSquare },
     { label: 'Notifications',  path: '/notifications',                    icon: Bell },
