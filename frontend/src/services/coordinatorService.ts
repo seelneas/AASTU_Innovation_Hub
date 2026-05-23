@@ -47,6 +47,7 @@ export interface Competition {
   date: string;
   max_winners: number;
   grant_limit: number;
+  incubation_duration_months: number;
   status: CompetitionStatus;
   created_by: string;
   winners_selected: boolean;
@@ -131,12 +132,13 @@ export const coordinatorService = {
     date: string;
     max_winners: number;
     grant_limit?: number;
+    incubation_duration_months?: number;
   }): Promise<Competition> {
     const res = await api.post('/coordinator/competitions', data);
     return res.data.data;
   },
 
-  async updateCompetition(competitionId: string, data: { name?: string; description?: string; date?: string; max_winners?: number }): Promise<Competition> {
+  async updateCompetition(competitionId: string, data: { name?: string; description?: string; date?: string; max_winners?: number; incubation_duration_months?: number }): Promise<Competition> {
     const res = await api.patch(`/coordinator/competitions/${competitionId}`, data);
     return res.data.data;
   },

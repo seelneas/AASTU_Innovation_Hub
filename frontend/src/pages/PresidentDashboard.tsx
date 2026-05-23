@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   Users, DollarSign, TrendingUp,
-  GraduationCap, Quote, Loader2, Download, AlertCircle
+  GraduationCap, Quote, Loader2, Download, AlertCircle, Trophy, Calendar,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -18,6 +18,7 @@ import {
   type QuarterlySnapshot,
   type SuccessStory,
   type Testimonial,
+  type GraduationCohorts,
 } from '@/services/presidentService';
 import type { AwardLetter } from '@/types';
 
@@ -515,6 +516,183 @@ function AwardLettersSection() {
 
 // ── Root ──────────────────────────────────────────────────────────────────────
 
+// ── Graduation Cohorts ────────────────────────────────────────────────────────
+
+function GraduationCohortsSection() {
+  const [data, setData] = useState<GraduationCohorts | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    presidentService.getGraduationCohorts()
+      .then(setData)
+      .catch(() => setError('Failed to load graduation cohorts.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <SectionLoader />;
+  if (error || !data) return <SectionError message={error || 'No data available.'} />;
+
+  const { graduated_cohorts, upcoming_graduates } = data;
+
+  const toggleCohort = (key: string) =>
+    setExpanded(prev => {
+      const next = new Set(prev);
+      next.has(key) ? next.delete(key) : next.add(key);
+      return next;
+    });
+
+  const urgencyColor = (days: number | null) => {
+    if (days === null) return 'text-muted-foreground';
+    if (days <= 30) return 'text-red-600';
+    if (days <= 90) return 'text-amber-600';
+    return 'text-green-600';
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
+
+      {/* Summary strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        {[
+          { label: 'Total Graduated', value: graduated_cohorts.reduce((s, c) => s + c.total_graduated, 0), icon: GraduationCap, color: 'bg-primary/10 text-primary' },
+          { label: 'Grant Winners', value: graduated_cohorts.reduce((s, c) => s + c.winners_graduated, 0), icon: Trophy, color: 'bg-amber-100 text-amber-700' },
+          { label: 'Cohorts', value: graduated_cohorts.length, icon: Calendar, color: 'bg-blue-100 text-blue-700' },
+          { label: 'Graduating Soon', value: upcoming_graduates.filter(u => u.days_remaining !== null && u.days_remaining <= 90).length, icon: TrendingUp, color: 'bg-green-100 text-green-700' },
+        ].map(card => (
+          <div key={card.label} className="bg-card border border-border rounded-xl p-4 flex items-center gap-3">
+            <div className={cn('w-10 h-10 rounded-lg flex items-center justify-center shrink-0', card.color)}>
+              <card.icon className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-foreground">{card.value}</p>
+              <p className="text-xs text-muted-foreground">{card.label}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Graduated cohorts */}
+      <div>
+        <h2 className="text-lg font-semibold text-foreground mb-1">Graduated Cohorts</h2>
+        <p className="text-sm text-muted-foreground mb-4">
+          All startups that have completed the incubation program, grouped by the competition they came through.
+          Their records remain in the system permanently.
+        </p>
+
+        {graduated_cohorts.length === 0 ? (
+          <div className="bg-card border border-border rounded-xl p-12 text-center">
+            <GraduationCap className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
+            <p className="text-sm text-muted-foreground">No graduated cohorts yet.</p>
+          </div>
+        ) : graduated_cohorts.map(cohort => {
+          const key = cohort.competition_id ?? '__none__';
+          const open = expanded.has(key);
+          return (
+            <div key={key} className="bg-card border border-border rounded-xl overflow-hidden mb-4">
+              <button
+                onClick={() => toggleCohort(key)}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-secondary/30 transition text-left"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                    <GraduationCap className="w-5 h-5 text-primary" />
+                  </div>
+                  <div>
+                    <p className="font-semibold text-foreground">{cohort.competition_name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {cohort.incubation_duration_months ? `${cohort.incubation_duration_months}-month incubation` : ''}
+                      {cohort.competition_date ? ` · Competition: ${new Date(cohort.competition_date).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-4">
+                  <div className="text-right hidden sm:block">
+                    <p className="text-sm font-bold text-foreground">{cohort.total_graduated} graduated</p>
+                    <p className="text-xs text-muted-foreground">{cohort.winners_graduated} grant winner{cohort.winners_graduated !== 1 ? 's' : ''}</p>
+                  </div>
+                  <span className="text-muted-foreground text-xs">{open ? '▲' : '▼'}</span>
+                </div>
+              </button>
+
+              {open && (
+                <div className="border-t border-border divide-y divide-border">
+                  {cohort.startups.map(s => (
+                    <div key={s.id} className="flex items-center gap-4 px-5 py-3">
+                      <div className="w-8 h-8 rounded-lg bg-secondary flex items-center justify-center shrink-0 font-bold text-foreground text-xs">
+                        {s.startup_name.slice(0, 2).toUpperCase()}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold text-foreground truncate">{s.startup_name}</p>
+                        <p className="text-xs text-muted-foreground">{s.founder_name}{s.department ? ` · ${s.department}` : ''}</p>
+                      </div>
+                      {s.is_winner && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-semibold shrink-0">Grant Winner</span>
+                      )}
+                      {s.jobs_created > 0 && (
+                        <span className="text-xs text-muted-foreground shrink-0">{s.jobs_created} jobs</span>
+                      )}
+                      <span className="text-xs text-muted-foreground shrink-0 hidden md:inline">
+                        {s.graduated_at ? new Date(s.graduated_at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Upcoming graduates */}
+      {upcoming_graduates.length > 0 && (
+        <div>
+          <h2 className="text-lg font-semibold text-foreground mb-1">Upcoming Graduates</h2>
+          <p className="text-sm text-muted-foreground mb-4">Startups currently in incubation that will graduate automatically when their period ends.</p>
+          <div className="bg-card border border-border rounded-xl overflow-hidden">
+            <table className="w-full text-left">
+              <thead className="bg-secondary/30 border-b border-border text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                <tr>
+                  <th className="px-5 py-3">Startup</th>
+                  <th className="px-5 py-3 hidden md:table-cell">Competition</th>
+                  <th className="px-5 py-3">Graduation Date</th>
+                  <th className="px-5 py-3 text-right">Days Left</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {upcoming_graduates.map(u => (
+                  <tr key={u.id} className="hover:bg-secondary/10 transition">
+                    <td className="px-5 py-3">
+                      <p className="text-sm font-semibold text-foreground">{u.startup_name}</p>
+                      <p className="text-xs text-muted-foreground">{u.founder_name}</p>
+                    </td>
+                    <td className="px-5 py-3 hidden md:table-cell">
+                      <p className="text-sm text-foreground">{u.competition_name}</p>
+                    </td>
+                    <td className="px-5 py-3">
+                      <span className="text-sm text-foreground">
+                        {u.incubation_end_date
+                          ? new Date(u.incubation_end_date).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
+                          : '—'}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      <span className={cn('text-sm font-bold', urgencyColor(u.days_remaining))}>
+                        {u.days_remaining === 0 ? 'Today' : u.days_remaining !== null ? `${u.days_remaining}d` : '—'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
 export function PresidentDashboard() {
   const [searchParams] = useSearchParams();
   const tab = searchParams.get('tab');
@@ -522,6 +700,7 @@ export function PresidentDashboard() {
   if (tab === 'impact')        return <ImpactSection />;
   if (tab === 'performance')   return <PerformanceSection />;
   if (tab === 'stories')       return <StoriesSection />;
+  if (tab === 'graduation')    return <GraduationCohortsSection />;
   if (tab === 'award-letters') return <AwardLettersSection />;
   return <OverviewSection />;
 }

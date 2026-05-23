@@ -606,7 +606,7 @@ function CompetitionsTab() {
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ name: '', description: '', date: '', max_winners: '3', grant_limit: '500000' });
+  const [form, setForm] = useState({ name: '', description: '', date: '', max_winners: '3', grant_limit: '500000', incubation_duration_months: '6' });
   const [winnerModal, setWinnerModal] = useState<Competition | null>(null);
   const [selectedWinners, setSelectedWinners] = useState<string[]>([]);
   const [submittingWinners, setSubmittingWinners] = useState(false);
@@ -617,7 +617,7 @@ function CompetitionsTab() {
 
   // Edit competition modal
   const [editModal, setEditModal] = useState<Competition | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', description: '', date: '', max_winners: '3' });
+  const [editForm, setEditForm] = useState({ name: '', description: '', date: '', max_winners: '3', incubation_duration_months: '6' });
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
@@ -659,8 +659,9 @@ function CompetitionsTab() {
         date: form.date,
         max_winners: parseInt(form.max_winners) || 3,
         grant_limit: parseFloat(form.grant_limit) || 500000,
+        incubation_duration_months: parseInt(form.incubation_duration_months) || 6,
       });
-      setForm({ name: '', description: '', date: '', max_winners: '3', grant_limit: '500000' });
+      setForm({ name: '', description: '', date: '', max_winners: '3', grant_limit: '500000', incubation_duration_months: '6' });
       setShowCreate(false);
       await load();
     } catch {
@@ -699,6 +700,7 @@ function CompetitionsTab() {
       description: c.description ?? '',
       date: c.date.slice(0, 10),
       max_winners: String(c.max_winners),
+      incubation_duration_months: String(c.incubation_duration_months ?? 6),
     });
     setSaveError('');
   };
@@ -714,6 +716,7 @@ function CompetitionsTab() {
         description: editForm.description || undefined,
         date: editForm.date,
         max_winners: parseInt(editForm.max_winners) || 3,
+        incubation_duration_months: parseInt(editForm.incubation_duration_months) || 6,
       });
       setComps(prev => prev.map(c => c.id === updated.id ? { ...c, ...updated } : c));
       setEditModal(null);
@@ -910,6 +913,19 @@ function CompetitionsTab() {
                   placeholder="e.g. 500000"
                 />
               </div>
+              <div>
+                <label className="text-xs text-muted-foreground mb-1 block">Incubation Duration (months) *</label>
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={form.incubation_duration_months}
+                  onChange={e => setForm(f => ({ ...f, incubation_duration_months: e.target.value }))}
+                  className="w-full px-3 py-2 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary"
+                  placeholder="e.g. 6"
+                />
+              </div>
             </div>
             <div className="flex gap-2 justify-end">
               <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-secondary">Cancel</button>
@@ -961,7 +977,7 @@ function CompetitionsTab() {
                 </div>
               </div>
               {c.description && <p className="text-xs text-muted-foreground mb-3">{c.description}</p>}
-              <div className="grid grid-cols-3 gap-2 text-center mb-4">
+              <div className="grid grid-cols-4 gap-2 text-center mb-4">
                 <div className="bg-secondary rounded-lg py-2">
                   <p className="text-base font-bold text-foreground">{c.participant_count}</p>
                   <p className="text-[10px] text-muted-foreground uppercase">Participants</p>
@@ -973,6 +989,10 @@ function CompetitionsTab() {
                 <div className="bg-secondary rounded-lg py-2">
                   <p className="text-base font-bold text-foreground text-xs">{new Date(c.date).toLocaleDateString('en-ET', { day: '2-digit', month: 'short' })}</p>
                   <p className="text-[10px] text-muted-foreground uppercase">Date</p>
+                </div>
+                <div className="bg-secondary rounded-lg py-2">
+                  <p className="text-base font-bold text-foreground">{c.incubation_duration_months ?? 6}</p>
+                  <p className="text-[10px] text-muted-foreground uppercase">Incub. Mo.</p>
                 </div>
               </div>
 
@@ -1318,6 +1338,17 @@ function CompetitionsTab() {
                       max={10}
                       value={editForm.max_winners}
                       onChange={e => setEditForm(f => ({ ...f, max_winners: e.target.value }))}
+                      className="w-full px-3 py-2 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary bg-background"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="text-xs text-muted-foreground mb-1 block">Incubation Duration (months)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      value={editForm.incubation_duration_months}
+                      onChange={e => setEditForm(f => ({ ...f, incubation_duration_months: e.target.value }))}
                       className="w-full px-3 py-2 border border-border rounded-lg text-sm focus:ring-2 focus:ring-primary bg-background"
                     />
                   </div>

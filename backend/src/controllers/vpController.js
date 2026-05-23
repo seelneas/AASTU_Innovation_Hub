@@ -116,3 +116,101 @@ exports.getDashboardStats = async (req, res) => {
 exports.getProfitReports = async (_req, res) => {
   res.json({ success: true, data: [] });
 };
+
+/**
+ * GET /api/v1/vp/incubation-cohorts
+ * Active incubation cohorts (stage 4) and recently graduated cohorts (stage 5),
+ * grouped by source competition, with graduation timeline details.
+ */
+exports.getIncubationCohorts = async (_req, res) => {
+  try {
+    const [activeRes, graduatedRes] = await Promise.all([
+      db.query(`
+        SELECT
+          s.id,
+          s.name                                                     AS startup_name,
+          s.founder_name,
+          s.department,
+          s.incubation_end_date,
+          s.source_competition_id,
+          c.name                                                     AS competition_name,
+          c.incubation_duration_months,
+          s.is_competition_winner,
+          s.grant_total,
+          s.updated_at                                               AS entered_incubation_at
+        FROM startups s
+        LEFT JOIN competitions c ON c.id = s.source_competition_id
+        WHERE s.pipeline_stage = 4
+        ORDER BY s.incubation_end_date ASC NULLS LAST, c.name ASC
+      `),
+      db.query(`
+        SELECT
+          s.id,
+          s.name                                                     AS startup_name,
+          s.founder_name,
+          s.department,
+          s.graduated_at,
+          s.incubation_end_date,
+          s.source_competition_id,
+          c.name                                                     AS competition_name,
+          c.incubation_duration_months,
+          s.is_competition_winner,
+          s.grant_total
+        FROM startups s
+        LEFT JOIN competitions c ON c.id = s.source_competition_id
+        WHERE s.pipeline_stage = 5
+          AND s.pipeline_status = 'graduated'
+        ORDER BY s.graduated_at DESC NULLS LAST
+        LIMIT 50
+      `),
+    ]);
+
+    // Group active cohorts by competition
+    const activeByCohort = {};
+    for (const row of activeRes.rows) {
+      const key = row.source_competition_id || '__no_competition__';
+      if (!activeByCohort[key]) {
+        activeByCohort[key] = {
+          competition_id:             row.source_competition_id,
+          competition_name:           row.competition_name || 'No Competition',
+          incubation_duration_months: row.incubation_duration_months,
+          startups:                   [],
+        };
+      }
+      activeByCohort[key].startups.push({
+        id:                    row.id,
+        startup_name:          row.startup_name,
+        founder_name:          row.founder_name,
+        department:            row.department,
+        is_winner:             row.is_competition_winner,
+        grant_total:           parseFloat(row.grant_total) || 0,
+        incubation_end_date:   row.incubation_end_date,
+        entered_incubation_at: row.entered_incubation_at,
+        days_remaining: row.incubation_end_date
+          ? Math.max(0, Math.ceil((new Date(row.incubation_end_date) - new Date()) / 86400000))
+          : null,
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        active_cohorts: Object.values(activeByCohort),
+        graduated_cohorts: graduatedRes.rows.map(r => ({
+          id:                         r.id,
+          startup_name:               r.startup_name,
+          founder_name:               r.founder_name,
+          department:                 r.department,
+          is_winner:                  r.is_competition_winner,
+          grant_total:                parseFloat(r.grant_total) || 0,
+          competition_name:           r.competition_name || 'No Competition',
+          incubation_duration_months: r.incubation_duration_months,
+          graduated_at:               r.graduated_at,
+        })),
+      },
+    });
+  } catch (err) {
+    console.error('VP incubation cohorts error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch incubation cohorts.' } });
+  }
+};

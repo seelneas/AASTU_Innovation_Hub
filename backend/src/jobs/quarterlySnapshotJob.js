@@ -64,12 +64,13 @@ const processQuarterlySnapshot = async (quarter, year) => {
       [start, end]
     ),
 
-    // Startups that graduated (stage 7) this quarter — updated_at is the best
-    // available proxy since there is no dedicated graduated_at column
+    // Startups that graduated this quarter — use graduated_at when available,
+    // fall back to updated_at for rows that predate the graduated_at column
     db.query(
       `SELECT COUNT(*) AS cnt FROM startups
-       WHERE pipeline_stage = 7
-         AND updated_at >= $1 AND updated_at < $2`,
+       WHERE pipeline_status = 'graduated'
+         AND COALESCE(graduated_at, updated_at) >= $1
+         AND COALESCE(graduated_at, updated_at) < $2`,
       [start, end]
     ),
 

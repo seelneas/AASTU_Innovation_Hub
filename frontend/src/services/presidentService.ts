@@ -49,6 +49,47 @@ export interface Testimonial {
   type: 'innovator' | 'mentor' | 'industry';
 }
 
+export interface GraduatedStartupDetail {
+  id: string;
+  startup_name: string;
+  founder_name: string;
+  department: string | null;
+  jobs_created: number;
+  is_winner: boolean;
+  grant_total: number;
+  graduated_at: string | null;
+  description: string;
+}
+
+export interface GraduatedCohort {
+  competition_id: string | null;
+  competition_name: string;
+  competition_date: string | null;
+  incubation_duration_months: number | null;
+  total_graduated: number;
+  winners_graduated: number;
+  first_graduated_at: string | null;
+  last_graduated_at: string | null;
+  startups: GraduatedStartupDetail[];
+}
+
+export interface UpcomingGraduate {
+  id: string;
+  startup_name: string;
+  founder_name: string;
+  department: string | null;
+  is_winner: boolean;
+  competition_name: string;
+  incubation_duration_months: number | null;
+  incubation_end_date: string | null;
+  days_remaining: number | null;
+}
+
+export interface GraduationCohorts {
+  graduated_cohorts: GraduatedCohort[];
+  upcoming_graduates: UpcomingGraduate[];
+}
+
 export const presidentService = {
   async getOverviewStats(): Promise<OverviewStats> {
     const res = await api.get('/president/overview-stats');
@@ -62,6 +103,11 @@ export const presidentService = {
 
   async getSuccessStories(): Promise<SuccessStory[]> {
     const res = await api.get('/president/success-stories');
+    return res.data.data;
+  },
+
+  async getGraduationCohorts(): Promise<GraduationCohorts> {
+    const res = await api.get('/president/graduation-cohorts');
     return res.data.data;
   },
 

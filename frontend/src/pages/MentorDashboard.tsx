@@ -706,13 +706,15 @@ function EvaluationsTab({
         </button>
 
         {submittedOk ? (
-          <div className="bg-green-50 border border-green-200 rounded-2xl p-10 text-center">
-            <CheckCircle2 className="w-10 h-10 text-green-500 mx-auto mb-3" />
-            <p className="font-black text-green-800 text-lg">Assessment submitted!</p>
-            <p className="text-sm text-green-700 mt-1">The innovator has been notified.</p>
+          <div className="bg-card border border-border rounded-2xl p-10 text-center">
+            <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
+              <CheckCircle2 className="w-8 h-8 text-primary" />
+            </div>
+            <p className="font-black text-foreground text-lg mb-1">Assessment Submitted!</p>
+            <p className="text-sm text-muted-foreground">The innovator has been notified.</p>
             <button
               onClick={() => { setAssessingEval(null); setSubmittedOk(false); }}
-              className="mt-5 px-5 py-2 text-sm font-bold bg-green-600 text-white rounded-xl hover:bg-green-700 transition"
+              className="mt-6 px-5 py-2.5 text-sm font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition"
             >
               Back to period
             </button>
@@ -3228,6 +3230,9 @@ export function MentorDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+
+  // Clear the review overlay whenever the active tab changes so sidebar navigation works
+  useEffect(() => { setReviewingId(null); }, [activeTab]);
 
   const fetchStats = useCallback(async () => {
     try {

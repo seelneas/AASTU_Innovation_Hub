@@ -18,19 +18,6 @@ const authLimiter = rateLimit({
   }
 });
 
-// Stricter rate limiter for login/OTP (5 attempts per 15 min)
-const strictLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  message: {
-    success: false,
-    error: {
-      code: 'RATE_LIMIT_EXCEEDED',
-      message: 'Too many login attempts. Please try again in 15 minutes.'
-    }
-  }
-});
-
 const passport = require('passport');
 
 router.use(authLimiter);
@@ -41,7 +28,9 @@ router.get('/verify-email/:token', authController.verifyEmail);
 router.post('/resend-verification', authController.resendVerification);
 router.post('/verify-otp', authController.verifyOTP);
 router.post('/resend-otp', authController.resendOTP);
-router.post('/login', strictLimiter, loginValidator, authController.login);
+// Login is protected by the per-account failed_login_attempts lockout in authController
+// (5 wrong-password failures → account locked 15 min). No IP limiter needed here.
+router.post('/login', loginValidator, authController.login);
 router.post('/refresh-token', authController.refreshToken);
 router.post('/logout', authMiddleware, authController.logout);
 router.post('/forgot-password', authController.forgotPassword);

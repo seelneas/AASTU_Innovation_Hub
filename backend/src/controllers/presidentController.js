@@ -171,6 +171,117 @@ exports.getSuccessStories = async (req, res) => {
 };
 
 /**
+ * GET /api/v1/president/graduation-cohorts
+ * All graduated startups grouped by their source competition, including full
+ * cohort stats (total participants, winners, graduation date range).
+ * Also returns startups currently in incubation so the president can see
+ * upcoming graduations.
+ */
+exports.getGraduationCohorts = async (_req, res) => {
+  try {
+    const [graduatedRes, activeRes] = await Promise.all([
+      db.query(`
+        SELECT
+          s.id,
+          s.name                                                     AS startup_name,
+          s.founder_name,
+          s.department,
+          s.jobs_created,
+          s.is_competition_winner,
+          s.grant_total,
+          s.graduated_at,
+          s.source_competition_id,
+          c.name                                                     AS competition_name,
+          c.incubation_duration_months,
+          c.date                                                     AS competition_date,
+          COALESCE(ia.short_summary, ia.general_objective, '')       AS description
+        FROM startups s
+        LEFT JOIN competitions c ON c.id = s.source_competition_id
+        LEFT JOIN innovation_applications ia ON ia.id = s.application_id
+        WHERE s.pipeline_status = 'graduated'
+        ORDER BY s.graduated_at DESC NULLS LAST
+      `),
+      db.query(`
+        SELECT
+          s.id,
+          s.name                                                     AS startup_name,
+          s.founder_name,
+          s.department,
+          s.incubation_end_date,
+          s.is_competition_winner,
+          s.source_competition_id,
+          c.name                                                     AS competition_name,
+          c.incubation_duration_months
+        FROM startups s
+        LEFT JOIN competitions c ON c.id = s.source_competition_id
+        WHERE s.pipeline_stage = 4
+        ORDER BY s.incubation_end_date ASC NULLS LAST
+      `),
+    ]);
+
+    // Group graduated startups by competition cohort
+    const cohortMap = {};
+    for (const row of graduatedRes.rows) {
+      const key = row.source_competition_id || '__no_competition__';
+      if (!cohortMap[key]) {
+        cohortMap[key] = {
+          competition_id:             row.source_competition_id,
+          competition_name:           row.competition_name || 'No Competition',
+          competition_date:           row.competition_date,
+          incubation_duration_months: row.incubation_duration_months,
+          total_graduated:            0,
+          winners_graduated:          0,
+          first_graduated_at:         null,
+          last_graduated_at:          null,
+          startups:                   [],
+        };
+      }
+      const cohort = cohortMap[key];
+      cohort.total_graduated++;
+      if (row.is_competition_winner) cohort.winners_graduated++;
+      if (!cohort.first_graduated_at || row.graduated_at < cohort.first_graduated_at)
+        cohort.first_graduated_at = row.graduated_at;
+      if (!cohort.last_graduated_at || row.graduated_at > cohort.last_graduated_at)
+        cohort.last_graduated_at = row.graduated_at;
+      cohort.startups.push({
+        id:           row.id,
+        startup_name: row.startup_name,
+        founder_name: row.founder_name,
+        department:   row.department,
+        jobs_created: parseInt(row.jobs_created) || 0,
+        is_winner:    row.is_competition_winner,
+        grant_total:  parseFloat(row.grant_total) || 0,
+        graduated_at: row.graduated_at,
+        description:  row.description,
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        graduated_cohorts:  Object.values(cohortMap),
+        upcoming_graduates: activeRes.rows.map(r => ({
+          id:                         r.id,
+          startup_name:               r.startup_name,
+          founder_name:               r.founder_name,
+          department:                 r.department,
+          is_winner:                  r.is_competition_winner,
+          competition_name:           r.competition_name || 'No Competition',
+          incubation_duration_months: r.incubation_duration_months,
+          incubation_end_date:        r.incubation_end_date,
+          days_remaining: r.incubation_end_date
+            ? Math.max(0, Math.ceil((new Date(r.incubation_end_date) - new Date()) / 86400000))
+            : null,
+        })),
+      },
+    });
+  } catch (err) {
+    console.error('President graduation cohorts error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch graduation cohorts.' } });
+  }
+};
+
+/**
  * GET /api/v1/president/testimonials
  */
 exports.getTestimonials = async (req, res) => {

@@ -54,6 +54,42 @@ export interface ProfitReportRow {
   submitted_by: string | null;
 }
 
+export interface IncubationStartup {
+  id: string;
+  startup_name: string;
+  founder_name: string;
+  department: string | null;
+  is_winner: boolean;
+  grant_total: number;
+  incubation_end_date: string | null;
+  entered_incubation_at: string;
+  days_remaining: number | null;
+}
+
+export interface ActiveCohort {
+  competition_id: string | null;
+  competition_name: string;
+  incubation_duration_months: number | null;
+  startups: IncubationStartup[];
+}
+
+export interface GraduatedStartupRow {
+  id: string;
+  startup_name: string;
+  founder_name: string;
+  department: string | null;
+  is_winner: boolean;
+  grant_total: number;
+  competition_name: string;
+  incubation_duration_months: number | null;
+  graduated_at: string | null;
+}
+
+export interface IncubationCohorts {
+  active_cohorts: ActiveCohort[];
+  graduated_cohorts: GraduatedStartupRow[];
+}
+
 export const vpService = {
   async getDashboardStats(): Promise<VPDashboardStats> {
     const res = await api.get('/vp/dashboard-stats');
@@ -62,6 +98,11 @@ export const vpService = {
 
   async getProfitReports(): Promise<ProfitReportRow[]> {
     const res = await api.get('/vp/profit-reports');
+    return res.data.data;
+  },
+
+  async getIncubationCohorts(): Promise<IncubationCohorts> {
+    const res = await api.get('/vp/incubation-cohorts');
     return res.data.data;
   },
 };

@@ -14,7 +14,7 @@ import {
 import { getPendingGrants } from '@/services/grantService';
 import { GrantReviewModal } from '@/components/GrantReviewModal';
 import { getPendingAgreementLetters, signDocument, getAgreementPdfUrl, getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
-import { vpService, type VPDashboardStats, type ProfitReportRow } from '@/services/vpService';
+import { vpService, type VPDashboardStats, type ProfitReportRow, type IncubationCohorts } from '@/services/vpService';
 import type { GrantRequest, IncubationDocument, AwardLetter } from '@/types';
 import { ScrollToSign } from '@/components/ScrollToSign';
 import { AgreementLetterTemplate } from '@/components/DocumentTemplates';
@@ -842,6 +842,143 @@ function AwardLettersSection() {
 
 // ── Root ──────────────────────────────────────────────────────────────────────
 
+// ── Incubation Cohorts ────────────────────────────────────────────────────────
+
+function CohortsSection() {
+  const [data, setData] = useState<IncubationCohorts | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    vpService.getIncubationCohorts()
+      .then(setData)
+      .catch(() => setError('Failed to load incubation cohorts.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <SectionLoader />;
+  if (error || !data) return <SectionError message={error || 'No data available.'} />;
+
+  const { active_cohorts, graduated_cohorts } = data;
+
+  const urgencyColor = (days: number | null) => {
+    if (days === null) return 'text-muted-foreground';
+    if (days <= 30) return 'text-red-600';
+    if (days <= 90) return 'text-amber-600';
+    return 'text-green-600';
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
+
+      {/* Active cohorts */}
+      <div>
+        <h2 className="text-lg font-semibold text-foreground mb-1">Active Incubation Cohorts</h2>
+        <p className="text-sm text-muted-foreground mb-4">Startups currently in incubation, grouped by competition. Graduation happens automatically when the incubation period ends.</p>
+
+        {active_cohorts.length === 0 ? (
+          <div className="bg-card border border-border rounded-xl p-10 text-center">
+            <Building2 className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
+            <p className="text-sm text-muted-foreground">No startups currently in incubation.</p>
+          </div>
+        ) : active_cohorts.map(cohort => (
+          <div key={cohort.competition_id ?? '__none__'} className="bg-card border border-border rounded-xl overflow-hidden mb-4">
+            <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-secondary/30">
+              <div>
+                <p className="font-semibold text-foreground text-sm">{cohort.competition_name}</p>
+                {cohort.incubation_duration_months && (
+                  <p className="text-xs text-muted-foreground">{cohort.incubation_duration_months}-month incubation period</p>
+                )}
+              </div>
+              <span className="text-xs font-medium px-2.5 py-1 bg-primary/10 text-primary rounded-full">
+                {cohort.startups.length} startup{cohort.startups.length !== 1 ? 's' : ''}
+              </span>
+            </div>
+            <div className="divide-y divide-border">
+              {cohort.startups.map(s => (
+                <div key={s.id} className="flex items-center gap-4 px-5 py-3">
+                  <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0 font-bold text-primary text-xs">
+                    {s.startup_name.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold text-foreground truncate">{s.startup_name}</p>
+                    <p className="text-xs text-muted-foreground">{s.founder_name}{s.department ? ` · ${s.department}` : ''}</p>
+                  </div>
+                  {s.is_winner && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-semibold shrink-0">Grant Winner</span>
+                  )}
+                  {s.incubation_end_date && (
+                    <div className="text-right shrink-0">
+                      <p className={cn('text-xs font-bold', urgencyColor(s.days_remaining))}>
+                        {s.days_remaining === 0 ? 'Graduating today' : `${s.days_remaining}d left`}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {new Date(s.incubation_end_date).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Recently graduated */}
+      <div>
+        <h2 className="text-lg font-semibold text-foreground mb-1">Graduated Startups</h2>
+        <p className="text-sm text-muted-foreground mb-4">Startups that have completed incubation and graduated from the program. Their records are preserved.</p>
+
+        {graduated_cohorts.length === 0 ? (
+          <div className="bg-card border border-border rounded-xl p-10 text-center">
+            <GraduationCap className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
+            <p className="text-sm text-muted-foreground">No graduated startups yet.</p>
+          </div>
+        ) : (
+          <div className="bg-card border border-border rounded-xl overflow-hidden">
+            <table className="w-full text-left">
+              <thead className="bg-secondary/30 border-b border-border text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                <tr>
+                  <th className="px-5 py-3">Startup</th>
+                  <th className="px-5 py-3 hidden md:table-cell">Competition</th>
+                  <th className="px-5 py-3 hidden lg:table-cell">Duration</th>
+                  <th className="px-5 py-3">Graduated</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {graduated_cohorts.map(row => (
+                  <tr key={row.id} className="hover:bg-secondary/10 transition">
+                    <td className="px-5 py-3">
+                      <p className="text-sm font-semibold text-foreground">{row.startup_name}</p>
+                      <p className="text-xs text-muted-foreground">{row.founder_name}</p>
+                    </td>
+                    <td className="px-5 py-3 hidden md:table-cell">
+                      <p className="text-sm text-foreground">{row.competition_name}</p>
+                      {row.is_winner && <span className="text-[10px] text-amber-700 font-semibold">Grant Winner</span>}
+                    </td>
+                    <td className="px-5 py-3 hidden lg:table-cell">
+                      <span className="text-sm text-muted-foreground">
+                        {row.incubation_duration_months ? `${row.incubation_duration_months} months` : '—'}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3">
+                      <span className="text-sm text-foreground">
+                        {row.graduated_at
+                          ? new Date(row.graduated_at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
+                          : '—'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
 export function VPDashboard() {
   const [searchParams] = useSearchParams();
   const tab = searchParams.get('tab');
@@ -851,5 +988,6 @@ export function VPDashboard() {
   if (tab === 'profit') return <ProfitShareSection />;
   if (tab === 'agreements') return <AgreementsSection />;
   if (tab === 'award-letters') return <AwardLettersSection />;
+  if (tab === 'cohorts') return <CohortsSection />;
   return <OverviewSection />;
 }
