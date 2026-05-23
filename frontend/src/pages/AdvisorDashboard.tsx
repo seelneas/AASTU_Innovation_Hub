@@ -16,7 +16,7 @@ import {
   getAdvisorStartups, getIncomingConnections, respondConnection,
   browseIncubationProjects, requestToAdvise,
   scheduleMeeting, getMeetings, cancelMeeting,
-  uploadResource, getAdvisorResources, deleteResource,
+  uploadResource, addVideoLink, getAdvisorResources, deleteResource,
   getReviewSubmissions, commentOnReview,
 } from '@/services/advisorService';
 import type { AdvisorMeeting, AdvisorResource, BdDocumentReview } from '@/services/advisorService';
@@ -28,6 +28,7 @@ import type { ApplicationDetail } from '@/services/applicationService';
 import type { AdvisorConnection, IncubationDocument, AwardLetter, IncubationProject } from '@/types';
 import { cn } from '@/lib/utils';
 import { getFileUrl } from '@/lib/api';
+import { getYouTubeId, getYouTubeThumbnail, getYouTubeEmbedUrl } from '@/lib/youtube';
 import { ApplicationAreasDisplay } from '@/components/ApplicationAreasDisplay';
 import { hasApplicationAreas } from '@/lib/applicationAreas';
 import { TasksPanel } from '@/components/TasksPanel';
@@ -1342,57 +1343,79 @@ function StartupsView() {
 
 // ── Resource Library View ─────────────────────────────────────────────────────
 
+type AddMode = 'file' | 'link';
+
 function ResourcesView() {
   const [startups, setStartups] = useState<AdvisorStartup[]>([]);
   const [resources, setResources] = useState<AdvisorResource[]>([]);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [selectedStartup, setSelectedStartup] = useState<string>('');
-  const [form, setForm] = useState({ title: '', description: '', resource_type: 'document' as 'video' | 'document', file: null as File | null });
+  const [filterStartup, setFilterStartup] = useState<string>('');
+  const [formStartup, setFormStartup] = useState<string>('');
   const [showForm, setShowForm] = useState(false);
+  const [addMode, setAddMode] = useState<AddMode>('file');
+  const [fileForm, setFileForm] = useState({ title: '', description: '', resource_type: 'document' as 'video' | 'document', file: null as File | null });
+  const [linkForm, setLinkForm] = useState({ title: '', description: '', video_url: '' });
+  const [linkPreviewId, setLinkPreviewId] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
-      getAdvisorStartups().then(s => {
-        setStartups(s as AdvisorStartup[]);
-      }),
+      getAdvisorStartups().then(s => setStartups(s as AdvisorStartup[])),
       getAdvisorResources().then(r => setResources(r)),
     ]).catch(() => setError('Failed to load data.')).finally(() => setLoading(false));
   }, []);
 
-  const filtered = selectedStartup ? resources.filter(r => r.startup_id === selectedStartup) : resources;
+  const filtered = filterStartup ? resources.filter(r => r.startup_id === filterStartup) : resources;
 
-  async function handleUpload(e: React.FormEvent) {
+  function showSuccess(msg: string) {
+    setSuccess(msg);
+    setTimeout(() => setSuccess(null), 4000);
+  }
+
+  async function handleFileUpload(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.file || !form.title || !selectedStartup) {
+    if (!fileForm.file || !fileForm.title || !formStartup) {
       setError('Please select a startup, enter a title, and choose a file.');
       return;
     }
-    setUploading(true);
-    setError(null);
+    setSubmitting(true); setError(null);
     try {
-      const newRes = await uploadResource({ startup_id: selectedStartup, title: form.title, description: form.description, resource_type: form.resource_type, file: form.file });
+      const newRes = await uploadResource({ startup_id: formStartup, title: fileForm.title, description: fileForm.description, resource_type: fileForm.resource_type, file: fileForm.file });
       setResources(prev => [newRes, ...prev]);
-      setForm({ title: '', description: '', resource_type: 'document', file: null });
+      setFileForm({ title: '', description: '', resource_type: 'document', file: null });
       setShowForm(false);
-      setSuccess('Resource uploaded successfully.');
-      setTimeout(() => setSuccess(null), 4000);
-    } catch {
-      setError('Upload failed. Please try again.');
-    } finally {
-      setUploading(false);
+      showSuccess('Resource uploaded successfully.');
+    } catch { setError('Upload failed. Please try again.'); }
+    finally { setSubmitting(false); }
+  }
+
+  async function handleLinkAdd(e: React.FormEvent) {
+    e.preventDefault();
+    if (!linkForm.video_url || !linkForm.title || !formStartup) {
+      setError('Please select a startup, enter a title, and paste a YouTube URL.');
+      return;
     }
+    const ytId = getYouTubeId(linkForm.video_url);
+    if (!ytId) { setError('Invalid YouTube URL. Use youtube.com or youtu.be links.'); return; }
+    setSubmitting(true); setError(null);
+    try {
+      const newRes = await addVideoLink({ startup_id: formStartup, title: linkForm.title, description: linkForm.description, video_url: linkForm.video_url });
+      setResources(prev => [newRes, ...prev]);
+      setLinkForm({ title: '', description: '', video_url: '' });
+      setLinkPreviewId(null);
+      setShowForm(false);
+      showSuccess('Video link added successfully.');
+    } catch { setError('Failed to add video link.'); }
+    finally { setSubmitting(false); }
   }
 
   async function handleDelete(id: string) {
     try {
       await deleteResource(id);
       setResources(prev => prev.filter(r => r.id !== id));
-    } catch {
-      setError('Failed to delete resource.');
-    }
+    } catch { setError('Failed to delete resource.'); }
   }
 
   const formatSize = (bytes: number | null) => {
@@ -1412,73 +1435,141 @@ function ResourcesView() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-foreground">Resource Library</h2>
-          <p className="text-sm text-muted-foreground mt-0.5">Upload videos and documents to help your startups grow.</p>
+          <p className="text-sm text-muted-foreground mt-0.5">Share videos, documents, and YouTube links with your startups.</p>
         </div>
-        <button onClick={() => setShowForm(f => !f)}
-          className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-semibold hover:opacity-90 transition">
-          <Plus className="w-4 h-4" /> Upload Resource
-        </button>
+        <div className="flex gap-2">
+          <button onClick={() => { setAddMode('link'); setShowForm(f => !f); }}
+            className="flex items-center gap-2 px-4 py-2 border border-border rounded-xl text-sm font-semibold hover:bg-secondary/50 transition">
+            <Video className="w-4 h-4 text-red-500" /> Add YouTube Link
+          </button>
+          <button onClick={() => { setAddMode('file'); setShowForm(f => !f); }}
+            className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-semibold hover:opacity-90 transition">
+            <Upload className="w-4 h-4" /> Upload File
+          </button>
+        </div>
       </div>
 
       {error && <div className="bg-destructive/10 border border-destructive/30 rounded-xl p-3 text-sm text-destructive">{error}</div>}
       {success && <div className="bg-primary/10 border border-primary/30 rounded-xl p-3 text-sm text-primary font-medium">{success}</div>}
 
+      {/* Startup selector (shared between both forms) */}
       {showForm && (
-        <form onSubmit={handleUpload} className="bg-card border border-border rounded-2xl p-6 space-y-4">
-          <h3 className="text-sm font-bold text-foreground">New Resource</h3>
-          <div className="grid md:grid-cols-2 gap-4">
-            <div>
-              <label className="text-xs font-semibold text-muted-foreground mb-1 block">Startup *</label>
-              <select value={selectedStartup} onChange={e => setSelectedStartup(e.target.value)} required
-                className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none">
-                <option value="">Select a startup…</option>
-                {startups.map(s => <option key={s.startup_id} value={s.startup_id}>{s.startup_name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-muted-foreground mb-1 block">Type *</label>
-              <select value={form.resource_type} onChange={e => setForm(f => ({ ...f, resource_type: e.target.value as 'video' | 'document' }))}
-                className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none">
-                <option value="document">Document (PDF, DOCX, XLSX)</option>
-                <option value="video">Video (MP4, WEBM, MOV)</option>
-              </select>
-            </div>
-            <div className="md:col-span-2">
-              <label className="text-xs font-semibold text-muted-foreground mb-1 block">Title *</label>
-              <input value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} required
-                placeholder="e.g. Business Model Canvas Template"
-                className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none" />
-            </div>
-            <div className="md:col-span-2">
-              <label className="text-xs font-semibold text-muted-foreground mb-1 block">Description</label>
-              <textarea value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} rows={2}
-                placeholder="Brief description of what this resource covers…"
-                className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none" />
-            </div>
-            <div className="md:col-span-2">
-              <label className="text-xs font-semibold text-muted-foreground mb-1 block">File *</label>
-              <input type="file" required onChange={e => setForm(f => ({ ...f, file: e.target.files?.[0] ?? null }))}
-                accept={form.resource_type === 'video' ? 'video/mp4,video/webm,video/ogg,video/quicktime' : '.pdf,.docx,.xlsx,.doc,.xls'}
-                className="w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20 cursor-pointer" />
-              <p className="text-xs text-muted-foreground mt-1">Max size: {form.resource_type === 'video' ? '200 MB' : '10 MB'}</p>
-            </div>
+        <div className="bg-card border border-border rounded-2xl p-6 space-y-4">
+          {/* Mode toggle */}
+          <div className="flex gap-1 p-1 bg-secondary/30 rounded-xl w-fit">
+            {(['file', 'link'] as AddMode[]).map(m => (
+              <button key={m} type="button" onClick={() => setAddMode(m)}
+                className={cn('px-4 py-1.5 rounded-lg text-xs font-semibold transition', addMode === m ? 'bg-card shadow text-foreground' : 'text-muted-foreground hover:text-foreground')}>
+                {m === 'file' ? 'Upload File' : 'YouTube Link'}
+              </button>
+            ))}
           </div>
-          <div className="flex gap-3 pt-2">
-            <button type="submit" disabled={uploading}
-              className="flex items-center gap-2 px-5 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-semibold hover:opacity-90 transition disabled:opacity-50">
-              {uploading ? <><Loader2 className="w-4 h-4 animate-spin" /> Uploading…</> : <><Upload className="w-4 h-4" /> Upload</>}
-            </button>
-            <button type="button" onClick={() => setShowForm(false)}
-              className="px-4 py-2 rounded-xl border border-border text-sm font-medium text-muted-foreground hover:bg-secondary/50 transition">
-              Cancel
-            </button>
+
+          <div>
+            <label className="text-xs font-semibold text-muted-foreground mb-1 block">Startup *</label>
+            <select value={formStartup} onChange={e => setFormStartup(e.target.value)} required
+              className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none">
+              <option value="">Select a startup…</option>
+              {startups.map(s => <option key={s.startup_id} value={s.startup_id}>{s.startup_name}</option>)}
+            </select>
           </div>
-        </form>
+
+          {addMode === 'file' ? (
+            <form onSubmit={handleFileUpload} className="space-y-4">
+              <div className="grid md:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">Type *</label>
+                  <select value={fileForm.resource_type} onChange={e => setFileForm(f => ({ ...f, resource_type: e.target.value as 'video' | 'document' }))}
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none">
+                    <option value="document">Document (PDF, DOCX, XLSX)</option>
+                    <option value="video">Video File (MP4, WEBM, MOV)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">Title *</label>
+                  <input value={fileForm.title} onChange={e => setFileForm(f => ({ ...f, title: e.target.value }))} required
+                    placeholder="e.g. Business Model Canvas Template"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none" />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">Description</label>
+                  <textarea value={fileForm.description} onChange={e => setFileForm(f => ({ ...f, description: e.target.value }))} rows={2}
+                    placeholder="Brief description…"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none" />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">File * (max {fileForm.resource_type === 'video' ? '200 MB' : '10 MB'})</label>
+                  <input type="file" required onChange={e => setFileForm(f => ({ ...f, file: e.target.files?.[0] ?? null }))}
+                    accept={fileForm.resource_type === 'video' ? 'video/mp4,video/webm,video/ogg,video/quicktime' : '.pdf,.docx,.xlsx,.doc,.xls'}
+                    className="w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20 cursor-pointer" />
+                </div>
+              </div>
+              <div className="flex gap-3">
+                <button type="submit" disabled={submitting}
+                  className="flex items-center gap-2 px-5 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-semibold hover:opacity-90 transition disabled:opacity-50">
+                  {submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Uploading…</> : <><Upload className="w-4 h-4" /> Upload</>}
+                </button>
+                <button type="button" onClick={() => setShowForm(false)}
+                  className="px-4 py-2 rounded-xl border border-border text-sm font-medium text-muted-foreground hover:bg-secondary/50 transition">
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleLinkAdd} className="space-y-4">
+              <div className="grid md:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">Title *</label>
+                  <input value={linkForm.title} onChange={e => setLinkForm(f => ({ ...f, title: e.target.value }))} required
+                    placeholder="e.g. How to Pitch to Investors"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">YouTube URL *</label>
+                  <input value={linkForm.video_url} onChange={e => {
+                    const v = e.target.value;
+                    setLinkForm(f => ({ ...f, video_url: v }));
+                    setLinkPreviewId(getYouTubeId(v));
+                  }} required placeholder="https://youtube.com/watch?v=..."
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none" />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="text-xs font-semibold text-muted-foreground mb-1 block">Description</label>
+                  <textarea value={linkForm.description} onChange={e => setLinkForm(f => ({ ...f, description: e.target.value }))} rows={2}
+                    placeholder="What will the startup learn from this video?"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none" />
+                </div>
+              </div>
+              {/* Live thumbnail preview */}
+              {linkPreviewId && (
+                <div className="relative rounded-xl overflow-hidden border border-border w-full max-w-xs">
+                  <img src={getYouTubeThumbnail(linkPreviewId)} alt="Video thumbnail"
+                    className="w-full aspect-video object-cover" />
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                    <div className="w-12 h-12 bg-red-600 rounded-full flex items-center justify-center shadow-lg">
+                      <div className="w-0 h-0 border-t-[8px] border-t-transparent border-l-[16px] border-l-white border-b-[8px] border-b-transparent ml-1" />
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div className="flex gap-3">
+                <button type="submit" disabled={submitting || !linkPreviewId}
+                  className="flex items-center gap-2 px-5 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-semibold hover:opacity-90 transition disabled:opacity-50">
+                  {submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Adding…</> : <><Video className="w-4 h-4" /> Add Video</>}
+                </button>
+                <button type="button" onClick={() => setShowForm(false)}
+                  className="px-4 py-2 rounded-xl border border-border text-sm font-medium text-muted-foreground hover:bg-secondary/50 transition">
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       )}
 
       {/* Filter */}
       <div className="flex items-center gap-3">
-        <select value={selectedStartup} onChange={e => setSelectedStartup(e.target.value)}
+        <select value={filterStartup} onChange={e => setFilterStartup(e.target.value)}
           className="px-3 py-2 rounded-xl border border-border bg-background text-sm text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none">
           <option value="">All Startups</option>
           {startups.map(s => <option key={s.startup_id} value={s.startup_id}>{s.startup_name}</option>)}
@@ -1490,38 +1581,66 @@ function ResourcesView() {
         <div className="bg-card border border-border rounded-2xl p-12 flex flex-col items-center text-center">
           <FolderOpen className="w-10 h-10 text-muted-foreground/30 mb-3" />
           <p className="text-sm font-semibold text-foreground">No resources yet</p>
-          <p className="text-xs text-muted-foreground mt-1">Upload your first resource to help a startup.</p>
+          <p className="text-xs text-muted-foreground mt-1">Upload a file or add a YouTube link to help a startup.</p>
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
-          {filtered.map(r => (
-            <motion.div key={r.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-              className="bg-card border border-border rounded-2xl p-5 flex gap-4">
-              <div className={cn('w-10 h-10 rounded-xl flex items-center justify-center shrink-0',
-                r.resource_type === 'video' ? 'bg-purple-100' : 'bg-blue-100')}>
-                {r.resource_type === 'video'
-                  ? <Video className="w-5 h-5 text-purple-600" />
-                  : <FileText className="w-5 h-5 text-blue-600" />}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-foreground truncate">{r.title}</p>
-                <p className="text-xs text-muted-foreground truncate">{r.startup_name}</p>
-                {r.description && <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{r.description}</p>}
-                <div className="flex items-center gap-3 mt-2">
-                  <span className="text-[10px] text-muted-foreground">{formatSize(r.file_size_bytes)}</span>
-                  <a href={getFileUrl(r.file_url)}
-                    target="_blank" rel="noopener noreferrer"
-                    className="flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline">
-                    <ExternalLink className="w-3 h-3" /> Open
-                  </a>
+          {filtered.map(r => {
+            const ytId = r.resource_type === 'video_link' && r.video_url ? getYouTubeId(r.video_url) : null;
+            return (
+              <motion.div key={r.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+                className="bg-card border border-border rounded-2xl overflow-hidden">
+                {/* YouTube thumbnail strip */}
+                {ytId && (
+                  <div className="relative w-full aspect-video bg-black">
+                    <img src={getYouTubeThumbnail(ytId)} alt={r.title}
+                      className="w-full h-full object-cover opacity-90" />
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="w-14 h-14 bg-red-600/90 rounded-full flex items-center justify-center shadow-xl backdrop-blur-sm">
+                        <div className="w-0 h-0 border-t-[10px] border-t-transparent border-l-[20px] border-l-white border-b-[10px] border-b-transparent ml-1" />
+                      </div>
+                    </div>
+                    <a href={r.video_url!} target="_blank" rel="noopener noreferrer" className="absolute inset-0" aria-label="Open on YouTube" />
+                  </div>
+                )}
+                <div className="p-4 flex gap-3">
+                  {!ytId && (
+                    <div className={cn('w-9 h-9 rounded-lg flex items-center justify-center shrink-0',
+                      r.resource_type === 'video' ? 'bg-purple-100' : 'bg-blue-100')}>
+                      {r.resource_type === 'video'
+                        ? <Video className="w-4 h-4 text-purple-600" />
+                        : <FileText className="w-4 h-4 text-blue-600" />}
+                    </div>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-foreground truncate">{r.title}</p>
+                    <p className="text-xs text-muted-foreground">{r.startup_name}</p>
+                    {r.description && <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{r.description}</p>}
+                    <div className="flex items-center gap-3 mt-1.5">
+                      {r.resource_type === 'video_link' && r.video_url ? (
+                        <a href={r.video_url} target="_blank" rel="noopener noreferrer"
+                          className="flex items-center gap-1 text-[10px] font-semibold text-red-500 hover:underline">
+                          <ExternalLink className="w-3 h-3" /> YouTube
+                        </a>
+                      ) : r.file_url ? (
+                        <>
+                          <span className="text-[10px] text-muted-foreground">{formatSize(r.file_size_bytes)}</span>
+                          <a href={getFileUrl(r.file_url)} target="_blank" rel="noopener noreferrer"
+                            className="flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline">
+                            <ExternalLink className="w-3 h-3" /> Open
+                          </a>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  <button onClick={() => handleDelete(r.id)}
+                    className="text-muted-foreground hover:text-destructive transition shrink-0 self-start">
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
-              </div>
-              <button onClick={() => handleDelete(r.id)}
-                className="text-muted-foreground hover:text-destructive transition shrink-0 self-start">
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </motion.div>
-          ))}
+              </motion.div>
+            );
+          })}
         </div>
       )}
     </motion.div>
