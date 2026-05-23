@@ -14,8 +14,12 @@ async function seed() {
     const passwordHash = await bcrypt.hash('Password123', 10);
     
     const users = [
-      { email: 'innovator@aastu.edu.et',  name: 'Abebe Girma',   role: 'STU', college: 'ELEC', department: 'Software Engineering',        phone: '+251911223344' },
-      { email: 'innovator2@aastu.edu.et', name: 'Tigist Haile',  role: 'STU', college: 'ELEC', department: 'Electrical Engineering',          phone: '+251922334455' },
+      { email: 'innovator@aastu.edu.et',  name: 'Abebe Girma',    role: 'STU', college: 'ELEC', department: 'Software Engineering',     phone: '+251911223344' },
+      { email: 'innovator1@aastu.edu.et', name: 'Selam Tesfaye',  role: 'STU', college: 'ELEC', department: 'Software Engineering',     phone: '+251911223345' },
+      { email: 'innovator2@aastu.edu.et', name: 'Tigist Haile',   role: 'STU', college: 'ELEC', department: 'Electrical Engineering',   phone: '+251922334455' },
+      { email: 'innovator3@aastu.edu.et', name: 'Dawit Bekele',   role: 'STU', college: 'MECH', department: 'Mechanical Engineering',   phone: '+251933445566' },
+      { email: 'innovator4@aastu.edu.et', name: 'Hana Mulugeta',  role: 'STU', college: 'CVIL', department: 'Civil Engineering',        phone: '+251944556677' },
+      { email: 'innovator5@aastu.edu.et', name: 'Yonas Alemu',    role: 'STU', college: 'ELEC', department: 'Computer Engineering',    phone: '+251955667788' },
       { email: 'mentor@aastu.edu.et', name: 'Test Mentor', role: 'MTR', college: 'ELEC', department: 'Software Engineering', phone: '+251911556677' },
       { email: 'mentor1@aastu.edu.et', name: 'Test Mentor 1', role: 'MTR', college: 'ELEC', department: 'Electrical Engineering', phone: '+251911556678' },
       { email: 'coordinator@aastu.edu.et', name: 'Test Coordinator', role: 'CRD', college: 'ADMIN', department: 'Management', phone: '+251911889900' },

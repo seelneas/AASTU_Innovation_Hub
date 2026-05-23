@@ -11,6 +11,7 @@ const { startEvaluationReminderJob } = require('./jobs/evaluationReminderJob');
 const { startQuarterlySnapshotJob } = require('./jobs/quarterlySnapshotJob');
 const { startInnovatorDeadlineJob } = require('./jobs/innovatorDeadlineJob');
 const { startDraftCleanupJob } = require('./jobs/draftCleanupJob');
+const { startGraduationJob } = require('./jobs/graduationJob');
 
 const PORT = process.env.PORT || 3000;
 
@@ -32,6 +33,7 @@ server.listen(PORT, async () => {
   startQuarterlySnapshotJob();
   startInnovatorDeadlineJob();
   startDraftCleanupJob();
+  startGraduationJob();
 });
 
 // Handle unhandled promise rejections

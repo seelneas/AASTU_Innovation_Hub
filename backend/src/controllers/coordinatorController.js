@@ -310,7 +310,7 @@ exports.getCompetitions = async (req, res) => {
  */
 exports.createCompetition = async (req, res) => {
   try {
-    const { name, description, date, max_winners, grant_limit } = req.body;
+    const { name, description, date, max_winners, grant_limit, incubation_duration_months } = req.body;
     const coordinatorId = req.user.id;
 
     if (!name || !date) {
@@ -322,10 +322,15 @@ exports.createCompetition = async (req, res) => {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'grant_limit must be a positive number.' } });
     }
 
+    const durationMonths = incubation_duration_months ? parseInt(incubation_duration_months) : 6;
+    if (isNaN(durationMonths) || durationMonths < 1 || durationMonths > 120) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'incubation_duration_months must be between 1 and 120.' } });
+    }
+
     const result = await db.query(
-      `INSERT INTO competitions (name, description, date, max_winners, grant_limit, status, created_by)
-       VALUES ($1, $2, $3, $4, $5, 'upcoming', $6) RETURNING *`,
-      [name, description || null, date, max_winners || 3, limitVal, coordinatorId]
+      `INSERT INTO competitions (name, description, date, max_winners, grant_limit, incubation_duration_months, status, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, 'upcoming', $7) RETURNING *`,
+      [name, description || null, date, max_winners || 3, limitVal, durationMonths, coordinatorId]
     );
     const competition = result.rows[0];
 
@@ -388,7 +393,7 @@ exports.createCompetition = async (req, res) => {
 exports.updateCompetition = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, description, date, max_winners } = req.body;
+    const { name, description, date, max_winners, incubation_duration_months } = req.body;
 
     const existing = await db.query('SELECT * FROM competitions WHERE id = $1', [id]);
     if (existing.rows.length === 0) {
@@ -398,16 +403,25 @@ exports.updateCompetition = async (req, res) => {
       return res.status(400).json({ success: false, error: { code: 'ALREADY_COMPLETED', message: 'Cannot edit a competition after winners have been selected.' } });
     }
 
+    if (incubation_duration_months !== undefined) {
+      const d = parseInt(incubation_duration_months);
+      if (isNaN(d) || d < 1 || d > 120) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'incubation_duration_months must be between 1 and 120.' } });
+      }
+    }
+
     const result = await db.query(
       `UPDATE competitions
-       SET name        = COALESCE($1, name),
-           description = COALESCE($2, description),
-           date        = COALESCE($3, date),
-           max_winners = COALESCE($4, max_winners),
-           updated_at  = NOW()
-       WHERE id = $5
+       SET name                      = COALESCE($1, name),
+           description               = COALESCE($2, description),
+           date                      = COALESCE($3, date),
+           max_winners               = COALESCE($4, max_winners),
+           incubation_duration_months = COALESCE($5, incubation_duration_months),
+           updated_at                = NOW()
+       WHERE id = $6
        RETURNING *`,
-      [name ?? null, description ?? null, date ?? null, max_winners ?? null, id]
+      [name ?? null, description ?? null, date ?? null, max_winners ?? null,
+       incubation_duration_months !== undefined ? parseInt(incubation_duration_months) : null, id]
     );
     res.json({ success: true, data: result.rows[0] });
   } catch (err) {
@@ -601,11 +615,18 @@ exports.selectWinners = async (req, res) => {
 
     // Advance winning startups to Stage 4: Incubation, applying competition's grant limit
     const grantLimit = parseFloat(comp.rows[0].grant_limit || 500000);
+    const durationMonths = parseInt(comp.rows[0].incubation_duration_months) || 6;
     await db.query(
-      `UPDATE startups SET is_competition_winner = true, pipeline_stage = 4, pipeline_status = 'incubating',
-        grant_total = $2, updated_at = NOW()
+      `UPDATE startups
+       SET is_competition_winner   = true,
+           pipeline_stage          = 4,
+           pipeline_status         = 'incubating',
+           grant_total             = $2,
+           source_competition_id   = $3,
+           incubation_end_date     = NOW() + ($4 || ' months')::INTERVAL,
+           updated_at              = NOW()
        WHERE id = ANY($1)`,
-      [winner_ids, grantLimit]
+      [winner_ids, grantLimit, comp.rows[0].id, durationMonths]
     );
 
     // Mark competition as completed with winners selected
@@ -649,9 +670,14 @@ exports.selectWinners = async (req, res) => {
 
     for (const loser of allParticipants.rows) {
       await db.query(
-        `UPDATE startups SET pipeline_stage = 4, pipeline_status = 'incubating', updated_at = NOW()
+        `UPDATE startups
+         SET pipeline_stage        = 4,
+             pipeline_status       = 'incubating',
+             source_competition_id = $2,
+             incubation_end_date   = NOW() + ($3 || ' months')::INTERVAL,
+             updated_at            = NOW()
          WHERE id = $1`,
-        [loser.startup_id]
+        [loser.startup_id, comp.rows[0].id, durationMonths]
       );
 
       await createNotificationInternal(

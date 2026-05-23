@@ -7,9 +7,10 @@ const ctrl = require('../controllers/presidentController');
 router.use(authMiddleware);
 router.use(roleGuard(['PRES']));
 
-router.get('/overview-stats',       ctrl.getOverviewStats);
+router.get('/overview-stats',        ctrl.getOverviewStats);
 router.get('/quarterly-performance', ctrl.getQuarterlyPerformance);
 router.get('/success-stories',       ctrl.getSuccessStories);
+router.get('/graduation-cohorts',    ctrl.getGraduationCohorts);
 router.get('/testimonials',          ctrl.getTestimonials);
 
 module.exports = router;
