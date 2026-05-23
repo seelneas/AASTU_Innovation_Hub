@@ -112,3 +112,138 @@ export async function respondToAdvisorOffer(id: string, status: 'accepted' | 'de
   const res = await api.patch(`/advisor/connections/${id}/respond`, { status });
   return res.data.data;
 }
+
+// ── Resource Library ──────────────────────────────────────────────────────────
+
+export interface AdvisorResource {
+  id: string;
+  advisor_id: string;
+  startup_id: string;
+  title: string;
+  description: string | null;
+  resource_type: 'video' | 'document';
+  file_url: string;
+  file_name: string;
+  file_size_bytes: number | null;
+  advisor_name?: string;
+  startup_name?: string;
+  created_at: string;
+}
+
+export async function uploadResource(data: {
+  startup_id: string;
+  title: string;
+  description?: string;
+  resource_type: 'video' | 'document';
+  file: File;
+}): Promise<AdvisorResource> {
+  const form = new FormData();
+  form.append('startup_id', data.startup_id);
+  form.append('title', data.title);
+  if (data.description) form.append('description', data.description);
+  form.append('resource_type', data.resource_type);
+  form.append('file', data.file);
+  const res = await api.post('/advisor/resources', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data.data;
+}
+
+export async function getAdvisorResources(startupId?: string): Promise<AdvisorResource[]> {
+  const res = await api.get('/advisor/resources', { params: startupId ? { startup_id: startupId } : {} });
+  return res.data.data;
+}
+
+export async function deleteResource(id: string): Promise<void> {
+  await api.delete(`/advisor/resources/${id}`);
+}
+
+export async function getStartupResources(startupId: string): Promise<AdvisorResource[]> {
+  const res = await api.get('/advisor/resources/startup', { params: { startup_id: startupId } });
+  return res.data.data;
+}
+
+// ── BD Document Reviews ───────────────────────────────────────────────────────
+
+export interface BdReviewComment {
+  id: string;
+  review_id: string;
+  author_id: string;
+  author_role: 'innovator' | 'advisor';
+  comment: string;
+  file_url: string | null;
+  file_name: string | null;
+  created_at: string;
+}
+
+export interface BdDocumentReview {
+  id: string;
+  startup_id: string;
+  innovator_id: string;
+  advisor_id: string | null;
+  title: string;
+  description: string | null;
+  file_url: string;
+  file_name: string;
+  file_size_bytes: number | null;
+  status: 'pending' | 'in_review' | 'reviewed' | 'revision_requested';
+  submitted_at: string;
+  updated_at: string;
+  advisor_name?: string;
+  startup_name?: string;
+  innovator_name?: string;
+  comments: BdReviewComment[];
+}
+
+export async function submitDocumentReview(data: {
+  startup_id: string;
+  title: string;
+  description?: string;
+  file: File;
+}): Promise<BdDocumentReview> {
+  const form = new FormData();
+  form.append('startup_id', data.startup_id);
+  form.append('title', data.title);
+  if (data.description) form.append('description', data.description);
+  form.append('file', data.file);
+  const res = await api.post('/advisor/bd-reviews', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data.data;
+}
+
+export async function getMyReviewSubmissions(startupId: string): Promise<BdDocumentReview[]> {
+  const res = await api.get('/advisor/bd-reviews/mine', { params: { startup_id: startupId } });
+  return res.data.data;
+}
+
+export async function replyToReview(reviewId: string, comment: string, file?: File): Promise<BdReviewComment> {
+  const form = new FormData();
+  form.append('comment', comment);
+  if (file) form.append('file', file);
+  const res = await api.post(`/advisor/bd-reviews/${reviewId}/reply`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data.data;
+}
+
+export async function getReviewSubmissions(startupId?: string): Promise<BdDocumentReview[]> {
+  const res = await api.get('/advisor/bd-reviews', { params: startupId ? { startup_id: startupId } : {} });
+  return res.data.data;
+}
+
+export async function commentOnReview(
+  reviewId: string,
+  comment: string,
+  status?: 'in_review' | 'reviewed' | 'revision_requested',
+  file?: File,
+): Promise<BdReviewComment> {
+  const form = new FormData();
+  form.append('comment', comment);
+  if (status) form.append('status', status);
+  if (file) form.append('file', file);
+  const res = await api.post(`/advisor/bd-reviews/${reviewId}/comment`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data.data;
+}

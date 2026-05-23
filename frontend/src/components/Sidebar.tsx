@@ -89,11 +89,13 @@ const roleNavItems: Record<string, NavItem[]> = {
   ],
 
   advisor: [
-    { label: 'Dashboard',      path: '/dashboard/advisor',                icon: LayoutDashboard },
-    { label: 'Browse Projects', path: '/dashboard/advisor?tab=projects',  icon: BookOpen },
-    { label: 'My Startups',    path: '/dashboard/advisor?tab=startups',   icon: Users },
-    { label: 'Messages',      path: '/messages',                         icon: MessageSquare },
-    { label: 'Notifications',  path: '/notifications',                    icon: Bell },
+    { label: 'Dashboard',        path: '/dashboard/advisor',                    icon: LayoutDashboard },
+    { label: 'Browse Projects',  path: '/dashboard/advisor?tab=projects',       icon: BookOpen },
+    { label: 'My Startups',      path: '/dashboard/advisor?tab=startups',       icon: Users },
+    { label: 'Resources',        path: '/dashboard/advisor?tab=resources',      icon: Package },
+    { label: 'Document Reviews', path: '/dashboard/advisor?tab=reviews',        icon: FileText },
+    { label: 'Messages',         path: '/messages',                             icon: MessageSquare },
+    { label: 'Notifications',    path: '/notifications',                        icon: Bell },
   ],
 
   uil: [

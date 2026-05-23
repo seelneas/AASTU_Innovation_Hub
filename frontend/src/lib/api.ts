@@ -107,3 +107,12 @@ api.interceptors.response.use(
 );
 
 export default api;
+
+// Strips /api/v1 (or /api) suffix to get the backend root for static file URLs
+const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
+export const backendRoot = apiUrl.replace(/\/api\/v\d+$/, '').replace(/\/api$/, '');
+
+/** Builds an absolute URL for a static upload path like /uploads/resources/file.pdf */
+export function getFileUrl(path: string): string {
+  return `${backendRoot}${path}`;
+}

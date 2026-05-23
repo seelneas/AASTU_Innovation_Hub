@@ -583,3 +583,365 @@ exports.getStartupMeetings = async (req, res) => {
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch meetings.' } });
   }
 };
+
+// ─── Advisor: Resource Library ────────────────────────────────────────────────
+
+// Advisor uploads a resource for a specific startup they advise
+exports.uploadResource = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'File is required.' } });
+    }
+    const { startup_id, title, description, resource_type } = req.body;
+    if (!startup_id || !title || !resource_type) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id, title, and resource_type are required.' } });
+    }
+    if (!['video', 'document'].includes(resource_type)) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'resource_type must be video or document.' } });
+    }
+
+    // Verify this advisor is connected to this startup
+    const conn = await db.query(
+      `SELECT id FROM advisor_connections WHERE advisor_id = $1 AND startup_id = $2 AND status = 'accepted'`,
+      [req.user.id, startup_id]
+    );
+    if (conn.rows.length === 0) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You are not connected to this startup.' } });
+    }
+
+    const file_url = `/uploads/resources/${req.file.filename}`;
+    const result = await db.query(
+      `INSERT INTO advisor_resources (advisor_id, startup_id, title, description, resource_type, file_url, file_name, file_size_bytes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING *`,
+      [req.user.id, startup_id, title, description || null, resource_type, file_url, req.file.originalname, req.file.size]
+    );
+
+    // Notify the innovator
+    const startup = await db.query('SELECT user_id, name FROM startups WHERE id = $1', [startup_id]);
+    if (startup.rows.length > 0) {
+      await createNotificationInternal(
+        startup.rows[0].user_id,
+        'resource_uploaded',
+        'New Resource Available',
+        `Your advisor uploaded a new ${resource_type}: "${title}"`,
+        `/dashboard/innovator?tab=incubation&subTab=development`
+      );
+    }
+
+    res.status(201).json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Upload resource error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to upload resource.' } });
+  }
+};
+
+// Advisor lists resources they uploaded for their startups
+exports.getMyResources = async (req, res) => {
+  try {
+    const { startup_id } = req.query;
+    const params = [req.user.id];
+    let filter = '';
+    if (startup_id) {
+      params.push(startup_id);
+      filter = `AND ar.startup_id = $${params.length}`;
+    }
+    const result = await db.query(
+      `SELECT ar.*, s.name AS startup_name
+       FROM advisor_resources ar
+       JOIN startups s ON s.id = ar.startup_id
+       WHERE ar.advisor_id = $1 ${filter}
+       ORDER BY ar.created_at DESC`,
+      params
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get resources error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch resources.' } });
+  }
+};
+
+// Advisor deletes one of their resources
+exports.deleteResource = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await db.query(
+      'DELETE FROM advisor_resources WHERE id = $1 AND advisor_id = $2 RETURNING id',
+      [id, req.user.id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Resource not found.' } });
+    }
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Delete resource error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to delete resource.' } });
+  }
+};
+
+// ─── Advisor: BD Document Reviews ────────────────────────────────────────────
+
+// Advisor lists document review submissions for their startups
+exports.getReviewSubmissions = async (req, res) => {
+  try {
+    const { startup_id } = req.query;
+    const params = [req.user.id];
+    let filter = '';
+    if (startup_id) {
+      params.push(startup_id);
+      filter = `AND r.startup_id = $${params.length}`;
+    }
+    const result = await db.query(
+      `SELECT r.*, s.name AS startup_name, u.full_name AS innovator_name,
+              COALESCE(
+                json_agg(c ORDER BY c.created_at ASC) FILTER (WHERE c.id IS NOT NULL),
+                '[]'
+              ) AS comments
+       FROM bd_document_reviews r
+       JOIN startups s ON s.id = r.startup_id
+       JOIN users u ON u.id = r.innovator_id
+       LEFT JOIN bd_review_comments c ON c.review_id = r.id
+       WHERE r.advisor_id = $1 ${filter}
+       GROUP BY r.id, s.name, u.full_name
+       ORDER BY r.submitted_at DESC`,
+      params
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get review submissions error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch submissions.' } });
+  }
+};
+
+// Advisor posts a comment/feedback on a review submission and optionally updates status
+exports.commentOnReview = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { comment, status } = req.body;
+    if (!comment || !comment.trim()) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'comment is required.' } });
+    }
+
+    // Verify advisor owns this review assignment
+    const review = await db.query(
+      'SELECT * FROM bd_document_reviews WHERE id = $1 AND advisor_id = $2',
+      [id, req.user.id]
+    );
+    if (review.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Review not found.' } });
+    }
+
+    let file_url = null;
+    let file_name = null;
+    if (req.file) {
+      file_url = `/uploads/bd-reviews/${req.file.filename}`;
+      file_name = req.file.originalname;
+    }
+
+    const newComment = await db.query(
+      `INSERT INTO bd_review_comments (review_id, author_id, author_role, comment, file_url, file_name)
+       VALUES ($1, $2, 'advisor', $3, $4, $5)
+       RETURNING *`,
+      [id, req.user.id, comment.trim(), file_url, file_name]
+    );
+
+    // Update review status if provided
+    const validStatuses = ['in_review', 'reviewed', 'revision_requested'];
+    if (status && validStatuses.includes(status)) {
+      await db.query(
+        'UPDATE bd_document_reviews SET status = $1, updated_at = NOW() WHERE id = $2',
+        [status, id]
+      );
+    } else {
+      await db.query(
+        `UPDATE bd_document_reviews SET status = 'in_review', updated_at = NOW() WHERE id = $1 AND status = 'pending'`,
+        [id]
+      );
+    }
+
+    // Notify innovator
+    const row = review.rows[0];
+    await createNotificationInternal(
+      row.innovator_id,
+      'review_comment',
+      'Advisor Feedback Received',
+      `Your advisor commented on "${row.title}"`,
+      `/dashboard/innovator?tab=incubation&subTab=development`
+    );
+
+    res.status(201).json({ success: true, data: newComment.rows[0] });
+  } catch (err) {
+    console.error('Comment on review error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to post comment.' } });
+  }
+};
+
+// ─── Innovator: Resource Library (read-only) ──────────────────────────────────
+
+// Innovator fetches resources uploaded by their advisor for a given startup
+exports.getStartupResources = async (req, res) => {
+  try {
+    const { startup_id } = req.query;
+    if (!startup_id) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id is required.' } });
+    }
+    // Verify ownership
+    const own = await db.query('SELECT id FROM startups WHERE id = $1 AND user_id = $2', [startup_id, req.user.id]);
+    if (own.rows.length === 0) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not your startup.' } });
+    }
+    const result = await db.query(
+      `SELECT ar.*, u.full_name AS advisor_name
+       FROM advisor_resources ar
+       JOIN users u ON u.id = ar.advisor_id
+       WHERE ar.startup_id = $1
+       ORDER BY ar.created_at DESC`,
+      [startup_id]
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get startup resources error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch resources.' } });
+  }
+};
+
+// ─── Innovator: BD Document Reviews ──────────────────────────────────────────
+
+// Innovator submits a document for advisor review
+exports.submitDocumentReview = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'File is required.' } });
+    }
+    const { startup_id, title, description } = req.body;
+    if (!startup_id || !title) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id and title are required.' } });
+    }
+    // Verify ownership
+    const own = await db.query('SELECT id FROM startups WHERE id = $1 AND user_id = $2', [startup_id, req.user.id]);
+    if (own.rows.length === 0) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not your startup.' } });
+    }
+    // Find accepted advisor for this startup
+    const advisorRow = await db.query(
+      `SELECT ac.advisor_id FROM advisor_connections ac
+       WHERE ac.startup_id = $1 AND ac.status = 'accepted'
+       LIMIT 1`,
+      [startup_id]
+    );
+    const advisor_id = advisorRow.rows.length > 0 ? advisorRow.rows[0].advisor_id : null;
+
+    const file_url = `/uploads/bd-reviews/${req.file.filename}`;
+    const result = await db.query(
+      `INSERT INTO bd_document_reviews (startup_id, innovator_id, advisor_id, title, description, file_url, file_name, file_size_bytes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING *`,
+      [startup_id, req.user.id, advisor_id, title, description || null, file_url, req.file.originalname, req.file.size]
+    );
+
+    // Notify advisor if assigned
+    if (advisor_id) {
+      const startup = await db.query('SELECT name FROM startups WHERE id = $1', [startup_id]);
+      await createNotificationInternal(
+        advisor_id,
+        'review_submitted',
+        'Document Submitted for Review',
+        `${startup.rows[0]?.name ?? 'A startup'} submitted "${title}" for your feedback`,
+        `/dashboard/advisor`
+      );
+    }
+
+    res.status(201).json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Submit document review error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to submit document.' } });
+  }
+};
+
+// Innovator fetches their own review submissions with all comments
+exports.getMyReviewSubmissions = async (req, res) => {
+  try {
+    const { startup_id } = req.query;
+    if (!startup_id) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id is required.' } });
+    }
+    const own = await db.query('SELECT id FROM startups WHERE id = $1 AND user_id = $2', [startup_id, req.user.id]);
+    if (own.rows.length === 0) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not your startup.' } });
+    }
+    const result = await db.query(
+      `SELECT r.*, u.full_name AS advisor_name,
+              COALESCE(
+                json_agg(c ORDER BY c.created_at ASC) FILTER (WHERE c.id IS NOT NULL),
+                '[]'
+              ) AS comments
+       FROM bd_document_reviews r
+       LEFT JOIN users u ON u.id = r.advisor_id
+       LEFT JOIN bd_review_comments c ON c.review_id = r.id
+       WHERE r.startup_id = $1 AND r.innovator_id = $2
+       GROUP BY r.id, u.full_name
+       ORDER BY r.submitted_at DESC`,
+      [startup_id, req.user.id]
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get my review submissions error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch submissions.' } });
+  }
+};
+
+// Innovator adds a reply comment to one of their review submissions
+exports.replyToReview = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { comment } = req.body;
+    if (!comment || !comment.trim()) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'comment is required.' } });
+    }
+    // Verify this review belongs to the innovator
+    const review = await db.query(
+      'SELECT * FROM bd_document_reviews WHERE id = $1 AND innovator_id = $2',
+      [id, req.user.id]
+    );
+    if (review.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Review not found.' } });
+    }
+
+    let file_url = null;
+    let file_name = null;
+    if (req.file) {
+      file_url = `/uploads/bd-reviews/${req.file.filename}`;
+      file_name = req.file.originalname;
+    }
+
+    const newComment = await db.query(
+      `INSERT INTO bd_review_comments (review_id, author_id, author_role, comment, file_url, file_name)
+       VALUES ($1, $2, 'innovator', $3, $4, $5)
+       RETURNING *`,
+      [id, req.user.id, comment.trim(), file_url, file_name]
+    );
+
+    // Reset status to in_review so advisor knows there's a new reply
+    await db.query(
+      `UPDATE bd_document_reviews SET status = 'in_review', updated_at = NOW() WHERE id = $1`,
+      [id]
+    );
+
+    // Notify advisor
+    const row = review.rows[0];
+    if (row.advisor_id) {
+      await createNotificationInternal(
+        row.advisor_id,
+        'review_reply',
+        'Innovator Replied to Review',
+        `The innovator replied on "${row.title}"`,
+        `/dashboard/advisor`
+      );
+    }
+
+    res.status(201).json({ success: true, data: newComment.rows[0] });
+  } catch (err) {
+    console.error('Reply to review error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to post reply.' } });
+  }
+};
