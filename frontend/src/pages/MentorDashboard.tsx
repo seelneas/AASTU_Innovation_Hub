@@ -16,9 +16,11 @@ import { cn } from '@/lib/utils';
 import { formatApplicationAreasDisplay } from '@/lib/applicationAreas';
 import {
   listRubrics, getAssessments, getMyStartups, listPeriods, getPeriodPendingEvaluations,
-  getMentorActionSummary,
+  getMentorActionSummary, getApplicationEvaluationCriteria, submitApplicationEvaluation,
+  getApplicationEvaluations,
   type EvaluationRubric, type RubricAssessment, type EvaluationPeriod, type PendingEval,
-  type MentorStartupActionSummary,
+  type MentorStartupActionSummary, type ApplicationCriterion, type ApplicationEvaluation,
+  type ApplicationEvaluationScore,
 } from '@/services/evaluationService';
 import {
   MENTOR_PANELS,
@@ -79,33 +81,76 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
   const [detail, setDetail] = useState<ApplicationDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
-  const [confirmAction, setConfirmAction] = useState<'approved' | null>(null);
+  const [successMsg, setSuccessMsg] = useState('');
+  const [criteria, setCriteria] = useState<ApplicationCriterion[]>([]);
+  const [scores, setScores] = useState<Record<string, string>>({});
+  const [generalComment, setGeneralComment] = useState('');
+  const [existingEval, setExistingEval] = useState<ApplicationEvaluation | null>(null);
 
   useEffect(() => {
-    applicationService.getApplication(appId)
-      .then(setDetail)
+    Promise.all([
+      applicationService.getApplication(appId),
+      getApplicationEvaluationCriteria(),
+      getApplicationEvaluations(appId),
+    ])
+      .then(([app, criRes, evalRes]) => {
+        setDetail(app);
+        setCriteria(criRes.data);
+        const myEval = evalRes.data[0] ?? null;
+        setExistingEval(myEval);
+        if (myEval) {
+          const pre: Record<string, string> = {};
+          myEval.scores.forEach((s: ApplicationEvaluationScore) => { pre[s.criterion] = String(s.score); });
+          setScores(pre);
+          setGeneralComment(myEval.general_comment ?? '');
+        } else {
+          const initial: Record<string, string> = {};
+          criRes.data.forEach((c: ApplicationCriterion) => { initial[c.name] = ''; });
+          setScores(initial);
+        }
+      })
       .catch(() => setError('Failed to load application.'))
       .finally(() => setLoading(false));
   }, [appId]);
 
-  const hasNotes = notes.trim().length > 0;
+  const total = criteria.reduce((sum, c) => {
+    const v = parseFloat(scores[c.name] ?? '');
+    return sum + (isNaN(v) ? 0 : v);
+  }, 0);
 
-  const handleDecision = async (decision: string) => {
+  const allFilled = criteria.length > 0 && criteria.every(c => {
+    const v = parseFloat(scores[c.name] ?? '');
+    return !isNaN(v) && v >= 0 && v <= c.max_score;
+  });
+
+  const handleSubmit = async () => {
+    if (!allFilled) return;
     setSubmitting(true);
     setError('');
     try {
-      await applicationService.reviewApplication(appId, decision, notes.trim());
+      const numericScores: Record<string, number> = {};
+      criteria.forEach(c => { numericScores[c.name] = parseFloat(scores[c.name]); });
+      const res = await submitApplicationEvaluation(appId, {
+        scores: numericScores,
+        general_comment: generalComment.trim() || undefined,
+      });
+      setSuccessMsg(`Evaluation submitted! Your total score: ${res.data.total_score}/100.`);
+      setExistingEval({
+        id: '', application_id: appId, mentor_id: '', mentor_name: '', assigned_area: '',
+        scores: [], total_score: res.data.total_score, general_comment: generalComment || null,
+        submitted_at: new Date().toISOString(),
+      });
       onSuccess();
-      onClose();
     } catch (err: any) {
-      setError(err?.response?.data?.error?.message || 'Failed to submit review.');
+      setError(err?.response?.data?.error?.message || 'Failed to submit evaluation.');
     } finally {
       setSubmitting(false);
-      setConfirmAction(null);
     }
   };
+
+  const alreadySubmitted = !!existingEval?.submitted_at;
+  const [step, setStep] = useState<'application' | 'evaluate'>('application');
 
   return (
     <motion.div
@@ -116,10 +161,10 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
     >
       {/* Back button */}
       <button
-        onClick={onClose}
+        onClick={step === 'evaluate' ? () => setStep('application') : onClose}
         className="flex items-center gap-1.5 text-sm font-bold text-muted-foreground hover:text-foreground transition"
       >
-        ← Back to Applications
+        ← {step === 'evaluate' ? 'Back to Application' : 'Back to Applications'}
       </button>
 
       {loading ? (
@@ -132,15 +177,13 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
           <AlertCircle className="w-10 h-10 mx-auto mb-3" />
           <p className="font-bold">{error || 'Application not found.'}</p>
         </div>
-      ) : (
+      ) : step === 'application' ? (
         <>
-        <MentorAIReviewSidebar
-          applicationId={appId}
-          onUseSuggestedNotes={(text) => setNotes(text)}
-        />
-        <div className="grid lg:grid-cols-3 gap-6 items-start">
-          {/* Application content */}
-          <div className="lg:col-span-2 space-y-5">
+          <MentorAIReviewSidebar
+            applicationId={appId}
+            onUseSuggestedNotes={(text) => !alreadySubmitted && setGeneralComment(text)}
+          />
+          <div className="space-y-5">
             {/* Applicant info */}
             <div className="bg-card border border-border rounded-2xl p-6">
               <div className="flex items-start gap-4">
@@ -200,125 +243,165 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
                 </div>
               </div>
             )}
+
+            {/* Proceed button */}
+            <div className="flex justify-end pt-2 pb-4">
+              <button
+                onClick={() => setStep('evaluate')}
+                className="flex items-center gap-2 px-6 py-3 bg-primary text-primary-foreground rounded-xl font-bold text-sm hover:bg-primary/90 transition"
+              >
+                {alreadySubmitted ? <Eye className="w-4 h-4" /> : <ClipboardCheck className="w-4 h-4" />}
+                {alreadySubmitted ? 'View Submitted Evaluation' : 'Proceed to Evaluate'} →
+              </button>
+            </div>
           </div>
-
-          {/* Decision panel */}
-          <div className="lg:sticky lg:top-6">
-            <div className="bg-card border border-border rounded-2xl p-5 space-y-4">
-              <h3 className="text-sm font-black uppercase tracking-widest text-muted-foreground">Your Decision</h3>
-
-              {/* Feedback textarea */}
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1.5">
-                  Feedback / Notes
-                  <span className="font-normal text-muted-foreground ml-1">(required for revision or rejection)</span>
-                </label>
-                <textarea
-                  rows={4}
-                  value={notes}
-                  onChange={e => { setNotes(e.target.value); setError(''); }}
-                  placeholder="Write your feedback for the innovator..."
-                  className="w-full px-4 py-2.5 bg-background border border-border rounded-xl text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none"
-                />
+        </>
+      ) : (
+        /* ── Evaluate step ── */
+        <div className="space-y-6">
+          {/* Project header */}
+          <div className="bg-card border border-border rounded-2xl p-6">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center font-black text-primary text-lg flex-shrink-0">
+                {detail.full_name?.charAt(0) || '?'}
               </div>
-
-              {error && (
-                <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" /> {error}
-                </div>
-              )}
-
-              {/* Approve — always enabled, confirmation dialog */}
-              <button
-                onClick={() => setConfirmAction('approved')}
-                disabled={submitting}
-                className="w-full flex items-center justify-center gap-2 py-3 bg-green-600 text-white rounded-xl font-bold text-sm hover:bg-green-700 transition disabled:opacity-40"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Approve Application
-              </button>
-
-              {/* Reject — enabled only when feedback is typed */}
-              <button
-                onClick={() => hasNotes && handleDecision('rejected')}
-                disabled={submitting || !hasNotes}
-                title={!hasNotes ? 'Add feedback before rejecting' : ''}
-                className="w-full flex items-center justify-center gap-2 py-3 bg-red-50 text-red-600 border border-red-200 rounded-xl font-bold text-sm hover:bg-red-100 transition disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <XCircle className="w-4 h-4" />} Reject
-              </button>
-
-              {/* Request Revision — enabled only when feedback is typed */}
-              <button
-                onClick={() => hasNotes && handleDecision('revision_requested')}
-                disabled={submitting || !hasNotes}
-                title={!hasNotes ? 'Add feedback before requesting revision' : ''}
-                className="w-full flex items-center justify-center gap-2 py-3 bg-orange-50 text-orange-600 border border-orange-200 rounded-xl font-bold text-sm hover:bg-orange-100 transition disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Request Revision
-              </button>
-
-              {!hasNotes && (
-                <p className="text-xs text-center text-muted-foreground">
-                  Type feedback above to enable Reject and Request Revision.
-                </p>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-lg font-bold text-foreground">{detail.project_title}</h2>
+                <p className="text-sm text-muted-foreground mt-0.5">{detail.full_name} · {detail.department}</p>
+              </div>
+              {alreadySubmitted && (
+                <span className="flex items-center gap-1.5 px-3 py-1 bg-green-100 text-green-700 rounded-full text-[10px] font-black uppercase tracking-wide flex-shrink-0">
+                  <CheckCircle2 className="w-3 h-3" /> Submitted
+                </span>
               )}
             </div>
           </div>
-        </div>
-        </>
-      )}
 
-      {/* Approve confirmation dialog */}
-      <AnimatePresence>
-        {confirmAction === 'approved' && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-              onClick={() => setConfirmAction(null)}
-            />
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="relative z-10 bg-card border border-border rounded-2xl p-6 max-w-sm w-full shadow-2xl space-y-4"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center">
-                  <CheckCircle2 className="w-5 h-5 text-primary" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-foreground">Confirm Approval</h3>
-                  <p className="text-xs text-muted-foreground">This will approve the application and notify the innovator.</p>
-                </div>
-              </div>
-              {notes.trim() && (
-                <div className="bg-secondary/20 border border-border rounded-xl p-3 text-xs text-foreground italic">
-                  "{notes.trim()}"
-                </div>
-              )}
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setConfirmAction(null)}
-                  className="flex-1 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => handleDecision('approved')}
-                  disabled={submitting}
-                  className="flex-1 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:bg-primary/90 transition disabled:opacity-40 flex items-center justify-center gap-2"
-                >
-                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  Confirm Approve
-                </button>
-              </div>
-            </motion.div>
+          {alreadySubmitted && !successMsg && (
+            <div className="flex items-center gap-2 text-sm text-green-700 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+              <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+              <span>You already submitted your evaluation. Score: <strong>{existingEval?.total_score}/100</strong>.</span>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="flex items-center gap-2 text-sm text-green-700 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+              <CheckCircle2 className="w-4 h-4 flex-shrink-0" /> {successMsg}
+            </div>
+          )}
+
+          {/* Criteria table */}
+          <div className="bg-card border border-border rounded-2xl overflow-hidden">
+            <div className="px-6 py-4 bg-secondary/20 border-b border-border">
+              <h3 className="text-sm font-black uppercase tracking-widest text-muted-foreground">Evaluation Criteria</h3>
+              <p className="text-xs text-muted-foreground mt-0.5">Enter a score for each criterion within its maximum weight. Total out of 100.</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="border-b border-border text-[11px] font-black uppercase tracking-widest text-muted-foreground bg-secondary/10">
+                  <tr>
+                    <th className="px-6 py-3 w-10">#</th>
+                    <th className="px-6 py-3">Criterion</th>
+                    <th className="px-6 py-3 text-center w-28">Max Weight</th>
+                    <th className="px-6 py-3 text-center w-36">Your Score</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {criteria.map((c, idx) => {
+                    const val = scores[c.name] ?? '';
+                    const num = parseFloat(val);
+                    const isValid = val === '' || (!isNaN(num) && num >= 0 && num <= c.max_score);
+                    return (
+                      <tr key={c.name} className="hover:bg-secondary/10 transition">
+                        <td className="px-6 py-4 text-sm text-muted-foreground font-bold">{idx + 1}</td>
+                        <td className="px-6 py-4">
+                          <p className="text-sm font-medium text-foreground">{c.name}</p>
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          <span className="inline-flex items-center justify-center w-10 h-8 bg-primary/10 text-primary text-sm font-black rounded-lg">
+                            {c.max_score}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          <input
+                            type="number"
+                            min={0}
+                            max={c.max_score}
+                            step={0.5}
+                            value={val}
+                            onChange={e => !alreadySubmitted && setScores(prev => ({ ...prev, [c.name]: e.target.value }))}
+                            disabled={alreadySubmitted}
+                            placeholder="—"
+                            className={cn(
+                              'w-20 px-3 py-2 text-center bg-background border rounded-xl text-sm font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 transition disabled:opacity-60 disabled:cursor-not-allowed',
+                              !isValid ? 'border-red-400 bg-red-50' : 'border-border focus:border-primary'
+                            )}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className={cn('border-t-2', total > 100 ? 'bg-red-50 border-red-300' : 'bg-secondary/20 border-border')}>
+                    <td colSpan={2} className="px-6 py-4 text-sm font-black uppercase tracking-wider text-foreground">Total</td>
+                    <td className="px-6 py-4 text-center">
+                      <span className="inline-flex items-center justify-center w-10 h-8 bg-secondary text-foreground text-sm font-black rounded-lg">100</span>
+                    </td>
+                    <td className="px-6 py-4 text-center">
+                      <span className={cn('text-xl font-black', total > 100 ? 'text-red-600' : total === 100 ? 'text-green-600' : 'text-foreground')}>
+                        {total.toFixed(1)}
+                        <span className="text-sm font-normal text-muted-foreground ml-1">/ 100</span>
+                      </span>
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+
+          {/* General comment */}
+          <div className="bg-card border border-border rounded-2xl p-6 space-y-3">
+            <label className="block text-sm font-bold text-foreground">
+              General Comment <span className="font-normal text-muted-foreground text-xs ml-1">(optional)</span>
+            </label>
+            <textarea
+              rows={4}
+              value={generalComment}
+              onChange={e => !alreadySubmitted && setGeneralComment(e.target.value)}
+              disabled={alreadySubmitted}
+              placeholder="Overall feedback or observations about this project..."
+              className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none disabled:opacity-60 disabled:cursor-not-allowed"
+            />
+          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" /> {error}
+            </div>
+          )}
+
+          {!alreadySubmitted && (
+            <div className="flex items-center justify-between gap-4 pb-4">
+              <p className="text-xs text-muted-foreground">
+                {allFilled
+                  ? total > 100
+                    ? 'Total exceeds 100 — please correct your scores.'
+                    : 'All criteria scored. Ready to submit.'
+                  : 'Score all criteria to enable submission.'}
+              </p>
+              <button
+                onClick={handleSubmit}
+                disabled={submitting || !allFilled || total > 100}
+                className="flex items-center gap-2 px-6 py-3 bg-primary text-primary-foreground rounded-xl font-bold text-sm hover:bg-primary/90 transition disabled:opacity-40"
+              >
+                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ClipboardCheck className="w-4 h-4" />}
+                Submit Evaluation
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </motion.div>
   );
 }

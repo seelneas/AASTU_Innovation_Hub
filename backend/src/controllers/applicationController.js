@@ -7,7 +7,6 @@ const {
 } = require('../utils/applicationAreaStorage');
 const { createNotificationInternal } = require('./notificationController');
 
-const MAX_RESUBMISSIONS = 2;
 /** Single-institution platform — stored in DB but not collected from applicants */
 const DEFAULT_UNIVERSITY_NAME = 'Addis Ababa Science and Technology University';
 const VALID_YEARS_OF_STUDY = ['1st', '2nd', '3rd', '4th', '5th/MSc/PhD'];
@@ -152,68 +151,133 @@ const checkApplicationWindow = async () => {
 };
 
 /**
- * Auto-assign the least-loaded mentor in the applicant's department.
- * Falls back to coordinator notification if no department match exists.
+ * Assign mentors by application area (treated as department).
+ * - Single area  → up to 3 least-loaded mentors from that area.
+ * - Multiple areas → 1 least-loaded mentor per area (no duplicates).
+ * Falls back to coordinator notification for any area with no mentor.
  */
-const autoAssignMentor = async (applicationId, department, applicantUserId, projectTitle) => {
-  const mentorResult = await db.query(
-    `SELECT u.id, u.full_name, COUNT(ma.id) AS load
-     FROM users u
-     LEFT JOIN mentor_assignments ma ON u.id = ma.mentor_id AND ma.is_active = TRUE
-     WHERE u.role = 'MTR' AND u.department = $1
-     GROUP BY u.id, u.full_name
-     ORDER BY load ASC
-     LIMIT 1`,
-    [department]
-  );
+const autoAssignMentorsByArea = async (applicationId, applicationArea, _applicantUserId, projectTitle) => {
+  // Parse application_area — stored as JSON array string or plain string
+  let areas = [];
+  if (typeof applicationArea === 'string') {
+    try {
+      const parsed = JSON.parse(applicationArea);
+      areas = Array.isArray(parsed) ? parsed : [applicationArea];
+    } catch {
+      areas = [applicationArea];
+    }
+  } else if (Array.isArray(applicationArea)) {
+    areas = applicationArea;
+  }
+  const uniqueAreas = [...new Set(areas.map(a => (a || '').trim()).filter(Boolean))];
 
-  if (mentorResult.rows.length === 0) {
-    // No mentor in this department — notify all coordinators to assign manually
+  if (uniqueAreas.length === 0) {
     const coordinators = await db.query(`SELECT id FROM users WHERE role = 'CRD'`);
     await Promise.all(coordinators.rows.map(c =>
-      createNotificationInternal(
-        c.id, 'warning',
+      createNotificationInternal(c.id, 'warning',
         'Manual Mentor Assignment Required',
-        `No mentor found for department "${department}". Please manually assign a mentor to "${projectTitle}".`,
-        '/dashboard/coordinator?tab=assignments'
-      )
+        `No application area specified for "${projectTitle}". Please assign mentors manually.`,
+        '/dashboard/coordinator?tab=assignments')
     ));
-    return null;
+    return [];
   }
 
-  const mentor = mentorResult.rows[0];
+  const assignedMentorIds = new Set();
+  const assignments = []; // { mentor, area }
 
-  // Insert assignment record
-  await db.query(
-    `INSERT INTO mentor_assignments (application_id, mentor_id, assigned_by, is_active)
-     VALUES ($1, $2, NULL, TRUE)
-     ON CONFLICT (application_id) DO UPDATE SET mentor_id = $2, assigned_at = NOW(), assigned_by = NULL`,
-    [applicationId, mentor.id]
-  );
+  if (uniqueAreas.length === 1) {
+    // Single area: assign num_evaluators least-loaded mentors (set on the active window, default 3)
+    const area = uniqueAreas[0];
+    const windowRes = await db.query(`SELECT num_evaluators FROM application_windows WHERE is_active = TRUE LIMIT 1`);
+    const numEvaluators = windowRes.rows.length > 0 ? (windowRes.rows[0].num_evaluators ?? 3) : 3;
+    const result = await db.query(
+      `SELECT u.id, u.full_name, COUNT(ma.id) AS load
+       FROM users u
+       LEFT JOIN mentor_assignments ma ON u.id = ma.mentor_id AND ma.is_active = TRUE
+       WHERE u.role = 'MTR' AND u.department = $1
+       GROUP BY u.id, u.full_name
+       ORDER BY load ASC
+       LIMIT $2`,
+      [area, numEvaluators]
+    );
+    if (result.rows.length === 0) {
+      const coordinators = await db.query(`SELECT id FROM users WHERE role = 'CRD'`);
+      await Promise.all(coordinators.rows.map(c =>
+        createNotificationInternal(c.id, 'warning',
+          'Manual Mentor Assignment Required',
+          `No mentors found for area "${area}". Please assign mentors manually to "${projectTitle}".`,
+          '/dashboard/coordinator?tab=assignments')
+      ));
+    }
+    for (const mentor of result.rows) {
+      assignments.push({ mentor, area });
+      assignedMentorIds.add(mentor.id);
+    }
+  } else {
+    // Multiple areas: 1 mentor per area, no duplicates across areas
+    for (const area of uniqueAreas) {
+      const exclusions = assignedMentorIds.size > 0
+        ? `AND u.id NOT IN (${[...assignedMentorIds].map((_, i) => `$${i + 2}`).join(',')})`
+        : '';
+      const result = await db.query(
+        `SELECT u.id, u.full_name, COUNT(ma.id) AS load
+         FROM users u
+         LEFT JOIN mentor_assignments ma ON u.id = ma.mentor_id AND ma.is_active = TRUE
+         WHERE u.role = 'MTR' AND u.department = $1 ${exclusions}
+         GROUP BY u.id, u.full_name
+         ORDER BY load ASC
+         LIMIT 1`,
+        [area, ...[...assignedMentorIds]]
+      );
+      if (result.rows.length === 0) {
+        const coordinators = await db.query(`SELECT id FROM users WHERE role = 'CRD'`);
+        await Promise.all(coordinators.rows.map(c =>
+          createNotificationInternal(c.id, 'warning',
+            'Manual Mentor Assignment Required',
+            `No mentor found for area "${area}" on "${projectTitle}". Please assign one manually.`,
+            '/dashboard/coordinator?tab=assignments')
+        ));
+      } else {
+        const mentor = result.rows[0];
+        assignments.push({ mentor, area });
+        assignedMentorIds.add(mentor.id);
+      }
+    }
+  }
 
-  // Update denormalized field on the application
+  if (assignments.length === 0) return [];
+
+  // Insert all assignment rows
+  for (const { mentor, area } of assignments) {
+    await db.query(
+      `INSERT INTO mentor_assignments (application_id, mentor_id, assigned_by, is_active, application_area)
+       VALUES ($1, $2, NULL, TRUE, $3)
+       ON CONFLICT (application_id, mentor_id) DO UPDATE
+         SET is_active = TRUE, assigned_at = NOW(), application_area = EXCLUDED.application_area`,
+      [applicationId, mentor.id, area]
+    );
+  }
+
+  // Update denormalized field with the first assigned mentor
   await db.query(
     `UPDATE innovation_applications SET assigned_mentor_id = $1 WHERE id = $2`,
-    [mentor.id, applicationId]
+    [assignments[0].mentor.id, applicationId]
   );
 
-  // Notify the assigned mentor
-  await createNotificationInternal(
-    mentor.id, 'info',
-    'New Application Assigned',
-    `You have been assigned to review "${projectTitle}".`,
-    '/dashboard/mentor?tab=assessments'
-  );
+  // Notify each assigned mentor
+  for (const { mentor, area } of assignments) {
+    await createNotificationInternal(
+      mentor.id, 'info',
+      'New Application Assigned',
+      `You have been assigned to evaluate "${projectTitle}" (area: ${area}).`,
+      '/dashboard/mentor?tab=assessments'
+    );
+  }
 
-  // Notify the innovator who their mentor is
-  await createNotificationInternal(
-    applicantUserId, 'info',
-    'Mentor Assigned',
-    `${mentor.full_name} has been assigned as your reviewer for "${projectTitle}".`,
-    '/dashboard/innovator'
-  );
+  // No notification to the innovator at this stage — they will be notified
+  // once a journey mentor is assigned after the evaluation is complete.
 
-  return mentor;
+  return assignments.map(a => a.mentor);
 };
 
 
@@ -249,49 +313,15 @@ exports.submitApplication = async (req, res) => {
       confirmation_checked,
     } = req.body;
 
-    // Check if this is a fresh submission (not a resubmission of an existing draft/revision)
     const draftId = req.body.draft_id;
-    const isRevision = draftId
-      ? (await db.query(
-          `SELECT status, resubmission_count FROM innovation_applications WHERE id = $1 AND user_id = $2`,
-          [draftId, userId]
-        )).rows[0]?.status === 'revision_requested'
-      : false;
 
-    // Enforce resubmission limit before doing anything
-    if (isRevision) {
-      const countRow = (await db.query(
-        `SELECT resubmission_count, project_title FROM innovation_applications WHERE id = $1`,
-        [draftId]
-      )).rows[0];
-      if (countRow && countRow.resubmission_count >= MAX_RESUBMISSIONS) {
-        // Auto-reject and lock instead of returning an error
-        await db.query(
-          `UPDATE innovation_applications SET status = 'rejected', updated_at = NOW() WHERE id = $1`,
-          [draftId]
-        );
-        await createNotificationInternal(
-          userId, 'error',
-          'Application Permanently Rejected',
-          `Your application "${countRow.project_title}" has been permanently rejected — the maximum number of resubmissions has been reached.`,
-          '/dashboard/innovator'
-        );
-        return res.status(200).json({
-          success: true,
-          data: { rejected: true, message: 'Maximum resubmissions reached. Your application has been permanently rejected.' }
-        });
-      }
-    }
-
-    // For new submissions only: check the application window
-    if (!draftId || !isRevision) {
-      const windowCheck = await checkApplicationWindow();
-      if (!windowCheck.open) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'WINDOW_CLOSED', message: windowCheck.reason }
-        });
-      }
+    // Check the application window for all submissions
+    const windowCheck = await checkApplicationWindow();
+    if (!windowCheck.open) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'WINDOW_CLOSED', message: windowCheck.reason }
+      });
     }
 
     const resolvedUniversityName =
@@ -386,14 +416,12 @@ exports.submitApplication = async (req, res) => {
       }
     }
 
-    // Check if there's an existing draft or revision_requested application to update
-    // (draftId and isRevision already resolved above for window/resubmission checks)
+    // Check if there's an existing draft to update
     let result;
-    const isResubmission = isRevision;
 
     if (draftId) {
 
-      // Update existing draft or revision_requested app to submitted; clear prior review data
+      // Update existing draft to submitted; clear prior review data
       result = await db.query(
         `UPDATE innovation_applications SET
           applicant_type = COALESCE($1, applicant_type),
@@ -410,7 +438,7 @@ exports.submitApplication = async (req, res) => {
           budget_table_path = COALESCE($23, budget_table_path),
           budget_table_original_name = COALESCE($24, budget_table_original_name),
           updated_at = NOW()
-        WHERE id = $25 AND user_id = $26 AND status IN ('draft', 'revision_requested')
+        WHERE id = $25 AND user_id = $26 AND status = 'draft'
         RETURNING *`,
         [
           applicantType,
@@ -479,15 +507,14 @@ exports.submitApplication = async (req, res) => {
     // Notify the innovator of submission
     await createNotificationInternal(
       userId, 'success',
-      isResubmission ? 'Application Resubmitted' : 'Application Submitted',
-      `Your application "${project_title}" has been ${isResubmission ? 'resubmitted' : 'submitted'} successfully and is now under review.`,
+      'Application Submitted',
+      `Your application "${project_title}" has been submitted successfully and is now under review.`,
       '/dashboard/innovator'
     );
 
-    // Auto-assign the least-loaded mentor in the applicant's department.
-    // On resubmission, re-assign to ensure routing is still correct.
+    // Assign mentors by application area
     const savedApp = result.rows[0];
-    await autoAssignMentor(savedApp.id, savedApp.department, userId, project_title);
+    await autoAssignMentorsByArea(savedApp.id, savedApp.application_area, userId, project_title);
 
     // Auto-close window when max_projects is reached after this submission
     try {
@@ -689,7 +716,7 @@ exports.updateDraft = async (req, res) => {
         budget_table_path = COALESCE($23, budget_table_path),
         budget_table_original_name = COALESCE($24, budget_table_original_name),
         updated_at = NOW()
-      WHERE id = $25 AND user_id = $26 AND status IN ('draft', 'revision_requested')
+      WHERE id = $25 AND user_id = $26 AND status = 'draft'
       RETURNING *`,
       [
         applicant_type || null,
@@ -833,29 +860,6 @@ exports.getMyApplications = async (req, res) => {
   }
 };
 
-/**
- * Get a revision_requested application for the current user (if any)
- * GET /api/v1/applications/pending-revision
- */
-exports.getPendingRevision = async (req, res) => {
-  try {
-    const userId = req.user.id;
-    const result = await db.query(
-      `SELECT * FROM innovation_applications
-       WHERE user_id = $1 AND status = 'revision_requested'
-       ORDER BY reviewed_at DESC
-       LIMIT 1`,
-      [userId]
-    );
-    res.json({ success: true, data: result.rows[0] || null });
-  } catch (error) {
-    console.error('Get pending revision error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch revision.' }
-    });
-  }
-};
 
 /**
  * Get dashboard stats for the current innovator
@@ -873,7 +877,6 @@ exports.getDashboardStats = async (req, res) => {
         COUNT(*) FILTER (WHERE status = 'under_review') as under_review,
         COUNT(*) FILTER (WHERE status = 'approved') as approved,
         COUNT(*) FILTER (WHERE status = 'rejected') as rejected,
-        COUNT(*) FILTER (WHERE status = 'revision_requested') as revision_requested,
         COUNT(*) FILTER (WHERE status = 'draft') as drafts
        FROM innovation_applications
        WHERE user_id = $1`,
@@ -1056,7 +1059,7 @@ exports.updateApplicationStatus = async (req, res) => {
     let { status, reviewer_notes } = req.body;
     const reviewerId = req.user.id;
 
-    const validStatuses = ['under_review', 'approved', 'rejected', 'revision_requested'];
+    const validStatuses = ['under_review', 'approved', 'rejected'];
     if (!validStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
@@ -1067,27 +1070,12 @@ exports.updateApplicationStatus = async (req, res) => {
       });
     }
 
-    // If requesting revision: check resubmission limit first
-    if (status === 'revision_requested') {
-      const existing = await db.query(
-        `SELECT resubmission_count FROM innovation_applications WHERE id = $1`,
-        [id]
-      );
-      if (existing.rows.length > 0 && existing.rows[0].resubmission_count >= MAX_RESUBMISSIONS) {
-        // Auto-convert to rejection when limit is exhausted
-        status = 'rejected';
-        reviewer_notes = `${reviewer_notes ? reviewer_notes + ' — ' : ''}Maximum resubmissions (${MAX_RESUBMISSIONS}) reached. Application automatically rejected.`;
-      }
-    }
-
-    const resubmissionIncrement = status === 'revision_requested' ? 1 : 0;
     const result = await db.query(
       `UPDATE innovation_applications
-       SET status = $1, reviewer_notes = $2, reviewed_by = $3, reviewed_at = NOW(), updated_at = NOW(),
-           resubmission_count = resubmission_count + $5
+       SET status = $1, reviewer_notes = $2, reviewed_by = $3, reviewed_at = NOW(), updated_at = NOW()
        WHERE id = $4
        RETURNING *`,
-      [status, reviewer_notes || null, reviewerId, id, resubmissionIncrement]
+      [status, reviewer_notes || null, reviewerId, id]
     );
 
     if (result.rows.length === 0) {
@@ -1104,10 +1092,9 @@ exports.updateApplicationStatus = async (req, res) => {
     const app = result.rows[0];
     const notes = reviewer_notes ? ` Feedback: "${reviewer_notes}"` : '';
     const notifTypes = {
-      under_review: { type: 'info', title: 'Application Under Review', msg: `Your application "${app.project_title}" is now being reviewed.` },
-      approved: { type: 'success', title: 'Application Approved!', msg: `Congratulations! Your application "${app.project_title}" has been approved.${notes}` },
-      rejected: { type: 'error', title: 'Application Rejected', msg: `Your application "${app.project_title}" was not approved.${notes}` },
-      revision_requested: { type: 'warning', title: 'Revision Requested', msg: `Your application "${app.project_title}" requires revisions.${notes}`, link: '/dashboard/innovator/apply' }
+      under_review: { type: 'info',    title: 'Application Under Review', msg: `Your application "${app.project_title}" is now being reviewed.` },
+      approved:     { type: 'success', title: 'Application Approved!',    msg: `Congratulations! Your application "${app.project_title}" has been approved.${notes}` },
+      rejected:     { type: 'error',   title: 'Application Rejected',     msg: `Your application "${app.project_title}" was not approved.${notes}` },
     };
 
     const notif = notifTypes[status];
@@ -1213,96 +1200,6 @@ exports.downloadApplicationFile = async (req, res) => {
   }
 };
 
-/**
- * Resubmit a revision_requested application without re-uploading the full form.
- * The innovator edits their draft via PUT /applications/:id/draft first, then
- * calls this endpoint to flip the status back to submitted.
- * POST /api/v1/applications/:id/resubmit
- */
-exports.resubmitApplication = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const userId = req.user.id;
-
-    const appResult = await db.query(
-      `SELECT id, project_title, department, status, resubmission_count
-       FROM innovation_applications WHERE id = $1 AND user_id = $2`,
-      [id, userId]
-    );
-
-    if (appResult.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Application not found.' }
-      });
-    }
-
-    const app = appResult.rows[0];
-
-    if (app.status !== 'revision_requested') {
-      return res.status(400).json({
-        success: false,
-        error: {
-          code: 'INVALID_STATUS',
-          message: `Cannot resubmit: application is "${app.status}", not "revision_requested".`
-        }
-      });
-    }
-
-    if (app.resubmission_count >= MAX_RESUBMISSIONS) {
-      return res.status(400).json({
-        success: false,
-        error: {
-          code: 'RESUBMISSION_LIMIT_REACHED',
-          message: `Maximum resubmissions (${MAX_RESUBMISSIONS}) reached. This application cannot be resubmitted again.`
-        }
-      });
-    }
-
-    const updated = await db.query(
-      `UPDATE innovation_applications
-       SET status = 'submitted',
-           resubmission_count = resubmission_count + 1,
-           reviewer_notes = NULL,
-           reviewed_by = NULL,
-           reviewed_at = NULL,
-           updated_at = NOW()
-       WHERE id = $1 AND user_id = $2
-       RETURNING *`,
-      [id, userId]
-    );
-
-    const saved = updated.rows[0];
-    const used = saved.resubmission_count;
-    const remaining = MAX_RESUBMISSIONS - used;
-
-    await createNotificationInternal(
-      userId, 'success',
-      'Application Resubmitted',
-      `Your application "${saved.project_title}" has been resubmitted (${used}/${MAX_RESUBMISSIONS} resubmissions used).`,
-      '/dashboard/innovator'
-    );
-
-    await autoAssignMentor(saved.id, saved.department, userId, saved.project_title);
-
-    res.json({
-      success: true,
-      message: `Application resubmitted. ${used} of ${MAX_RESUBMISSIONS} resubmissions used (${remaining} remaining).`,
-      data: {
-        id: saved.id,
-        status: saved.status,
-        resubmission_count: used,
-        resubmissions_remaining: remaining
-      }
-    });
-  } catch (error) {
-    console.error('Resubmit application error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to resubmit application.' }
-    });
-  }
-};
 
 /**
  * Mentor dashboard stats
@@ -1314,11 +1211,10 @@ exports.getMentorDashboardStats = async (req, res) => {
 
     const appStats = await db.query(`
       SELECT
-        COUNT(*) FILTER (WHERE a.status = 'submitted')          AS pending,
-        COUNT(*) FILTER (WHERE a.status = 'under_review')       AS under_review,
-        COUNT(*) FILTER (WHERE a.status = 'approved')           AS approved,
-        COUNT(*) FILTER (WHERE a.status = 'rejected')           AS rejected,
-        COUNT(*) FILTER (WHERE a.status = 'revision_requested') AS revision_requested
+        COUNT(*) FILTER (WHERE a.status = 'submitted')    AS pending,
+        COUNT(*) FILTER (WHERE a.status = 'under_review') AS under_review,
+        COUNT(*) FILTER (WHERE a.status = 'approved')     AS approved,
+        COUNT(*) FILTER (WHERE a.status = 'rejected')     AS rejected
       FROM innovation_applications a
       JOIN mentor_assignments ma ON a.id = ma.application_id AND ma.is_active = TRUE
       WHERE ma.mentor_id = $1

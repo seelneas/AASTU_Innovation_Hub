@@ -6,8 +6,8 @@ import { getMentorActionSummary } from '@/services/evaluationService';
 import {
   GraduationCap, Users, LayoutDashboard, UserCheck, Briefcase,
   BarChart3, Crown, ChevronLeft, ChevronRight, X,
-  Bell, Settings, User, LogOut, FileEdit, CalendarRange, UserCog,
-  BookOpen, Calendar, Package, Star, Trophy, UserCircle, Link2, DollarSign, FileText,
+  Bell, Settings, User, LogOut, FileEdit,
+  BookOpen, Calendar, Package, Star, Trophy, UserCircle, Link2, FileText,
   Building2, Handshake, MessageSquare,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -15,132 +15,115 @@ import { useNotifications } from '@/context/NotificationContext';
 import { useSocket } from '@/context/SocketContext';
 
 // Nav item types
-type LinkItem    = { type?: never;      label: string; path: string; icon: React.ElementType; urgent?: boolean };
-type DividerItem = { type: 'divider';   label: string };
-type GroupItem   = { type: 'group';     label: string; icon: React.ElementType; children: LinkItem[] };
-type NavItem     = LinkItem | DividerItem | GroupItem;
+type LinkItem = { type?: never; label: string; path: string; icon: React.ElementType; urgent?: boolean; relatedTabs?: string[] };
+type DividerItem = { type: 'divider'; label: string };
+type GroupItem = { type: 'group'; label: string; icon: React.ElementType; children: LinkItem[] };
+type NavItem = LinkItem | DividerItem | GroupItem;
 
 const roleNavItems: Record<string, NavItem[]> = {
   innovator: [
-    { label: 'Dashboard',     path: '/dashboard/innovator',                  icon: LayoutDashboard },
-    { label: 'Apply',         path: '/dashboard/innovator/apply',            icon: FileEdit },
-    { label: 'My Startup',    path: '/dashboard/innovator?tab=startup',      icon: GraduationCap },
-    { label: 'Competitions',  path: '/dashboard/innovator?tab=competitions', icon: Crown },
-    { label: 'Incubation',    path: '/dashboard/innovator?tab=incubation',   icon: FileText },
-    { label: 'Advisors',      path: '/dashboard/innovator/advisors',         icon: Link2 },
-    { label: 'Events',        path: '/dashboard/innovator?tab=events',       icon: Calendar },
-    { label: 'Resources',     path: '/dashboard/innovator?tab=resources',    icon: Package },
-    { label: 'Messages',      path: '/messages',                             icon: MessageSquare },
-    { label: 'Notifications', path: '/notifications',                        icon: Bell },
+    { label: 'Dashboard', path: '/dashboard/innovator', icon: LayoutDashboard },
+    { label: 'Apply', path: '/dashboard/innovator/apply', icon: FileEdit },
+    { label: 'My Startup', path: '/dashboard/innovator?tab=startup', icon: GraduationCap },
+    { label: 'Competitions', path: '/dashboard/innovator?tab=competitions', icon: Crown },
+    { label: 'Incubation', path: '/dashboard/innovator?tab=incubation', icon: FileText },
+    { label: 'Advisors', path: '/dashboard/innovator/advisors', icon: Link2 },
+    { label: 'Events', path: '/dashboard/innovator?tab=events', icon: Calendar },
+    { label: 'Resources', path: '/dashboard/innovator?tab=resources', icon: Package },
+    { label: 'Messages', path: '/messages', icon: MessageSquare },
+    { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 
   mentor: [
-    { label: 'Dashboard',        path: '/dashboard/mentor',                        icon: LayoutDashboard },
-    { label: 'Assessments',      path: '/dashboard/mentor?tab=assessments',        icon: UserCheck },
-    { label: 'My Startups',      path: '/dashboard/mentor?tab=startups',           icon: Users },
-    { label: 'Events',           path: '/dashboard/mentor?tab=events',             icon: Calendar },
+    { label: 'Dashboard', path: '/dashboard/mentor', icon: LayoutDashboard },
+    { label: 'Assessments', path: '/dashboard/mentor?tab=assessments', icon: UserCheck },
+    { label: 'My Startups', path: '/dashboard/mentor?tab=startups', icon: Users },
+    { label: 'Events', path: '/dashboard/mentor?tab=events', icon: Calendar },
     { label: 'Resource Listings', path: '/dashboard/mentor?tab=resource-listings', icon: Briefcase },
-    { label: 'Messages',         path: '/messages',                                icon: MessageSquare },
-    { label: 'Notifications',    path: '/notifications',                           icon: Bell },
+    { label: 'Messages', path: '/messages', icon: MessageSquare },
+    { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 
-  // ── Coordinator — collapsible groups ───────────────────────────────────────
+  // ── Coordinator — flat links (sub-tabs live inside each page) ─────────────
   coordinator: [
-    { label: 'Dashboard', path: '/dashboard/coordinator', icon: LayoutDashboard },
-
+    { label: 'Overview', path: '/dashboard/coordinator', icon: LayoutDashboard },
     {
-      type: 'group', label: 'Applications', icon: BarChart3,
-      children: [
-        { label: 'Pipeline',     path: '/dashboard/coordinator?tab=pipeline',    icon: BarChart3 },
-        { label: 'App Window',   path: '/dashboard/coordinator?tab=window',      icon: CalendarRange },
-        { label: 'Assignments',  path: '/dashboard/coordinator?tab=assignments', icon: UserCog },
-      ],
+      label: 'Startup Pipeline', path: '/dashboard/coordinator?tab=pipeline', icon: BarChart3,
+      relatedTabs: ['pipeline', 'window', 'assignments'],
     },
     {
-      type: 'group', label: 'Evaluation', icon: Star,
-      children: [
-        { label: 'Evaluations', path: '/dashboard/coordinator?tab=evaluations', icon: Star },
-        { label: 'Rubrics',     path: '/dashboard/coordinator?tab=rubrics',     icon: BookOpen },
-      ],
+      label: 'Evaluations', path: '/dashboard/coordinator?tab=eval-results', icon: Star,
+      relatedTabs: ['eval-results', 'evaluations', 'rubrics'],
     },
     {
-      type: 'group', label: 'Events & Competition', icon: Calendar,
-      children: [
-        { label: 'Events',       path: '/dashboard/coordinator?tab=events',       icon: Calendar },
-        { label: 'Competitions', path: '/dashboard/coordinator?tab=competitions', icon: Crown },
-      ],
+      label: 'Events & Competitions', path: '/dashboard/coordinator?tab=events', icon: Calendar,
+      relatedTabs: ['events', 'competitions'],
     },
     {
-      type: 'group', label: 'Incubation', icon: Building2,
-      children: [
-        { label: 'Grant Requests', path: '/dashboard/coordinator?tab=grants',        icon: DollarSign },
-        { label: 'Award Letters',  path: '/dashboard/coordinator?tab=award-letters', icon: Trophy },
-      ],
+      label: 'Incubation & Grants', path: '/dashboard/coordinator?tab=grants', icon: Building2,
+      relatedTabs: ['grants', 'award-letters'],
     },
     {
-      type: 'group', label: 'People', icon: Users,
-      children: [
-        { label: 'Advisors', path: '/dashboard/coordinator?tab=advisors', icon: UserCheck },
-        { label: 'Users',    path: '/dashboard/coordinator?tab=users',    icon: Users },
-      ],
+      label: 'Team & Users', path: '/dashboard/coordinator?tab=advisors', icon: Users,
+      relatedTabs: ['advisors', 'users'],
     },
-    { label: 'Messages',      path: '/messages',      icon: MessageSquare },
+    { label: 'Messages', path: '/messages', icon: MessageSquare },
     { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 
   advisor: [
-    { label: 'Dashboard',        path: '/dashboard/advisor',                    icon: LayoutDashboard },
-    { label: 'Browse Projects',  path: '/dashboard/advisor?tab=projects',       icon: BookOpen },
-    { label: 'My Startups',      path: '/dashboard/advisor?tab=startups',       icon: Users },
-    { label: 'Resources',        path: '/dashboard/advisor?tab=resources',      icon: Package },
-    { label: 'Document Reviews', path: '/dashboard/advisor?tab=reviews',        icon: FileText },
-    { label: 'Messages',         path: '/messages',                             icon: MessageSquare },
-    { label: 'Notifications',    path: '/notifications',                        icon: Bell },
+    { label: 'Dashboard', path: '/dashboard/advisor', icon: LayoutDashboard },
+    { label: 'Browse Projects', path: '/dashboard/advisor?tab=projects', icon: BookOpen },
+    { label: 'My Startups', path: '/dashboard/advisor?tab=startups', icon: Users },
+    { label: 'Resources', path: '/dashboard/advisor?tab=resources', icon: Package },
+    { label: 'Document Reviews', path: '/dashboard/advisor?tab=reviews', icon: FileText },
+    { label: 'Messages', path: '/messages', icon: MessageSquare },
+    { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 
   uil: [
-    { label: 'Dashboard',        path: '/dashboard/uil',                             icon: LayoutDashboard },
-    { label: 'Budgets',          path: '/dashboard/uil?tab=budgets',                 icon: BarChart3 },
-    { label: 'Partners',         path: '/dashboard/uil?tab=partners',                icon: Users },
-    { label: 'Introductions',    path: '/dashboard/uil?tab=introductions',           icon: Briefcase },
-    { label: 'Investor Apps',    path: '/dashboard/uil?tab=investor-applications',   icon: Building2 },
-    { label: 'Invest. Interests', path: '/dashboard/uil?tab=investor-interests',     icon: Handshake },
-    { label: 'Agreements',       path: '/dashboard/uil?tab=agreements',              icon: FileText },
-    { label: 'Award Letters',    path: '/dashboard/uil?tab=award-letters',           icon: Trophy },
-    { label: 'Messages',         path: '/messages',                                  icon: MessageSquare },
-    { label: 'Notifications',    path: '/notifications',                             icon: Bell },
+    { label: 'Dashboard', path: '/dashboard/uil', icon: LayoutDashboard },
+    { label: 'Budgets', path: '/dashboard/uil?tab=budgets', icon: BarChart3 },
+    { label: 'Partners', path: '/dashboard/uil?tab=partners', icon: Users },
+    { label: 'Introductions', path: '/dashboard/uil?tab=introductions', icon: Briefcase },
+    { label: 'Investor Apps', path: '/dashboard/uil?tab=investor-applications', icon: Building2 },
+    { label: 'Invest. Interests', path: '/dashboard/uil?tab=investor-interests', icon: Handshake },
+    { label: 'Agreements', path: '/dashboard/uil?tab=agreements', icon: FileText },
+    { label: 'Award Letters', path: '/dashboard/uil?tab=award-letters', icon: Trophy },
+    { label: 'Messages', path: '/messages', icon: MessageSquare },
+    { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 
   vp: [
-    { label: 'Dashboard',     path: '/dashboard/vp',                  icon: LayoutDashboard },
-    { label: 'Metrics',         path: '/dashboard/vp?tab=metrics',      icon: BarChart3 },
-    { label: 'Budgets',         path: '/dashboard/vp?tab=budgets',      icon: Briefcase },
-    { label: 'Profit Share',    path: '/dashboard/vp?tab=profit',       icon: Crown },
-    { label: 'Agreements',      path: '/dashboard/vp?tab=agreements',   icon: FileText },
-    { label: 'Award Letters',   path: '/dashboard/vp?tab=award-letters', icon: Trophy },
-    { label: 'Cohorts',         path: '/dashboard/vp?tab=cohorts',      icon: GraduationCap },
-    { label: 'Messages',      path: '/messages',                       icon: MessageSquare },
-    { label: 'Notifications', path: '/notifications',                  icon: Bell },
+    { label: 'Dashboard', path: '/dashboard/vp', icon: LayoutDashboard },
+    { label: 'Metrics', path: '/dashboard/vp?tab=metrics', icon: BarChart3 },
+    { label: 'Budgets', path: '/dashboard/vp?tab=budgets', icon: Briefcase },
+    { label: 'Profit Share', path: '/dashboard/vp?tab=profit', icon: Crown },
+    { label: 'Agreements', path: '/dashboard/vp?tab=agreements', icon: FileText },
+    { label: 'Award Letters', path: '/dashboard/vp?tab=award-letters', icon: Trophy },
+    { label: 'Cohorts', path: '/dashboard/vp?tab=cohorts', icon: GraduationCap },
+    { label: 'Messages', path: '/messages', icon: MessageSquare },
+    { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 
   president: [
-    { label: 'Dashboard',     path: '/dashboard/president',                    icon: LayoutDashboard },
-    { label: 'Impact',        path: '/dashboard/president?tab=impact',         icon: BarChart3 },
-    { label: 'Performance',   path: '/dashboard/president?tab=performance',    icon: Crown },
-    { label: 'Stories',       path: '/dashboard/president?tab=stories',        icon: Users },
-    { label: 'Graduation',    path: '/dashboard/president?tab=graduation',     icon: GraduationCap },
-    { label: 'Messages',      path: '/messages',                           icon: MessageSquare },
-    { label: 'Notifications', path: '/notifications',                      icon: Bell },
+    { label: 'Dashboard', path: '/dashboard/president', icon: LayoutDashboard },
+    { label: 'Impact', path: '/dashboard/president?tab=impact', icon: BarChart3 },
+    { label: 'Performance', path: '/dashboard/president?tab=performance', icon: Crown },
+    { label: 'Stories', path: '/dashboard/president?tab=stories', icon: Users },
+    { label: 'Graduation', path: '/dashboard/president?tab=graduation', icon: GraduationCap },
+    { label: 'Messages', path: '/messages', icon: MessageSquare },
+    { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 
   investor: [
-    { label: 'Dashboard',       path: '/dashboard/investor',               icon: LayoutDashboard },
+    { label: 'Dashboard', path: '/dashboard/investor', icon: LayoutDashboard },
     { type: 'divider', label: 'Startups' },
-    { label: 'Browse Startups', path: '/dashboard/investor?tab=browse',    icon: Building2 },
-    { label: 'My Interests',    path: '/dashboard/investor?tab=interests', icon: Handshake },
+    { label: 'Browse Startups', path: '/dashboard/investor?tab=browse', icon: Building2 },
+    { label: 'My Interests', path: '/dashboard/investor?tab=interests', icon: Handshake },
     { type: 'divider', label: 'Account' },
-    { label: 'Company Profile', path: '/dashboard/investor?tab=profile',   icon: UserCircle },
-    { label: 'Notifications',   path: '/notifications',                    icon: Bell },
+    { label: 'Company Profile', path: '/dashboard/investor?tab=profile', icon: UserCircle },
+    { label: 'Notifications', path: '/notifications', icon: Bell },
   ],
 };
 
@@ -151,27 +134,33 @@ const roleLabels: Record<string, string> = {
 };
 
 const roleColors: Record<string, string> = {
-  innovator:   'bg-blue-100 text-blue-700',
-  mentor:      'bg-amber-100 text-amber-700',
+  innovator: 'bg-blue-100 text-blue-700',
+  mentor: 'bg-amber-100 text-amber-700',
   coordinator: 'bg-primary/10 text-primary',
-  advisor:     'bg-purple-100 text-purple-700',
-  uil:         'bg-orange-100 text-orange-700',
-  vp:          'bg-red-100 text-red-700',
-  president:   'bg-indigo-100 text-indigo-700',
-  investor:    'bg-teal-100 text-teal-700',
+  advisor: 'bg-purple-100 text-purple-700',
+  uil: 'bg-orange-100 text-orange-700',
+  vp: 'bg-red-100 text-red-700',
+  president: 'bg-indigo-100 text-indigo-700',
+  investor: 'bg-teal-100 text-teal-700',
 };
 
 const INCUBATION_ONLY_LABELS = new Set(['Incubation', 'Advisors']);
-const PROTOTYPE_ONLY_LABELS  = new Set(['Resources']);
-const NOTIFICATIONS_PATH     = '/notifications';
-const MESSAGES_PATH          = '/messages';
+const PROTOTYPE_ONLY_LABELS = new Set(['Resources']);
+const NOTIFICATIONS_PATH = '/notifications';
+const MESSAGES_PATH = '/messages';
 
 // Returns true if a link's path matches the current location
 function isLinkActive(link: LinkItem, pathname: string, search: string): boolean {
   const [linkPath, linkSearch] = link.path.split('?');
+  const currentTab = new URLSearchParams(search.replace(/^\?/, '')).get('tab');
+
+  // Section links (coordinator): active when the current tab is in the related set
+  if (link.relatedTabs && pathname === linkPath) {
+    return link.relatedTabs.includes(currentTab ?? '');
+  }
+
   if (linkSearch) {
-    const linkTab    = new URLSearchParams(linkSearch).get('tab');
-    const currentTab = new URLSearchParams(search.replace(/^\?/, '')).get('tab');
+    const linkTab = new URLSearchParams(linkSearch).get('tab');
     if (linkTab === 'startups') return pathname === linkPath && currentTab === 'startups';
     return pathname === linkPath && search === `?${linkSearch}`;
   }
@@ -183,22 +172,24 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
   const location = useLocation();
   const { unreadCount } = useNotifications();
   const { unreadMessageCount } = useSocket();
-  const [collapsed, setCollapsed]     = useState(false);
-  const [openGroups, setOpenGroups]   = useState<Set<string>>(new Set());
-  const [innovatorStage, setInnovatorStage]   = useState<number | null>(null);
-  const [applyNavStatus, setApplyNavStatus]   = useState<string | null>(null);
-  const [mentorBadges, setMentorBadges]       = useState<Record<string, number>>({});
+  const [collapsed, setCollapsed] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+  const [innovatorStage, setInnovatorStage] = useState<number | null>(null);
+  const [applyNavStatus, setApplyNavStatus] = useState<string | null>(null);
+  const [mentorBadges, setMentorBadges] = useState<Record<string, number>>({});
 
   // Auto-open the group that contains the currently active route
   useEffect(() => {
     const items = roleNavItems[user?.role ?? ''] ?? [];
+    const toOpen: string[] = [];
     for (const item of items) {
       if (item.type === 'group') {
         const hasActive = item.children.some(c => isLinkActive(c, location.pathname, location.search));
-        if (hasActive) {
-          setOpenGroups(prev => new Set([...prev, item.label]));
-        }
+        if (hasActive) toOpen.push(item.label);
       }
+    }
+    if (toOpen.length > 0) {
+      queueMicrotask(() => setOpenGroups(prev => new Set([...prev, ...toOpen])));
     }
   }, [location.pathname, location.search, user?.role]);
 
@@ -221,7 +212,7 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
       }
       setMentorBadges(badges);
     })();
-  }, [user?.id]);
+  }, [user]);
 
   useEffect(() => {
     if (!user || user.role !== 'innovator') return;
@@ -233,15 +224,15 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
 
         const revision = apps.find(a => a.status === 'revision_requested');
         const blocking = apps.find(a => ['submitted', 'under_review', 'approved'].includes(a.status));
-        const draft    = apps.find(a => a.status === 'draft');
+        const draft = apps.find(a => a.status === 'draft');
         setApplyNavStatus(
           revision ? 'revision_requested' :
-          blocking ? blocking.status :
-          draft    ? 'draft' : null
+            blocking ? blocking.status :
+              draft ? 'draft' : null
         );
       })
       .catch(() => { setInnovatorStage(0); setApplyNavStatus(null); });
-  }, [user?.id]);
+  }, [user]);
 
   if (!user) return null;
 
@@ -250,13 +241,13 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
   const navItems: NavItem[] = (
     user.role === 'innovator'
       ? allNavItems.filter(item => {
-          if (item.type === 'divider') return true;
-          if (INCUBATION_ONLY_LABELS.has(item.label)) return innovatorStage != null && innovatorStage >= 4;
-          if (PROTOTYPE_ONLY_LABELS.has(item.label))  return innovatorStage != null && innovatorStage >= 2;
-          if (item.label === 'Apply' &&
-              ['submitted', 'under_review', 'approved'].includes(applyNavStatus ?? '')) return false;
-          return true;
-        })
+        if (item.type === 'divider') return true;
+        if (INCUBATION_ONLY_LABELS.has(item.label)) return innovatorStage != null && innovatorStage >= 4;
+        if (PROTOTYPE_ONLY_LABELS.has(item.label)) return innovatorStage != null && innovatorStage >= 2;
+        if (item.label === 'Apply' &&
+          ['submitted', 'under_review', 'approved'].includes(applyNavStatus ?? '')) return false;
+        return true;
+      })
       : allNavItems
   ).map(item => {
     if (item.type === 'divider' || item.type === 'group') return item;
@@ -268,20 +259,20 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
   const toggleGroup = (label: string) => {
     setOpenGroups(prev => {
       const next = new Set(prev);
-      next.has(label) ? next.delete(label) : next.add(label);
+      if (next.has(label)) { next.delete(label); } else { next.add(label); }
       return next;
     });
   };
 
   // Renders a single link row (shared by flat links and group children)
   const renderLink = (item: LinkItem, indent = false) => {
-    const active      = isLinkActive(item, location.pathname, location.search);
-    const notifBadge  = item.path === NOTIFICATIONS_PATH ? unreadCount : 0;
-    const msgBadge    = item.path === MESSAGES_PATH ? unreadMessageCount : 0;
+    const active = isLinkActive(item, location.pathname, location.search);
+    const notifBadge = item.path === NOTIFICATIONS_PATH ? unreadCount : 0;
+    const msgBadge = item.path === MESSAGES_PATH ? unreadMessageCount : 0;
     const mentorBadge = user.role === 'mentor' ? (mentorBadges[item.label] ?? 0) : 0;
-    const badgeCount  = item.path === NOTIFICATIONS_PATH ? notifBadge
-                      : item.path === MESSAGES_PATH      ? msgBadge
-                      : mentorBadge;
+    const badgeCount = item.path === NOTIFICATIONS_PATH ? notifBadge
+      : item.path === MESSAGES_PATH ? msgBadge
+        : mentorBadge;
 
     const linkClass = cn(
       'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 w-full',
@@ -362,8 +353,8 @@ export function Sidebar({ mobileOpen, onMobileClose }: { mobileOpen: boolean; on
 
           // ── Collapsible group ──────────────────────────────────────────────
           if (item.type === 'group') {
-            const isOpen     = openGroups.has(item.label);
-            const hasActive  = item.children.some(c => isLinkActive(c, location.pathname, location.search));
+            const isOpen = openGroups.has(item.label);
+            const hasActive = item.children.some(c => isLinkActive(c, location.pathname, location.search));
 
             // Collapsed sidebar: render children as flat icon links
             if (collapsed) {

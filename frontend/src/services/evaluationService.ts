@@ -325,3 +325,89 @@ export const listCycles = (phase?: string): Promise<{ data: EvaluationCycle[] }>
 
 export const getCycleEligibility = (cycleId: string): Promise<{ data: CycleEligibilityResponse }> =>
   api.get(`/evaluation/cycles/${cycleId}/eligibility`).then(r => r.data);
+
+// ── Application-stage evaluation (pre-approval) ───────────────────────────────
+
+export interface ApplicationCriterion {
+  name: string;
+  max_score: number;
+}
+
+export interface ApplicationEvaluationScore {
+  criterion: string;
+  score: number;
+  max_score: number;
+}
+
+export interface ApplicationEvaluation {
+  id: string;
+  application_id: string;
+  mentor_id: string;
+  mentor_name: string;
+  assigned_area: string;
+  scores: ApplicationEvaluationScore[];
+  total_score: number;
+  general_comment: string | null;
+  submitted_at: string;
+}
+
+export interface ApplicationEvaluationsResponse {
+  data: ApplicationEvaluation[];
+  aggregate: {
+    total_evaluations: number;
+    total_assigned: number;
+    average_score: string | null;
+  };
+}
+
+export const getApplicationEvaluationCriteria = (): Promise<{ data: ApplicationCriterion[] }> =>
+  api.get('/evaluation/criteria').then(r => r.data);
+
+export const submitApplicationEvaluation = (
+  applicationId: string,
+  payload: { scores: Record<string, number>; general_comment?: string }
+): Promise<{ success: boolean; message: string; data: { application_id: string; total_score: number; evaluations_in: number; evaluations_needed: number } }> =>
+  api.post(`/evaluation/applications/${applicationId}/evaluate`, payload).then(r => r.data);
+
+export const getApplicationEvaluations = (
+  applicationId: string
+): Promise<ApplicationEvaluationsResponse> =>
+  api.get(`/evaluation/applications/${applicationId}/evaluations`).then(r => r.data);
+
+export const getMyAssignedApplications = (): Promise<{ data: any[] }> =>
+  api.get('/evaluation/my-assigned-applications').then(r => r.data);
+
+// ── Coordinator: evaluation score overview + journey mentor assignment ─────────
+
+export interface EvaluatorScore {
+  mentor_id: string;
+  mentor_name: string;
+  total_score: number;
+  submitted_at: string;
+}
+
+export interface AppScoreRow {
+  application_id: string;
+  project_title: string;
+  applicant_name: string;
+  department: string;
+  status: string;
+  created_at: string;
+  passing_mark: number;
+  startup_id: string | null;
+  journey_mentor_id: string | null;
+  journey_mentor_name: string | null;
+  evaluations: EvaluatorScore[];
+  total_assigned: number;
+  total_evaluated: number;
+  average_score: string | null;
+}
+
+export const getApplicationScoreOverview = (): Promise<{ data: AppScoreRow[] }> =>
+  api.get('/evaluation/coordinator/application-scores').then(r => r.data);
+
+export const assignJourneyMentor = (
+  applicationId: string,
+  mentorId: string
+): Promise<{ success: boolean; message: string; data: { startup_id: string; mentor_id: string; mentor_name: string } }> =>
+  api.post(`/evaluation/applications/${applicationId}/assign-journey-mentor`, { mentor_id: mentorId }).then(r => r.data);
