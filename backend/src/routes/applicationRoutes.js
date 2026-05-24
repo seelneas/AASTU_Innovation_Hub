@@ -18,9 +18,6 @@ router.get('/dashboard-stats', applicationController.getDashboardStats);
 // Window status (all authenticated users)
 router.get('/window-status', applicationController.getWindowStatus);
 
-// Pending revision (innovator — must be before /:id)
-router.get('/pending-revision', applicationController.getPendingRevision);
-
 // Innovator routes
 router.post('/', handleUploadErrors, applicationController.submitApplication);
 router.get('/my', applicationController.getMyApplications);
@@ -38,11 +35,9 @@ router.get('/:id/download/:fileType', applicationController.downloadApplicationF
 router.put('/:id/draft', handleUploadErrors, applicationController.updateDraft);
 router.delete('/:id/draft', applicationController.deleteDraft);
 
-// Innovator resubmit (after mentor requests revision)
-router.post('/:id/resubmit', roleGuard(['STU']), applicationController.resubmitApplication);
-
-// Staff routes (Mentor + Coordinator + Advisor + UIL + VP + President)
+// Staff routes (Coordinator + Advisor + UIL + VP + President)
+// Note: Mentors evaluate via POST /evaluation/applications/:id/evaluate — not via status patch
 router.get('/', roleGuard(['MTR', 'CRD', 'ADV', 'UIL', 'VP', 'PRES']), applicationController.getAllApplications);
-router.patch('/:id/status', roleGuard(['MTR', 'CRD', 'ADV', 'UIL', 'VP', 'PRES']), applicationController.updateApplicationStatus);
+router.patch('/:id/status', roleGuard(['CRD', 'ADV', 'UIL', 'VP', 'PRES']), applicationController.updateApplicationStatus);
 
 module.exports = router;

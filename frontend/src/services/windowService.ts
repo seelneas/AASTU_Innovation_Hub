@@ -85,6 +85,8 @@ export interface ApplicationWindow {
   open_date: string;
   close_date: string | null;
   max_projects: number | null;
+  passing_mark: number;
+  num_evaluators: number;
   is_active: boolean;
   created_by: string;
   created_by_name: string | null;
@@ -100,16 +102,13 @@ export interface MentorAssignment {
   project_title: string;
   applicant_name: string;
   department: string;
+  application_area: string | null;
   application_status: string;
-  resubmission_count: number;
   submitted_at: string;
-  assignment_id: string | null;
-  mentor_id: string | null;
-  mentor_name: string | null;
-  mentor_email: string | null;
-  mentor_department: string | null;
-  mentor_load: number;
-  assigned_at: string | null;
+  mentor_count: number;
+  mentor_ids: string[] | null;
+  mentor_names: string[] | null;
+  mentor_areas: string[] | null;
 }
 
 export interface MentorOption {
@@ -124,6 +123,8 @@ export interface CreateWindowPayload {
   open_date: string;
   close_date?: string;
   max_projects?: number;
+  passing_mark: number;
+  num_evaluators: number;
 }
 
 export interface WindowStatus {

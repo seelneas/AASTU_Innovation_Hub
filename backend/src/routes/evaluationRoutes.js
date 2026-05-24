@@ -44,4 +44,23 @@ router.get('/my-assessments', roleGuard(['STU']), ctrl.getMyAssessmentDetail);
 // Innovator: all submitted progress reports (used to derive early-access unlocking)
 router.get('/my-progress-reports', roleGuard(['STU']), ctrl.getMyProgressReports);
 
+// ─── Application-stage evaluation (pre-approval) ──────────────────────────────
+// Fixed criteria definition (public to authenticated users)
+router.get('/criteria', ctrl.getApplicationEvaluationCriteria);
+
+// Mentor: see applications assigned to them for evaluation
+router.get('/my-assigned-applications', roleGuard(['MTR']), ctrl.getMyAssignedApplications);
+
+// Mentor: submit evaluation for a specific application
+router.post('/applications/:applicationId/evaluate', roleGuard(['MTR']), ctrl.submitApplicationEvaluation);
+
+// Mentor + Coordinator+: read evaluations for an application
+router.get('/applications/:applicationId/evaluations', roleGuard(['MTR', 'CRD', 'ADV', 'UIL', 'VP', 'PRES']), ctrl.getApplicationEvaluations);
+
+// Coordinator: all applications with evaluator scores and pass/fail status
+router.get('/coordinator/application-scores', roleGuard(['CRD', 'ADV', 'UIL', 'VP', 'PRES']), ctrl.getApplicationScoreOverview);
+
+// Coordinator: assign one evaluating mentor as journey mentor for an approved startup
+router.post('/applications/:applicationId/assign-journey-mentor', roleGuard(['CRD']), ctrl.assignJourneyMentor);
+
 module.exports = router;

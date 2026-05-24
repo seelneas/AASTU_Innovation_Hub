@@ -867,25 +867,39 @@ exports.updateFormConfig = async (req, res) => {
 
 /**
  * POST /api/v1/coordinator/application-window
- * Body: { open_date, close_date?, max_projects? }
+ * Body: { open_date, close_date?, max_projects?, passing_mark?, num_evaluators? }
+ * passing_mark   : minimum average score (0–100) for auto-approval. Defaults to 50.
+ * num_evaluators : how many mentors to assign per application when it has a single
+ *                  application area. For multiple areas the system always assigns 1
+ *                  least-loaded mentor per area. Integer 1–10, defaults to 3.
  */
 exports.createApplicationWindow = async (req, res) => {
   try {
-    const { open_date, close_date, max_projects } = req.body;
+    const { open_date, close_date, max_projects, passing_mark, num_evaluators } = req.body;
     const coordinatorId = req.user.id;
 
     if (!open_date) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'open_date is required.' } });
     }
 
+    const mark = passing_mark !== undefined ? parseFloat(passing_mark) : 50;
+    if (isNaN(mark) || mark < 0 || mark > 100) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'passing_mark must be between 0 and 100.' } });
+    }
+
+    const evaluators = num_evaluators !== undefined ? parseInt(num_evaluators, 10) : 3;
+    if (isNaN(evaluators) || evaluators < 1 || evaluators > 10) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'num_evaluators must be an integer between 1 and 10.' } });
+    }
+
     // Deactivate any currently active window
     await db.query(`UPDATE application_windows SET is_active = FALSE WHERE is_active = TRUE`);
 
     const result = await db.query(
-      `INSERT INTO application_windows (open_date, close_date, max_projects, is_active, created_by)
-       VALUES ($1, $2, $3, TRUE, $4)
+      `INSERT INTO application_windows (open_date, close_date, max_projects, passing_mark, num_evaluators, is_active, created_by)
+       VALUES ($1, $2, $3, $4, $5, TRUE, $6)
        RETURNING *`,
-      [open_date, close_date || null, max_projects || null, coordinatorId]
+      [open_date, close_date || null, max_projects || null, mark, evaluators, coordinatorId]
     );
 
     res.status(201).json({ success: true, data: result.rows[0] });
@@ -965,21 +979,18 @@ exports.getMentorAssignments = async (req, res) => {
         a.project_title,
         a.full_name AS applicant_name,
         a.department,
+        a.application_area,
         a.status AS application_status,
-        a.resubmission_count,
         a.created_at AS submitted_at,
-        ma.id AS assignment_id,
-        ma.mentor_id,
-        ma.assigned_at,
-        ma.assigned_by,
-        m.full_name AS mentor_name,
-        m.email AS mentor_email,
-        m.department AS mentor_department,
-        (SELECT COUNT(*) FROM mentor_assignments ma2 WHERE ma2.mentor_id = ma.mentor_id AND ma2.is_active = TRUE) AS mentor_load
+        COUNT(ma.id)::int AS mentor_count,
+        array_agg(ma.mentor_id)    FILTER (WHERE ma.id IS NOT NULL) AS mentor_ids,
+        array_agg(m.full_name)     FILTER (WHERE m.id  IS NOT NULL) AS mentor_names,
+        array_agg(ma.application_area) FILTER (WHERE ma.id IS NOT NULL) AS mentor_areas
       FROM innovation_applications a
       LEFT JOIN mentor_assignments ma ON a.id = ma.application_id AND ma.is_active = TRUE
       LEFT JOIN users m ON ma.mentor_id = m.id
       WHERE a.status != 'draft'
+      GROUP BY a.id
       ORDER BY a.created_at DESC
     `);
 
@@ -1023,13 +1034,12 @@ exports.reassignMentor = async (req, res) => {
 
     const mentor = mentorCheck.rows[0];
 
-    // Upsert: one row per application (UNIQUE constraint on application_id)
+    // Insert new assignment row; if this mentor is already assigned, refresh it
     await db.query(
       `INSERT INTO mentor_assignments (application_id, mentor_id, assigned_by, is_active)
        VALUES ($1, $2, $3, TRUE)
-       ON CONFLICT (application_id)
-       DO UPDATE SET mentor_id = EXCLUDED.mentor_id,
-                     assigned_by = EXCLUDED.assigned_by,
+       ON CONFLICT (application_id, mentor_id)
+       DO UPDATE SET assigned_by = EXCLUDED.assigned_by,
                      is_active = TRUE,
                      assigned_at = NOW()`,
       [applicationId, mentor_id, coordinatorId]
