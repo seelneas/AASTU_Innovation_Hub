@@ -298,13 +298,13 @@ exports.updateMyCompany = async (req, res) => {
   }
 };
 
-// ── INV: browse startups seeking investment ───────────────────────────────────
+// ── INV: browse all incubating startups ──────────────────────────────────────
 
 exports.browseStartups = async (req, res) => {
   try {
     const { stage } = req.query;
     const params = [req.user.id];
-    let where = 'WHERE s.seeking_investment = true AND s.pipeline_stage >= 4';
+    let where = 'WHERE s.pipeline_stage >= 4';
 
     if (stage) {
       params.push(parseInt(stage));
@@ -313,9 +313,11 @@ exports.browseStartups = async (req, res) => {
 
     const result = await db.query(
       `SELECT s.id, s.name, s.department, s.pipeline_stage, s.pipeline_status,
-              s.notes AS tagline, s.founder_name,
+              s.notes AS tagline, s.founder_name, s.user_id AS founder_user_id,
+              ia.short_summary AS description, ia.application_area,
               ii.id AS interest_id, ii.status AS interest_status
        FROM startups s
+       LEFT JOIN innovation_applications ia ON ia.id = s.application_id
        LEFT JOIN investor_interests ii
          ON ii.startup_id = s.id AND ii.investor_id = $1
        ${where}
@@ -344,13 +346,13 @@ exports.expressInterest = async (req, res) => {
     }
 
     const startup = await db.query(
-      'SELECT id, name FROM startups WHERE id = $1 AND seeking_investment = true AND pipeline_stage >= 4',
+      'SELECT s.id, s.name, s.user_id AS founder_user_id FROM startups s WHERE s.id = $1 AND s.pipeline_stage >= 4',
       [startup_id]
     );
     if (startup.rows.length === 0) {
       return res.status(404).json({
         success: false,
-        error: { code: 'NOT_FOUND', message: 'Startup not found or not currently seeking investment.' }
+        error: { code: 'NOT_FOUND', message: 'Startup not found or not in incubation.' }
       });
     }
 
@@ -369,13 +371,25 @@ exports.expressInterest = async (req, res) => {
       });
     }
 
+    const s = startup.rows[0];
+    const investor = await db.query('SELECT full_name FROM users WHERE id = $1', [req.user.id]);
+    const investorName = investor.rows[0]?.full_name || 'An investor';
+
+    // Notify the innovator with a link that opens the conversation with the investor
+    await createNotificationInternal(
+      s.founder_user_id, 'info',
+      'New Investment Interest',
+      `${investorName} has expressed interest in your startup "${s.name}". Click to start a conversation.`,
+      `/messages?u=${req.user.id}`
+    ).catch(() => {});
+
     // Notify all active UIL users
     const uilUsers = await db.query(`SELECT id FROM users WHERE role = 'UIL' AND is_active = true`);
     for (const u of uilUsers.rows) {
       await createNotificationInternal(
         u.id, 'info',
         'New Investor Interest',
-        `An investor has expressed interest in ${startup.rows[0].name}.`,
+        `${investorName} has expressed interest in ${s.name}.`,
         '/dashboard/uil?tab=investor-interests'
       ).catch(() => {});
     }

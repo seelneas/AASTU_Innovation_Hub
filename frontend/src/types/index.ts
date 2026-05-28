@@ -534,6 +534,9 @@ export interface StartupForInvestor {
   pipeline_status: string;
   tagline: string | null;
   founder_name: string;
+  founder_user_id: string;
+  description: string | null;
+  application_area: string | null;
   interest_id: string | null;
   interest_status: InvestorInterestStatus | null;
 }
