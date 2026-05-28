@@ -2,12 +2,12 @@ import { useState, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Trophy, UserCheck,
-  Search, Plus, CheckCircle2,
+  Trophy, UserCheck, Users,
+  Search, Plus, CheckCircle2, XCircle,
   ChevronRight, ChevronDown, AlertCircle, Loader2, RefreshCw,
   GraduationCap, Activity, BarChart3, DollarSign, UserCog,
   X, Check, BookOpen, Calendar, Star,
-  CalendarClock,
+  CalendarClock, FileText,
   Lock, Settings2, Trash2, Save
 } from 'lucide-react';
 import { UserManagement } from '@/components/UserManagement';
@@ -25,18 +25,20 @@ import {
   type AdvisorWithStartups,
   type CoordinatorStats,
 } from '@/services/coordinatorService';
-import type { ApplicationWindow, MentorAssignment, MentorOption } from '@/types';
 import {
   getApplicationWindow, createApplicationWindow, closeApplicationWindow, extendApplicationWindow,
-  getMentorAssignments, reassignMentor, updateFormConfig,
+  getMentorAssignments, updateFormConfig,
+  type ApplicationWindow, type MentorAssignment,
   type FieldConfig, type ApplicantFormConfig,
   DEFAULT_STUDENT_FIELDS, DEFAULT_STAFF_FIELDS,
 } from '@/services/windowService';
 import {
   listRubrics, updateRubric, listPeriods, getPeriodCompliance,
   createCycle, listCycles, getCycleEligibility,
+  getApplicationScoreOverview, assignJourneyMentor,
   type EvaluationRubric, type EvaluationPeriod, type ComplianceRow,
   type EvaluationCycle, type CycleEligibilityRow, type CreateCyclePayload,
+  type AppScoreRow,
 } from '@/services/evaluationService';
 import { EvaluationPeriodForm } from '@/components/EvaluationPeriodForm';
 import { ComplianceTable } from '@/components/ComplianceTable';
@@ -47,7 +49,7 @@ import {
 } from '@/services/eventService';
 import { EventAttendancePanel } from '@/components/EventAttendancePanel';
 import { getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
-import { getAllGrants, forwardGrant } from '@/services/grantService';
+import { getAllGrants } from '@/services/grantService';
 import { toggleSeekingInvestment } from '@/services/investorService';
 import type { AwardLetter, GrantRequest } from '@/types';
 
@@ -1785,6 +1787,8 @@ function ApplicationWindowTab() {
   const [openDate, setOpenDate] = useState('');
   const [closeDate, setCloseDate] = useState('');
   const [maxProjects, setMaxProjects] = useState('');
+  const [passingMark, setPassingMark] = useState('50');
+  const [numEvaluators, setNumEvaluators] = useState('3');
   const [showExtend, setShowExtend] = useState(false);
   const [extendDate, setExtendDate] = useState('');
   const [extendError, setExtendError] = useState('');
@@ -1817,6 +1821,10 @@ function ApplicationWindowTab() {
 
   const handleCreate = async () => {
     if (!openDate) { setError('Open date is required.'); return; }
+    const mark = parseFloat(passingMark);
+    if (isNaN(mark) || mark < 0 || mark > 100) { setError('Passing mark must be between 0 and 100.'); return; }
+    const evaluators = parseInt(numEvaluators, 10);
+    if (isNaN(evaluators) || evaluators < 1 || evaluators > 10) { setError('Number of evaluators must be between 1 and 10.'); return; }
     setSaving(true);
     setError('');
     try {
@@ -1824,9 +1832,11 @@ function ApplicationWindowTab() {
         open_date: openDate,
         close_date: closeDate || undefined,
         max_projects: maxProjects ? parseInt(maxProjects) : undefined,
+        passing_mark: mark,
+        num_evaluators: evaluators,
       });
       await updateFormConfig(formConfig);
-      setOpenDate(''); setCloseDate(''); setMaxProjects('');
+      setOpenDate(''); setCloseDate(''); setMaxProjects(''); setPassingMark('50'); setNumEvaluators('3');
       setShowFormStep(false);
       await load();
     } catch {
@@ -1964,6 +1974,8 @@ function ApplicationWindowTab() {
                         <p><span className="font-medium text-foreground">Opens:</span> {new Date(win.open_date).toLocaleDateString('en-ET', { dateStyle: 'medium' })}</p>
                         <p><span className="font-medium text-foreground">Closes:</span> {win.close_date ? new Date(win.close_date).toLocaleDateString('en-ET', { dateStyle: 'medium' }) : 'No deadline set'}</p>
                         <p><span className="font-medium text-foreground">Cap:</span> {win.max_projects ?? 'No limit'}</p>
+                        <p><span className="font-medium text-foreground">Passing Mark:</span> {win.passing_mark ?? 50}/100</p>
+                        <p><span className="font-medium text-foreground">Evaluators (single area):</span> {win.num_evaluators ?? 3}</p>
                         <p><span className="font-medium text-foreground">Submissions so far:</span> {win.submission_count}</p>
                       </div>
                       {win.is_active && (
@@ -2051,9 +2063,42 @@ function ApplicationWindowTab() {
                         placeholder="Leave blank for no cap"
                         className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
                     </div>
+                    <div>
+                      <label className="text-xs font-medium text-foreground">
+                        Passing Mark <span className="text-red-500">*</span>
+                        <span className="ml-1 text-muted-foreground font-normal">(0 – 100)</span>
+                      </label>
+                      <p className="text-xs text-muted-foreground mt-0.5">Minimum average score across all evaluators required for auto-approval.</p>
+                      <input
+                        type="number" min="0" max="100" step="0.5"
+                        value={passingMark}
+                        onChange={e => setPassingMark(e.target.value)}
+                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-foreground">
+                        Evaluators per Project <span className="text-red-500">*</span>
+                        <span className="ml-1 text-muted-foreground font-normal">(1 – 10)</span>
+                      </label>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        How many mentors are assigned when a project has a <span className="font-medium">single</span> application area.
+                        For multiple areas the system assigns one least-loaded mentor per area automatically.
+                      </p>
+                      <input
+                        type="number" min="1" max="10" step="1"
+                        value={numEvaluators}
+                        onChange={e => setNumEvaluators(e.target.value)}
+                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary"
+                      />
+                    </div>
                     <button
                       onClick={() => {
                         if (!openDate) { setError('Open date is required.'); return; }
+                        const m = parseFloat(passingMark);
+                        if (isNaN(m) || m < 0 || m > 100) { setError('Passing mark must be between 0 and 100.'); return; }
+                        const e = parseInt(numEvaluators, 10);
+                        if (isNaN(e) || e < 1 || e > 10) { setError('Number of evaluators must be between 1 and 10.'); return; }
                         setError('');
                         setShowFormStep(true);
                       }}
@@ -2075,16 +2120,20 @@ function ApplicationWindowTab() {
   );
 }
 
+const STATUS_COLORS: Record<string, string> = {
+  submitted:    'bg-blue-100 text-blue-700',
+  under_review: 'bg-purple-100 text-purple-700',
+  approved:     'bg-green-100 text-green-700',
+  rejected:     'bg-red-100 text-red-700',
+};
+
 // ── Mentor Assignments Tab ────────────────────────────────────────────────────
 
 function MentorAssignmentsTab() {
   const [assignments, setAssignments] = useState<MentorAssignment[]>([]);
-  const [mentors, setMentors] = useState<MentorOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [reassigning, setReassigning] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -2092,7 +2141,6 @@ function MentorAssignmentsTab() {
     try {
       const res = await getMentorAssignments();
       setAssignments(res.data);
-      setMentors(res.mentors);
     } catch {
       setError('Failed to load mentor assignments.');
     } finally {
@@ -2102,40 +2150,27 @@ function MentorAssignmentsTab() {
 
   useEffect(() => { load(); }, [load]);
 
-  const handleReassign = async (applicationId: string, mentorId: string) => {
-    setReassigning(applicationId);
-    try {
-      await reassignMentor(applicationId, mentorId);
-      setPickerOpen(null);
-      await load();
-    } catch {
-      setError('Failed to reassign mentor.');
-    } finally {
-      setReassigning(null);
-    }
+  const parseApplicationAreas = (v: string | null | undefined): string[] => {
+    if (!v) return [];
+    const s = String(v).trim();
+    if (s.startsWith('[')) { try { const p = JSON.parse(s); if (Array.isArray(p)) return p; } catch { /* not valid JSON */ } }
+    return [s];
   };
 
   const filtered = assignments.filter(a => {
     const q = search.toLowerCase();
+    const mentorStr = (a.mentor_names ?? []).join(' ').toLowerCase();
     return a.project_title.toLowerCase().includes(q) ||
       a.applicant_name.toLowerCase().includes(q) ||
-      (a.mentor_name ?? '').toLowerCase().includes(q);
+      mentorStr.includes(q);
   });
-
-  const STATUS_COLORS: Record<string, string> = {
-    submitted: 'bg-blue-100 text-blue-700',
-    under_review: 'bg-purple-100 text-purple-700',
-    approved: 'bg-green-100 text-green-700',
-    rejected: 'bg-red-100 text-red-700',
-    revision_requested: 'bg-amber-100 text-amber-700',
-  };
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
       <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
         <div>
           <h2 className="text-base font-semibold text-foreground">Mentor Assignments</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">Applications are auto-routed by department. Override any assignment here.</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Evaluators are auto-routed by application area when a project is submitted.</p>
         </div>
         <div className="relative w-full sm:w-64">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -2152,87 +2187,308 @@ function MentorAssignmentsTab() {
             <table className="w-full">
               <thead className="bg-secondary border-b border-border">
                 <tr>
-                  {['Project', 'Applicant', 'Dept', 'Status', 'Resubmissions', 'Assigned Mentor', 'Mentor Load', 'Action'].map(h => (
+                  {['Project', 'Application Areas', 'Applicant', 'Status', 'Assigned Evaluators'].map(h => (
                     <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {filtered.length === 0 ? (
-                  <tr><td colSpan={8} className="text-center py-10 text-sm text-muted-foreground">No applications found.</td></tr>
-                ) : filtered.map(a => (
-                  <tr key={a.application_id} className="hover:bg-secondary/50 transition-colors">
-                    <td className="px-4 py-3">
-                      <p className="text-sm font-medium text-foreground truncate max-w-[180px]">{a.project_title}</p>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">{a.applicant_name}</td>
-                    <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{a.department || '—'}</td>
-                    <td className="px-4 py-3">
-                      <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium capitalize', STATUS_COLORS[a.application_status] ?? 'bg-gray-100 text-gray-700')}>
-                        {a.application_status.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      {a.resubmission_count > 0 ? (
-                        <span className={cn('text-xs font-semibold px-2 py-0.5 rounded-full',
-                          a.resubmission_count >= 2 ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
-                        )}>
-                          {a.resubmission_count}/2
-                        </span>
-                      ) : <span className="text-xs text-muted-foreground">—</span>}
-                    </td>
-                    <td className="px-4 py-3">
-                      {a.mentor_name ? (
-                        <div>
-                          <p className="text-sm font-medium text-foreground">{a.mentor_name}</p>
-                          <p className="text-[11px] text-muted-foreground">{a.mentor_department || a.mentor_email}</p>
+                  <tr><td colSpan={5} className="text-center py-10 text-sm text-muted-foreground">No applications found.</td></tr>
+                ) : filtered.map(a => {
+                  const areas = parseApplicationAreas(a.application_area);
+                  const mentorNames = a.mentor_names ?? [];
+                  return (
+                    <tr key={a.application_id} className="hover:bg-secondary/50 transition-colors">
+                      <td className="px-4 py-3">
+                        <p className="text-sm font-medium text-foreground truncate max-w-[180px]">{a.project_title}</p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {areas.length > 0 ? areas.map(ar => (
+                            <span key={ar} className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">{ar}</span>
+                          )) : <span className="text-xs text-muted-foreground">—</span>}
                         </div>
-                      ) : (
-                        <span className="text-xs text-amber-600 font-medium flex items-center gap-1">
-                          <AlertCircle className="w-3 h-3" /> Unassigned
+                      </td>
+                      <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">{a.applicant_name}</td>
+                      <td className="px-4 py-3">
+                        <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium capitalize', STATUS_COLORS[a.application_status] ?? 'bg-gray-100 text-gray-700')}>
+                          {a.application_status.replace('_', ' ')}
                         </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-center text-sm text-muted-foreground">
-                      {a.mentor_id ? a.mentor_load : '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="relative">
-                        <button
-                          onClick={() => setPickerOpen(pickerOpen === a.application_id ? null : a.application_id)}
-                          className="text-xs px-3 py-1.5 border border-border rounded-lg hover:bg-secondary transition-colors"
-                        >
-                          {a.mentor_name ? 'Reassign' : 'Assign'}
-                        </button>
-                        {pickerOpen === a.application_id && (
-                          <div className="absolute right-0 top-8 z-20 w-64 bg-card border border-border rounded-xl shadow-lg p-2 space-y-1">
-                            <p className="text-[11px] text-muted-foreground px-2 pb-1 font-medium">Select mentor (sorted by load)</p>
-                            {mentors.map(m => (
-                              <button
-                                key={m.id}
-                                onClick={() => handleReassign(a.application_id, m.id)}
-                                disabled={reassigning === a.application_id}
-                                className={cn(
-                                  'w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-secondary transition-colors flex justify-between items-center',
-                                  m.id === a.mentor_id && 'bg-primary/10'
-                                )}
-                              >
-                                <div>
-                                  <p className="font-medium text-foreground">{m.full_name}</p>
-                                  <p className="text-[11px] text-muted-foreground">{m.department || m.email}</p>
-                                </div>
-                                <span className="text-[11px] text-muted-foreground shrink-0 ml-2">{m.current_load} active</span>
-                              </button>
+                      </td>
+                      <td className="px-4 py-3 min-w-[200px]">
+                        {mentorNames.length > 0 ? (
+                          <div className="space-y-1">
+                            {mentorNames.map((name, i) => (
+                              <div key={i}>
+                                <span className="text-sm text-foreground font-medium">{name}</span>
+                              </div>
                             ))}
-                            {mentors.length === 0 && (
-                              <p className="text-xs text-muted-foreground px-2 py-1">No mentors available.</p>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-amber-600 font-medium flex items-center gap-1">
+                            <AlertCircle className="w-3 h-3" /> Unassigned
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+// ── Eval Results Tab ──────────────────────────────────────────────────────────
+
+function EvalResultsTab() {
+  const [items, setItems] = useState<AppScoreRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [pickerOpen, setPickerOpen] = useState<string | null>(null);
+  const [assigning, setAssigning] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await getApplicationScoreOverview();
+      setItems(res.data);
+    } catch {
+      setError('Failed to load evaluation results.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleAssign = async (applicationId: string, mentorId: string) => {
+    setAssigning(applicationId);
+    try {
+      await assignJourneyMentor(applicationId, mentorId);
+      await load();
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+      setError(msg || 'Failed to assign journey mentor.');
+    } finally {
+      setAssigning(null);
+      setPickerOpen(null);
+    }
+  };
+
+  const filtered = items.filter(item => {
+    const q = search.toLowerCase();
+    const matchQ = !q ||
+      item.project_title.toLowerCase().includes(q) ||
+      item.applicant_name.toLowerCase().includes(q);
+    const matchS = !statusFilter || item.status === statusFilter;
+    return matchQ && matchS;
+  });
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+      <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
+        <div>
+          <h2 className="text-base font-semibold text-foreground">Evaluation Results</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            View mentor scores per application and assign journey mentors to approved projects.
+          </p>
+        </div>
+        <button onClick={load} className="flex items-center gap-1.5 text-xs px-3 py-2 border border-border rounded-lg hover:bg-secondary transition">
+          <RefreshCw className="w-3.5 h-3.5" /> Refresh
+        </button>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <input
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Search by project or applicant…"
+            className="w-full pl-10 pr-4 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={e => setStatusFilter(e.target.value)}
+          className="px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary"
+        >
+          <option value="">All Statuses</option>
+          <option value="submitted">Submitted</option>
+          <option value="under_review">Under Review</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+        </select>
+      </div>
+
+      {error && <ErrorBanner message={error} onRetry={load} />}
+
+      {loading ? <LoadingSpinner /> : (
+        <div className="bg-card border border-border rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-secondary border-b border-border text-[11px] font-semibold text-muted-foreground uppercase">
+                <tr>
+                  <th className="px-4 py-3 whitespace-nowrap">Project</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Applicant</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Status</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Evaluators & Scores</th>
+                  <th className="px-4 py-3 text-center whitespace-nowrap">Avg Score</th>
+                  <th className="px-4 py-3 text-center whitespace-nowrap">Result</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Journey Mentor</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="text-center py-12 text-sm text-muted-foreground">
+                      No applications found.
+                    </td>
+                  </tr>
+                ) : filtered.map(item => {
+                  const avg = item.average_score !== null ? parseFloat(item.average_score) : null;
+                  const allIn = item.total_evaluated > 0 && item.total_evaluated >= item.total_assigned;
+                  const passed = allIn && avg !== null && avg >= item.passing_mark;
+                  const failed = allIn && avg !== null && avg < item.passing_mark;
+                  const canAssign = item.status === 'approved' && !item.journey_mentor_id && item.evaluations.length > 0;
+
+                  return (
+                    <tr key={item.application_id} className="hover:bg-secondary/40 transition-colors align-top">
+                      <td className="px-4 py-3">
+                        <p className="text-sm font-medium text-foreground max-w-[180px] truncate">{item.project_title}</p>
+                        <p className="text-[10px] text-muted-foreground">{item.department}</p>
+                      </td>
+
+                      <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">{item.applicant_name}</td>
+
+                      <td className="px-4 py-3">
+                        <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium capitalize', STATUS_COLORS[item.status] ?? 'bg-gray-100 text-gray-700')}>
+                          {item.status.replace('_', ' ')}
+                        </span>
+                      </td>
+
+                      <td className="px-4 py-3 min-w-[220px]">
+                        {item.evaluations.length === 0 ? (
+                          <span className="text-xs text-muted-foreground italic">
+                            {item.total_assigned === 0 ? 'No evaluators assigned' : `0 / ${item.total_assigned} submitted`}
+                          </span>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {item.evaluations.map(ev => (
+                              <div key={ev.mentor_id} className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg bg-muted/40 border border-border/50">
+                                <span className="text-xs text-foreground font-medium truncate">{ev.mentor_name}</span>
+                                <span className={cn(
+                                  'text-[11px] px-2 py-0.5 rounded-md font-bold shrink-0 tabular-nums',
+                                  ev.total_score >= item.passing_mark ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                                )}>
+                                  {ev.total_score}/100
+                                </span>
+                              </div>
+                            ))}
+                            {item.total_assigned > item.total_evaluated && (
+                              <p className="text-[10px] text-amber-600 font-medium px-1">
+                                {item.total_assigned - item.total_evaluated} pending
+                              </p>
                             )}
                           </div>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+
+                      <td className="px-4 py-3 text-center">
+                        {avg !== null ? (
+                          <span className={cn(
+                            'text-sm font-black',
+                            passed ? 'text-green-600' : failed ? 'text-red-600' : 'text-foreground'
+                          )}>
+                            {avg.toFixed(1)}
+                            <span className="text-[10px] font-normal text-muted-foreground">/100</span>
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3 text-center">
+                        {!allIn ? (
+                          <span className="text-xs text-muted-foreground italic">Pending</span>
+                        ) : passed ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-green-700 bg-green-100 px-2 py-0.5 rounded-full">
+                            <CheckCircle2 className="w-3 h-3" /> Passed
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 bg-red-100 px-2 py-0.5 rounded-full">
+                            <XCircle className="w-3 h-3" /> Failed
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3">
+                        {item.journey_mentor_name ? (
+                          <div className="flex items-center gap-1.5">
+                            <UserCheck className="w-3.5 h-3.5 text-green-600 shrink-0" />
+                            <span className="text-sm text-foreground font-medium">{item.journey_mentor_name}</span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground italic">Not assigned</span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3">
+                        {canAssign ? (
+                          <div className="relative">
+                            <button
+                              onClick={() => setPickerOpen(pickerOpen === item.application_id ? null : item.application_id)}
+                              className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition font-medium whitespace-nowrap"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" /> Assign Mentor
+                            </button>
+
+                            {pickerOpen === item.application_id && (
+                              <div className="absolute right-0 top-9 z-30 w-64 bg-card border border-border rounded-xl shadow-xl p-2 space-y-1">
+                                <div className="flex items-center justify-between px-2 pb-1">
+                                  <p className="text-[11px] text-muted-foreground font-medium">Choose from evaluating mentors</p>
+                                  <button onClick={() => setPickerOpen(null)}>
+                                    <X className="w-3.5 h-3.5 text-muted-foreground hover:text-foreground" />
+                                  </button>
+                                </div>
+                                {item.evaluations.map(ev => (
+                                  <button
+                                    key={ev.mentor_id}
+                                    onClick={() => handleAssign(item.application_id, ev.mentor_id)}
+                                    disabled={assigning === item.application_id}
+                                    className="w-full text-left px-3 py-2 rounded-lg text-sm hover:bg-secondary transition-colors flex items-center justify-between gap-2 disabled:opacity-50"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="font-medium text-foreground truncate">{ev.mentor_name}</p>
+                                      <p className="text-[10px] text-muted-foreground">Score: {ev.total_score}/100</p>
+                                    </div>
+                                    {assigning === item.application_id
+                                      ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                                      : <Check className="w-3.5 h-3.5 text-primary shrink-0 opacity-0 group-hover:opacity-100" />
+                                    }
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : item.journey_mentor_id ? (
+                          <span className="text-[10px] text-green-600 font-medium">Assigned</span>
+                        ) : (
+                          <span className="text-[10px] text-muted-foreground">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -2417,8 +2673,9 @@ function EventsTab() {
       setCreating(false);
       setForm({ phase: 'prototyping', event_type: 'training' });
       load();
-    } catch (err: any) {
-      setError(err?.response?.data?.error?.message || 'Failed to create event.');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+      setError(msg || 'Failed to create event.');
     } finally {
       setSaving(false);
     }
@@ -3360,30 +3617,14 @@ const grantStatusLabels: Record<string, { label: string; cls: string }> = {
 function GrantsTab() {
   const [grants, setGrants] = useState<GrantRequest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [forwarding, setForwarding] = useState<string | null>(null);
   const [error, setError] = useState('');
 
-  const load = () => {
-    setLoading(true);
+  useEffect(() => {
     getAllGrants()
       .then(setGrants)
       .catch(() => setError('Failed to load grant requests.'))
       .finally(() => setLoading(false));
-  };
-
-  useEffect(() => { load(); }, []);
-
-  const handleForward = async (id: string) => {
-    setForwarding(id);
-    try {
-      await forwardGrant(id);
-      load();
-    } catch {
-      setError('Failed to forward grant request.');
-    } finally {
-      setForwarding(null);
-    }
-  };
+  }, []);
 
   const fmt = (n: number) => Number(n).toLocaleString();
 
@@ -3412,14 +3653,11 @@ function GrantsTab() {
                 <th className="px-4 py-3 text-left font-semibold text-foreground">Purpose</th>
                 <th className="px-4 py-3 text-left font-semibold text-foreground">Status</th>
                 <th className="px-4 py-3 text-left font-semibold text-foreground">Submitted</th>
-                <th className="px-4 py-3 text-left font-semibold text-foreground">Action</th>
               </tr>
             </thead>
             <tbody>
               {grants.map(g => {
                 const cfg = grantStatusLabels[g.status] ?? grantStatusLabels.pending;
-                const isPending = g.status === 'pending';
-                const target = Number(g.amount) <= 100000 ? 'UIL' : 'VP';
                 return (
                   <tr key={g.id} className="border-b border-border last:border-0 hover:bg-muted/20 transition-colors">
                     <td className="px-4 py-3 font-medium text-foreground">{g.startup_name || '—'}</td>
@@ -3430,19 +3668,6 @@ function GrantsTab() {
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
                       {new Date(g.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                    </td>
-                    <td className="px-4 py-3">
-                      {isPending ? (
-                        <button
-                          onClick={() => handleForward(g.id)}
-                          disabled={forwarding === g.id}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-xs font-semibold hover:opacity-90 disabled:opacity-50 transition">
-                          {forwarding === g.id ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                          Forward to {target}
-                        </button>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
                     </td>
                   </tr>
                 );
@@ -3481,7 +3706,6 @@ function AwardLettersTab() {
     };
     if (items.length > 0) fetchAll();
     return () => { Object.values(urls).forEach(u => URL.revokeObjectURL(u)); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
 
   return (
@@ -3536,6 +3760,72 @@ function AwardLettersTab() {
   );
 }
 
+// ── Section sub-tab navigation (shown inside the page, not the sidebar) ───────
+
+const COORDINATOR_SECTIONS = [
+  {
+    tabs: ['pipeline', 'window', 'assignments'],
+    items: [
+      { tab: 'pipeline',     label: 'All Projects',        icon: BarChart3 },
+      { tab: 'window',       label: 'Application Window',  icon: CalendarClock },
+      { tab: 'assignments',  label: 'Mentor Assignments',  icon: UserCog },
+    ],
+  },
+  {
+    tabs: ['eval-results', 'evaluations', 'rubrics'],
+    items: [
+      { tab: 'eval-results', label: 'Application Scores',    icon: BarChart3 },
+      { tab: 'evaluations',  label: 'Prototype Assessments', icon: Star },
+      { tab: 'rubrics',      label: 'Scoring Rubrics',       icon: BookOpen },
+    ],
+  },
+  {
+    tabs: ['events', 'competitions'],
+    items: [
+      { tab: 'events',       label: 'Events',        icon: Calendar },
+      { tab: 'competitions', label: 'Competitions',  icon: Trophy },
+    ],
+  },
+  {
+    tabs: ['grants', 'award-letters'],
+    items: [
+      { tab: 'grants',        label: 'Grant Requests', icon: DollarSign },
+      { tab: 'award-letters', label: 'Award Letters',  icon: FileText },
+    ],
+  },
+  {
+    tabs: ['advisors', 'users'],
+    items: [
+      { tab: 'advisors', label: 'Advisors',      icon: UserCheck },
+      { tab: 'users',    label: 'User Accounts', icon: Users },
+    ],
+  },
+] as const;
+
+function SectionTabBar({ activeTab }: { activeTab: string }) {
+  const section = COORDINATOR_SECTIONS.find(s => (s.tabs as readonly string[]).includes(activeTab));
+  if (!section) return null;
+  return (
+    <nav className="flex flex-wrap gap-1.5 p-1 bg-secondary/30 rounded-xl border border-border">
+      {section.items.map(({ tab, label, icon: Icon }) => (
+        <Link
+          key={tab}
+          to={`?tab=${tab}`}
+          className={cn(
+            'flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition',
+            activeTab === tab
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:bg-card hover:text-foreground'
+          )}
+        >
+          <Icon className="w-4 h-4" />
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 // ── Main Dashboard ────────────────────────────────────────────────────────────
 
 export function CoordinatorDashboard() {
@@ -3552,19 +3842,21 @@ export function CoordinatorDashboard() {
 
   return (
     <div className="space-y-5">
-      {activeTab === 'overview' && <DashboardOverview stats={stats} recentActivity={recentActivity} />}
-      {activeTab === 'pipeline' && <PipelineTab />}
-      {activeTab === 'competitions' && <CompetitionsTab />}
-      {activeTab === 'advisors' && <AdvisorsTab />}
-      {activeTab === 'window' && <ApplicationWindowTab />}
-      {activeTab === 'assignments' && <MentorAssignmentsTab />}
-      {activeTab === 'evaluations' && <EvaluationsTab />}
-      {activeTab === 'rubrics' && <RubricsTab />}
-      {activeTab === 'events' && <EventsTab />}
+      <SectionTabBar activeTab={activeTab} />
 
-      {activeTab === 'grants' && <GrantsTab />}
+      {activeTab === 'overview'      && <DashboardOverview stats={stats} recentActivity={recentActivity} />}
+      {activeTab === 'pipeline'      && <PipelineTab />}
+      {activeTab === 'window'        && <ApplicationWindowTab />}
+      {activeTab === 'assignments'   && <MentorAssignmentsTab />}
+      {activeTab === 'eval-results'  && <EvalResultsTab />}
+      {activeTab === 'evaluations'   && <EvaluationsTab />}
+      {activeTab === 'rubrics'       && <RubricsTab />}
+      {activeTab === 'events'        && <EventsTab />}
+      {activeTab === 'competitions'  && <CompetitionsTab />}
+      {activeTab === 'grants'        && <GrantsTab />}
       {activeTab === 'award-letters' && <AwardLettersTab />}
-      {activeTab === 'users' && (
+      {activeTab === 'advisors'      && <AdvisorsTab />}
+      {activeTab === 'users'         && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           <UserManagement />
         </motion.div>

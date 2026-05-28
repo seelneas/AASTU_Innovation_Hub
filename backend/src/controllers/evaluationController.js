@@ -2,6 +2,21 @@ const db = require('../config/db');
 const { createNotificationInternal } = require('./notificationController');
 const { mentorWorkspaceLink } = require('../utils/mentorNotificationLinks');
 
+// Fixed evaluation criteria per AASTU form VPRT/LTT/OF/005 (total max = 100)
+const APPLICATION_EVALUATION_CRITERIA = [
+  { name: 'Project Feasibility',                                     max_score: 10 },
+  { name: 'Positive impact on the society/environment',              max_score: 10 },
+  { name: 'Directly solve community/Industry Problem',               max_score: 10 },
+  { name: 'Availability of local demand',                            max_score: 10 },
+  { name: 'Easiness of mass manufacturability',                      max_score: 10 },
+  { name: 'Potential to be a startup business enterprise',           max_score: 10 },
+  { name: 'Easiness of marketability',                               max_score:  5 },
+  { name: 'Possibility to be done from locally available material',  max_score: 10 },
+  { name: 'Project Innovativeness',                                  max_score: 10 },
+  { name: 'Consistency with University thematic area',               max_score:  5 },
+  { name: 'Time frame/Schedule less than one year',                  max_score: 10 },
+];
+
 /**
  * GET /api/v1/evaluation/rubrics
  * List all rubrics (coordinator + mentor can read)
@@ -1053,5 +1068,389 @@ exports.getCycleEligibility = async (req, res) => {
   } catch (err) {
     console.error('Get cycle eligibility error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch eligibility data.' } });
+  }
+};
+
+// ─── Application-stage Evaluation (pre-approval) ─────────────────────────────
+
+/**
+ * GET /api/v1/evaluation/criteria
+ * Returns the fixed evaluation criteria so the frontend can render the form.
+ */
+exports.getApplicationEvaluationCriteria = (_req, res) => {
+  res.json({ success: true, data: APPLICATION_EVALUATION_CRITERIA });
+};
+
+/**
+ * GET /api/v1/evaluation/my-assigned-applications
+ * Mentor: applications assigned to them that still need an evaluation submitted.
+ */
+exports.getMyAssignedApplications = async (req, res) => {
+  try {
+    const mentorId = req.user.id;
+    const result = await db.query(
+      `SELECT
+         a.id, a.project_title, a.full_name, a.department, a.application_area,
+         a.short_summary, a.status, a.created_at,
+         ma.application_area AS assigned_area,
+         ma.assigned_at,
+         ae.id AS evaluation_id,
+         ae.total_score,
+         ae.submitted_at AS evaluated_at
+       FROM innovation_applications a
+       JOIN mentor_assignments ma ON ma.application_id = a.id
+         AND ma.mentor_id = $1 AND ma.is_active = TRUE
+       LEFT JOIN application_evaluations ae
+         ON ae.application_id = a.id AND ae.mentor_id = $1
+       WHERE a.status IN ('submitted', 'under_review')
+       ORDER BY a.created_at ASC`,
+      [mentorId]
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get assigned applications error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch assigned applications.' } });
+  }
+};
+
+/**
+ * POST /api/v1/evaluation/applications/:applicationId/evaluate
+ * Mentor submits a scored evaluation for an application using the fixed criteria.
+ * Body: { scores: { "Project Feasibility": 8, ... }, general_comment?: "..." }
+ *
+ * After all assigned mentors evaluate, the system auto-approves or auto-rejects
+ * based on whether the average total score meets the window's passing_mark.
+ */
+exports.submitApplicationEvaluation = async (req, res) => {
+  try {
+    const { applicationId } = req.params;
+    const { scores, general_comment } = req.body;
+    const mentorId = req.user.id;
+
+    if (!scores || typeof scores !== 'object' || Array.isArray(scores)) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'scores must be an object keyed by criterion name.' } });
+    }
+
+    // Verify this mentor is assigned to the application
+    const assignmentCheck = await db.query(
+      `SELECT ma.id FROM mentor_assignments ma WHERE ma.application_id = $1 AND ma.mentor_id = $2 AND ma.is_active = TRUE`,
+      [applicationId, mentorId]
+    );
+    if (assignmentCheck.rows.length === 0) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You are not assigned to evaluate this application.' } });
+    }
+
+    // Verify application is in a reviewable state
+    const appRes = await db.query(
+      `SELECT a.project_title, a.user_id, a.status,
+              aw.passing_mark
+       FROM innovation_applications a
+       LEFT JOIN application_windows aw ON aw.is_active = TRUE
+       WHERE a.id = $1`,
+      [applicationId]
+    );
+    if (appRes.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Application not found.' } });
+    }
+    const app = appRes.rows[0];
+    if (!['submitted', 'under_review'].includes(app.status)) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_STATUS', message: `Application is already "${app.status}" and cannot be evaluated.` } });
+    }
+
+    // Validate and build scores array
+    const scoredCriteria = [];
+    let total = 0;
+    for (const criterion of APPLICATION_EVALUATION_CRITERIA) {
+      const raw = scores[criterion.name];
+      const value = parseFloat(raw);
+      if (raw === undefined || raw === null || isNaN(value)) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: `Missing score for criterion: "${criterion.name}"` } });
+      }
+      if (value < 0 || value > criterion.max_score) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: `Score for "${criterion.name}" must be between 0 and ${criterion.max_score}.` } });
+      }
+      scoredCriteria.push({ criterion: criterion.name, score: value, max_score: criterion.max_score });
+      total += value;
+    }
+    const totalScore = parseFloat(total.toFixed(2));
+
+    // Insert evaluation (one per mentor per application)
+    await db.query(
+      `INSERT INTO application_evaluations (application_id, mentor_id, scores, total_score, general_comment)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (application_id, mentor_id) DO UPDATE
+         SET scores = EXCLUDED.scores, total_score = EXCLUDED.total_score,
+             general_comment = EXCLUDED.general_comment, submitted_at = NOW()`,
+      [applicationId, mentorId, JSON.stringify(scoredCriteria), totalScore, general_comment || null]
+    );
+
+    // Move application to under_review on first evaluation
+    if (app.status === 'submitted') {
+      await db.query(
+        `UPDATE innovation_applications SET status = 'under_review', updated_at = NOW() WHERE id = $1`,
+        [applicationId]
+      );
+    }
+
+    // Check if ALL assigned mentors have now submitted evaluations
+    const [assignedRes, evaluatedRes] = await Promise.all([
+      db.query(`SELECT COUNT(*)::int AS cnt FROM mentor_assignments WHERE application_id = $1 AND is_active = TRUE`, [applicationId]),
+      db.query(`SELECT COUNT(*)::int AS cnt FROM application_evaluations WHERE application_id = $1`, [applicationId]),
+    ]);
+
+    const totalAssigned  = assignedRes.rows[0].cnt;
+    const totalEvaluated = evaluatedRes.rows[0].cnt;
+
+    if (totalEvaluated >= totalAssigned) {
+      // All evaluations in — compute average and auto-decide
+      const avgRes = await db.query(
+        `SELECT ROUND(AVG(total_score)::NUMERIC, 2) AS avg_score FROM application_evaluations WHERE application_id = $1`,
+        [applicationId]
+      );
+      const avgScore   = parseFloat(avgRes.rows[0].avg_score);
+      const passingMark = app.passing_mark !== null ? parseFloat(app.passing_mark) : 50;
+      const newStatus  = avgScore >= passingMark ? 'approved' : 'rejected';
+
+      await db.query(
+        `UPDATE innovation_applications
+         SET status = $1, reviewer_notes = $2, reviewed_at = NOW(), updated_at = NOW()
+         WHERE id = $3`,
+        [
+          newStatus,
+          `Auto-${newStatus}: average evaluation score ${avgScore}/100 (passing mark: ${passingMark}/100).`,
+          applicationId,
+        ]
+      );
+
+      if (newStatus === 'approved') {
+        // Promote to prototype stage
+        const existing = await db.query(`SELECT id FROM startups WHERE application_id = $1`, [applicationId]);
+        if (existing.rows.length === 0) {
+          const appDetail = await db.query(
+            `SELECT user_id, project_title, full_name, department, email_address AS email FROM innovation_applications WHERE id = $1`,
+            [applicationId]
+          );
+          const d = appDetail.rows[0];
+          await db.query(
+            `INSERT INTO startups (user_id, application_id, name, founder_name, department, email, pipeline_stage, pipeline_status)
+             VALUES ($1, $2, $3, $4, $5, $6, 2, 'prototyping')`,
+            [d.user_id, applicationId, d.project_title, d.full_name, d.department, d.email]
+          );
+          await createNotificationInternal(
+            d.user_id, 'success',
+            'Application Approved — Advanced to Prototype Stage',
+            `Your project "${d.project_title}" has been approved with an average score of ${avgScore}/100 and moved to the Prototype stage.`,
+            '/dashboard/innovator'
+          );
+        }
+      } else {
+        const appDetail = await db.query(`SELECT user_id, project_title FROM innovation_applications WHERE id = $1`, [applicationId]);
+        const d = appDetail.rows[0];
+        await createNotificationInternal(
+          d.user_id, 'error',
+          'Application Not Approved',
+          `Your project "${d.project_title}" received an average score of ${avgScore}/100, which is below the passing mark of ${passingMark}/100.`,
+          '/dashboard/innovator'
+        );
+      }
+
+      // Notify all coordinators of the final decision
+      const coordinators = await db.query(`SELECT id FROM users WHERE role = 'CRD'`);
+      for (const coord of coordinators.rows) {
+        await createNotificationInternal(
+          coord.id,
+          newStatus === 'approved' ? 'success' : 'warning',
+          `Application ${newStatus === 'approved' ? 'Approved' : 'Rejected'} — Evaluation Complete`,
+          `"${app.project_title}" received an average score of ${avgScore}/100 (passing mark: ${passingMark}/100) and has been ${newStatus}.`,
+          '/dashboard/coordinator'
+        );
+      }
+    }
+
+    res.status(201).json({
+      success: true,
+      message: 'Evaluation submitted successfully.',
+      data: { application_id: applicationId, total_score: totalScore, evaluations_in: totalEvaluated, evaluations_needed: totalAssigned },
+    });
+  } catch (err) {
+    console.error('Submit application evaluation error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to submit evaluation.' } });
+  }
+};
+
+/**
+ * GET /api/v1/evaluation/applications/:applicationId/evaluations
+ * Returns all submitted evaluations for an application (mentor sees own; CRD+ sees all).
+ */
+exports.getApplicationEvaluations = async (req, res) => {
+  try {
+    const { applicationId } = req.params;
+    const { role, id: userId } = req.user;
+
+    const staffRoles = ['CRD', 'ADV', 'UIL', 'VP', 'PRES'];
+    let query, params;
+
+    if (staffRoles.includes(role)) {
+      query = `
+        SELECT ae.*, u.full_name AS mentor_name, ma.application_area AS assigned_area
+        FROM application_evaluations ae
+        JOIN users u ON u.id = ae.mentor_id
+        JOIN mentor_assignments ma ON ma.application_id = ae.application_id AND ma.mentor_id = ae.mentor_id
+        WHERE ae.application_id = $1
+        ORDER BY ae.submitted_at ASC`;
+      params = [applicationId];
+    } else {
+      // Mentor: only own evaluation
+      query = `
+        SELECT ae.*, u.full_name AS mentor_name, ma.application_area AS assigned_area
+        FROM application_evaluations ae
+        JOIN users u ON u.id = ae.mentor_id
+        JOIN mentor_assignments ma ON ma.application_id = ae.application_id AND ma.mentor_id = ae.mentor_id
+        WHERE ae.application_id = $1 AND ae.mentor_id = $2
+        ORDER BY ae.submitted_at ASC`;
+      params = [applicationId, userId];
+    }
+
+    const result = await db.query(query, params);
+
+    // Also return aggregate if all evaluations are in
+    const aggRes = await db.query(
+      `SELECT
+         COUNT(ae.id)::int AS total_evaluations,
+         COUNT(ma.id)::int AS total_assigned,
+         ROUND(AVG(ae.total_score)::NUMERIC, 2) AS average_score
+       FROM mentor_assignments ma
+       LEFT JOIN application_evaluations ae ON ae.application_id = ma.application_id AND ae.mentor_id = ma.mentor_id
+       WHERE ma.application_id = $1 AND ma.is_active = TRUE`,
+      [applicationId]
+    );
+
+    res.json({
+      success: true,
+      data: result.rows,
+      aggregate: aggRes.rows[0],
+    });
+  } catch (err) {
+    console.error('Get application evaluations error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch evaluations.' } });
+  }
+};
+
+/**
+ * GET /api/v1/evaluation/coordinator/application-scores
+ * Coordinator: all applications with evaluating mentors, per-mentor scores,
+ * average, pass/fail, and which journey mentor (if any) has been assigned.
+ */
+exports.getApplicationScoreOverview = async (_req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT
+         a.id                        AS application_id,
+         a.project_title,
+         a.full_name                 AS applicant_name,
+         a.department,
+         a.status,
+         a.created_at,
+         COALESCE(aw.passing_mark, 50)::numeric AS passing_mark,
+         s.id                        AS startup_id,
+         s.journey_mentor_id,
+         jm.full_name                AS journey_mentor_name,
+         COALESCE(
+           (SELECT json_agg(
+              json_build_object(
+                'mentor_id',    ae.mentor_id,
+                'mentor_name',  mu.full_name,
+                'total_score',  ae.total_score,
+                'submitted_at', ae.submitted_at
+              ) ORDER BY ae.submitted_at
+            )
+            FROM application_evaluations ae
+            JOIN users mu ON mu.id = ae.mentor_id
+            WHERE ae.application_id = a.id
+           ),
+           '[]'::json
+         )                           AS evaluations,
+         COUNT(DISTINCT ma.id)::int  AS total_assigned,
+         (SELECT COUNT(*)::int FROM application_evaluations WHERE application_id = a.id) AS total_evaluated,
+         (SELECT ROUND(AVG(total_score)::NUMERIC, 2) FROM application_evaluations WHERE application_id = a.id) AS average_score
+       FROM innovation_applications a
+       LEFT JOIN application_windows aw ON aw.is_active = TRUE
+       LEFT JOIN mentor_assignments  ma ON ma.application_id = a.id AND ma.is_active = TRUE
+       LEFT JOIN startups s  ON s.application_id = a.id
+       LEFT JOIN users jm ON jm.id = s.journey_mentor_id
+       GROUP BY a.id, aw.passing_mark, s.id, s.journey_mentor_id, jm.full_name
+       ORDER BY a.created_at DESC`
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get application score overview error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch application scores.' } });
+  }
+};
+
+/**
+ * POST /api/v1/evaluation/applications/:applicationId/assign-journey-mentor
+ * Coordinator assigns one of the evaluating mentors as the startup's journey mentor.
+ * Body: { mentor_id }
+ */
+exports.assignJourneyMentor = async (req, res) => {
+  try {
+    const { applicationId } = req.params;
+    const { mentor_id } = req.body;
+
+    if (!mentor_id) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'mentor_id is required.' } });
+    }
+
+    // Application must be approved and have a linked startup
+    const appRes = await db.query(
+      `SELECT a.id, a.project_title, a.user_id, s.id AS startup_id
+       FROM innovation_applications a
+       JOIN startups s ON s.application_id = a.id
+       WHERE a.id = $1 AND a.status = 'approved'`,
+      [applicationId]
+    );
+    if (appRes.rows.length === 0) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_STATUS', message: 'Application not found or not yet approved.' } });
+    }
+    const { startup_id, project_title, user_id } = appRes.rows[0];
+
+    // Verify mentor evaluated this application and fetch their name in parallel
+    const [evalCheck, mentorRes] = await Promise.all([
+      db.query(
+        `SELECT id FROM application_evaluations WHERE application_id = $1 AND mentor_id = $2`,
+        [applicationId, mentor_id]
+      ),
+      db.query(`SELECT full_name FROM users WHERE id = $1`, [mentor_id]),
+    ]);
+    if (evalCheck.rows.length === 0) {
+      return res.status(400).json({ success: false, error: { code: 'INVALID_MENTOR', message: 'Selected mentor did not evaluate this application.' } });
+    }
+    const mentorName = mentorRes.rows[0]?.full_name ?? 'Your mentor';
+
+    await db.query(
+      `UPDATE startups SET journey_mentor_id = $1, updated_at = NOW() WHERE id = $2`,
+      [mentor_id, startup_id]
+    );
+
+    await Promise.all([
+      createNotificationInternal(
+        user_id, 'success',
+        'Mentor Assigned for Your Journey',
+        `${mentorName} has been assigned as your mentor for the next phase of "${project_title}".`,
+        '/dashboard/innovator?tab=startup'
+      ),
+      createNotificationInternal(
+        mentor_id, 'info',
+        'Assigned as Journey Mentor',
+        `You have been assigned as the journey mentor for "${project_title}".`,
+        '/dashboard/mentor?tab=startups'
+      ),
+    ]);
+
+    res.json({ success: true, message: 'Journey mentor assigned.', data: { startup_id, mentor_id, mentor_name: mentorName } });
+  } catch (err) {
+    console.error('Assign journey mentor error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to assign journey mentor.' } });
   }
 };

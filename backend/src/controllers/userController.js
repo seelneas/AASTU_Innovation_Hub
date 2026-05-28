@@ -72,7 +72,7 @@ exports.updateMe = async (req, res, next) => {
           school_college = COALESCE($2, school_college),
           department = COALESCE($3, department),
           updated_at = NOW()
-         WHERE user_id = $4 AND status IN ('draft', 'revision_requested')`,
+         WHERE user_id = $4 AND status = 'draft'`,
         [phoneVal, collegeVal, deptVal, req.user.user_id]
       );
     }
