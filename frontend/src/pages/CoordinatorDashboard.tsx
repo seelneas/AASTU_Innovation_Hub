@@ -8,7 +8,8 @@ import {
   GraduationCap, Activity, BarChart3, DollarSign, UserCog,
   X, Check, BookOpen, Calendar, Star,
   CalendarClock, FileText,
-  Lock, Settings2, Trash2, Save
+  Lock, Settings2, Trash2, Save,
+  Bell, MessageSquare, ChevronUp
 } from 'lucide-react';
 import { UserManagement } from '@/components/UserManagement';
 import {
@@ -23,6 +24,7 @@ import {
   type PipelineItem,
   type Competition,
   type AdvisorWithStartups,
+  type AdvisorAssignmentRequest,
   type CoordinatorStats,
 } from '@/services/coordinatorService';
 import {
@@ -1422,20 +1424,27 @@ function CompetitionsTab() {
 function AdvisorsTab() {
   const [advisors, setAdvisors] = useState<AdvisorWithStartups[]>([]);
   const [pipeline, setPipeline] = useState<PipelineItem[]>([]);
+  const [helpRequests, setHelpRequests] = useState<AdvisorAssignmentRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [assigning, setAssigning] = useState<string | null>(null);
+  const [dismissing, setDismissing] = useState<string | null>(null);
+  const [expandedRequest, setExpandedRequest] = useState<string | null>(null);
+  // track which request is being fulfilled via assign so we can pass request_id
+  const [assigningForRequest, setAssigningForRequest] = useState<AdvisorAssignmentRequest | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [adv, pipe] = await Promise.all([
+      const [adv, pipe, reqs] = await Promise.all([
         coordinatorService.getAdvisors(),
         coordinatorService.getPipeline(),
+        coordinatorService.getAdvisorAssignmentRequests('pending'),
       ]);
       setAdvisors(adv);
       setPipeline(pipe);
+      setHelpRequests(reqs);
     } catch {
       setError('Failed to load advisor data.');
     } finally {
@@ -1449,11 +1458,12 @@ function AdvisorsTab() {
     item => item.record_type === 'startup' && !item.advisor_id && item.pipeline_stage >= 4
   );
 
-  const handleAssign = async (advisorId: string, startupId: string) => {
+  const handleAssign = async (advisorId: string, startupId: string, requestId?: string) => {
     if (!startupId) return;
     setAssigning(advisorId);
     try {
-      await coordinatorService.assignAdvisor(startupId, advisorId);
+      await coordinatorService.assignAdvisor(startupId, advisorId, requestId);
+      setAssigningForRequest(null);
       await load();
     } catch {
       // silently fail
@@ -1462,12 +1472,152 @@ function AdvisorsTab() {
     }
   };
 
+  const handleDismiss = async (reqId: string) => {
+    setDismissing(reqId);
+    try {
+      await coordinatorService.dismissAdvisorAssignmentRequest(reqId);
+      setHelpRequests(prev => prev.filter(r => r.id !== reqId));
+    } finally {
+      setDismissing(null);
+    }
+  };
+
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
 
       {error && <ErrorBanner message={error} onRetry={load} />}
+
+      {/* ── Help Requests Section ── */}
+      {!loading && helpRequests.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Bell className="w-4 h-4 text-amber-500" />
+            <h3 className="text-sm font-bold text-foreground">Innovators Requesting Advisor Help</h3>
+            <span className="text-xs px-2 py-0.5 bg-amber-100 text-amber-700 rounded-full font-bold">
+              {helpRequests.length}
+            </span>
+          </div>
+
+          {helpRequests.map(req => (
+            <motion.div key={req.id} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}
+              className="bg-amber-50 border border-amber-200 rounded-2xl overflow-hidden">
+              <div className="p-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 bg-amber-100 rounded-xl flex items-center justify-center text-amber-700 font-bold text-xs shrink-0">
+                    {req.innovator_name.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-bold text-foreground">{req.startup_name}</p>
+                      <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-bold uppercase',
+                        STAGE_COLORS[req.pipeline_stage] || 'bg-secondary text-muted-foreground')}>
+                        Stage {req.pipeline_stage}
+                      </span>
+                      {req.rejection_count > 0 && (
+                        <span className="text-[10px] px-2 py-0.5 bg-red-100 text-red-700 rounded-full font-bold">
+                          {req.rejection_count} rejection{req.rejection_count !== 1 ? 's' : ''}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">{req.innovator_name} · {req.innovator_email}</p>
+                    {req.message && (
+                      <p className="mt-1.5 text-xs text-amber-800 italic bg-amber-100/60 px-3 py-2 rounded-lg">
+                        "{req.message}"
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex gap-1.5 shrink-0">
+                    {req.connection_history && req.connection_history.length > 0 && (
+                      <button
+                        onClick={() => setExpandedRequest(expandedRequest === req.id ? null : req.id)}
+                        className="p-1.5 hover:bg-amber-100 rounded-lg transition text-amber-600">
+                        {expandedRequest === req.id ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Rejection history */}
+                {expandedRequest === req.id && req.connection_history && (
+                  <div className="mt-3 pl-12 space-y-1">
+                    <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">Advisor History</p>
+                    {req.connection_history.map((h, i) => (
+                      <div key={i} className="flex items-center gap-2 text-xs">
+                        <span className={cn('w-1.5 h-1.5 rounded-full shrink-0',
+                          h.status === 'accepted' ? 'bg-green-500' :
+                          h.status === 'declined' ? 'bg-red-500' : 'bg-amber-400')} />
+                        <span className="text-foreground">{h.advisor_name}</span>
+                        <span className={cn('ml-auto text-[10px] font-medium',
+                          h.status === 'declined' ? 'text-red-600' :
+                          h.status === 'pending' ? 'text-amber-600' : 'text-green-600')}>
+                          {h.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-3 pt-3 border-t border-amber-200 flex items-center gap-2">
+                  <MessageSquare className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <p className="text-xs text-amber-700 flex-1">Assign an advisor to this startup:</p>
+                  <button
+                    onClick={() => setAssigningForRequest(assigningForRequest?.id === req.id ? null : req)}
+                    className="text-xs px-3 py-1.5 bg-primary text-primary-foreground rounded-lg font-semibold hover:opacity-90 transition">
+                    Assign Advisor
+                  </button>
+                  <button
+                    onClick={() => handleDismiss(req.id)}
+                    disabled={dismissing === req.id}
+                    className="text-xs px-3 py-1.5 border border-amber-300 text-amber-700 rounded-lg font-semibold hover:bg-amber-100 transition disabled:opacity-50">
+                    {dismissing === req.id ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Dismiss'}
+                  </button>
+                </div>
+
+                {/* Inline assign panel for this specific request */}
+                {assigningForRequest?.id === req.id && (
+                  <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}
+                    className="mt-3 pt-3 border-t border-amber-200">
+                    <p className="text-xs font-semibold text-foreground mb-2">Select an advisor for "{req.startup_name}":</p>
+                    <div className="flex gap-2">
+                      <select id={`req-assign-${req.id}`}
+                        className="flex-1 px-3 py-2 border border-border rounded-lg text-xs focus:ring-2 focus:ring-primary bg-background"
+                        defaultValue="">
+                        <option value="" disabled>Select advisor…</option>
+                        {advisors.map(a => (
+                          <option key={a.id} value={a.id}>
+                            {a.full_name} ({a.assigned_startups} startup{a.assigned_startups !== 1 ? 's' : ''})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        disabled={!!assigning}
+                        onClick={() => {
+                          const sel = document.getElementById(`req-assign-${req.id}`) as HTMLSelectElement;
+                          if (sel?.value) handleAssign(sel.value, req.startup_id, req.id);
+                        }}
+                        className="px-3 py-2 text-xs bg-primary text-white rounded-lg hover:opacity-90 disabled:opacity-50 flex items-center gap-1 shrink-0">
+                        {assigning ? <Loader2 className="w-3 h-3 animate-spin" /> : <UserCheck className="w-3 h-3" />}
+                        Assign
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      )}
+
+      {/* ── Advisors Grid ── */}
       {loading ? <LoadingSpinner /> : (
         <>
+          {helpRequests.length > 0 && (
+            <div className="flex items-center gap-2 pt-2">
+              <div className="h-px flex-1 bg-border" />
+              <span className="text-xs text-muted-foreground font-medium">All Advisors</span>
+              <div className="h-px flex-1 bg-border" />
+            </div>
+          )}
           {advisors.length === 0 && (
             <p className="text-sm text-muted-foreground text-center py-8 bg-card rounded-xl border border-border">
               No advisors registered in the system yet.

@@ -45,6 +45,10 @@ router.get('/resources', roleGuard(['ADV']), ctrl.getMyResources);
 router.get('/resources/startup', roleGuard(['STU']), ctrl.getStartupResources);
 router.delete('/resources/:id', roleGuard(['ADV']), ctrl.deleteResource);
 
+// Innovator: escalate advisor help to coordinator
+router.post('/assignment-request', roleGuard(['STU']), ctrl.requestCoordinatorHelp);
+router.get('/assignment-request/mine', roleGuard(['STU']), ctrl.getMyAssignmentRequest);
+
 // ── BD Document Reviews ──────────────────────────────────────────────────────
 // Advisor
 router.get('/bd-reviews', roleGuard(['ADV']), ctrl.getReviewSubmissions);

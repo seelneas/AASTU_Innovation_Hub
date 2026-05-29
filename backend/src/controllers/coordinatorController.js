@@ -728,11 +728,12 @@ exports.getAdvisors = async (req, res) => {
 
 /**
  * POST /api/v1/coordinator/advisors/assign
- * Assign an advisor to a startup
+ * Coordinator force-assigns an advisor to a startup.
+ * Creates/upserts an advisor_connections record so both sides see the assignment.
  */
 exports.assignAdvisor = async (req, res) => {
   try {
-    const { startup_id, advisor_id } = req.body;
+    const { startup_id, advisor_id, request_id } = req.body;
 
     if (!startup_id || !advisor_id) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id and advisor_id are required.' } });
@@ -743,33 +744,62 @@ exports.assignAdvisor = async (req, res) => {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Advisor not found.' } });
     }
 
-    const result = await db.query(
-      'UPDATE startups SET advisor_id = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
-      [advisor_id, startup_id]
-    );
-    if (result.rows.length === 0) {
+    const startupRow = await db.query('SELECT * FROM startups WHERE id = $1', [startup_id]);
+    if (startupRow.rows.length === 0) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Startup not found.' } });
     }
+    const startup = startupRow.rows[0];
 
-    const startup = result.rows[0];
+    // Clear any previously accepted connection so the unique constraint is clean
+    await db.query(
+      `UPDATE advisor_connections SET status = 'superseded' WHERE startup_id = $1 AND status = 'accepted'`,
+      [startup_id]
+    );
+
+    // Upsert a coordinator-assigned connection record so the advisor sees it in their dashboard
+    const connResult = await db.query(
+      `INSERT INTO advisor_connections (startup_id, advisor_id, requested_by, status, message)
+       VALUES ($1, $2, $3, 'accepted', 'Assigned by coordinator')
+       ON CONFLICT (startup_id, advisor_id)
+       DO UPDATE SET status = 'accepted', responded_at = NOW(), message = 'Assigned by coordinator'
+       RETURNING id`,
+      [startup_id, advisor_id, req.user.id]
+    );
+    const connectionId = connResult.rows[0].id;
+
+    // Update startup with both columns so all queries find it consistently
+    await db.query(
+      'UPDATE startups SET advisor_id = $1, advisor_connection_id = $2, updated_at = NOW() WHERE id = $3',
+      [advisor_id, connectionId, startup_id]
+    );
+
+    // Mark any pending assignment help request as fulfilled
+    const resolveId = request_id || null;
+    await db.query(
+      `UPDATE advisor_assignment_requests
+       SET status = 'fulfilled', fulfilled_by = $1, fulfilled_at = NOW(), updated_at = NOW()
+       WHERE startup_id = $2 AND status = 'pending'
+         AND ($3::uuid IS NULL OR id = $3::uuid)`,
+      [req.user.id, startup_id, resolveId]
+    );
 
     // Notify innovator
     await createNotificationInternal(
-      startup.user_id, 'info',
+      startup.user_id, 'success',
       'Advisor Assigned',
-      `${advisor.rows[0].full_name} has been assigned as your advisor for "${startup.name}".`,
-      '/dashboard/innovator'
+      `The coordinator has assigned ${advisor.rows[0].full_name} as your advisor for "${startup.name}". You can now collaborate on your incubation documents.`,
+      '/dashboard/innovator/advisors'
     );
 
     // Notify advisor
     await createNotificationInternal(
-      advisor_id, 'info',
+      advisor_id, 'success',
       'New Startup Assigned',
-      `You have been assigned to advise "${startup.name}". Please review the project details.`,
+      `You have been assigned by the coordinator to advise "${startup.name}". Check your startups tab to get started.`,
       '/dashboard/advisor?tab=startups'
     );
 
-    res.json({ success: true, data: startup });
+    res.json({ success: true, data: { ...startup, advisor_id, advisor_connection_id: connectionId } });
   } catch (err) {
     console.error('Assign advisor error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to assign advisor.' } });
@@ -786,13 +816,28 @@ exports.unassignAdvisor = async (req, res) => {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'startup_id is required.' } });
     }
 
+    // Revoke the coordinator-created connection record too
+    await db.query(
+      `UPDATE advisor_connections SET status = 'declined', responded_at = NOW()
+       WHERE startup_id = $1 AND status = 'accepted' AND message = 'Assigned by coordinator'`,
+      [startup_id]
+    );
+
     const result = await db.query(
-      'UPDATE startups SET advisor_id = NULL, updated_at = NOW() WHERE id = $1 RETURNING *',
+      'UPDATE startups SET advisor_id = NULL, advisor_connection_id = NULL, updated_at = NOW() WHERE id = $1 RETURNING *',
       [startup_id]
     );
     if (result.rows.length === 0) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Startup not found.' } });
     }
+
+    // Reopen any fulfilled help request so coordinator knows they still need one
+    await db.query(
+      `UPDATE advisor_assignment_requests
+       SET status = 'pending', fulfilled_by = NULL, fulfilled_at = NULL, updated_at = NOW()
+       WHERE startup_id = $1 AND status = 'fulfilled'`,
+      [startup_id]
+    );
 
     res.json({ success: true, data: result.rows[0] });
   } catch (err) {
@@ -1073,5 +1118,81 @@ exports.reassignMentor = async (req, res) => {
   } catch (err) {
     console.error('Reassign mentor error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to reassign mentor.' } });
+  }
+};
+
+// ─── Advisor Assignment Help Requests ────────────────────────────────────────
+
+/**
+ * GET /api/v1/coordinator/advisor-assignment-requests
+ */
+exports.getAdvisorAssignmentRequests = async (req, res) => {
+  try {
+    const { status = 'pending' } = req.query;
+
+    const result = await db.query(
+      `SELECT aar.*,
+              s.name AS startup_name, s.pipeline_stage, s.pipeline_status,
+              u.full_name AS innovator_name, u.email AS innovator_email,
+              fu.full_name AS fulfilled_by_name,
+              (
+                SELECT json_agg(json_build_object(
+                  'advisor_name', au.full_name,
+                  'status', ac.status,
+                  'created_at', ac.created_at
+                ) ORDER BY ac.created_at DESC)
+                FROM advisor_connections ac
+                JOIN users au ON au.id = ac.advisor_id
+                WHERE ac.startup_id = s.id
+              ) AS connection_history
+       FROM advisor_assignment_requests aar
+       JOIN startups s ON s.id = aar.startup_id
+       JOIN users u ON u.id = aar.innovator_id
+       LEFT JOIN users fu ON fu.id = aar.fulfilled_by
+       WHERE aar.status = $1
+       ORDER BY aar.created_at ASC`,
+      [status]
+    );
+
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('Get advisor assignment requests error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch requests.' } });
+  }
+};
+
+/**
+ * PATCH /api/v1/coordinator/advisor-assignment-requests/:id/dismiss
+ */
+exports.dismissAdvisorAssignmentRequest = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const result = await db.query(
+      `UPDATE advisor_assignment_requests
+       SET status = 'dismissed', fulfilled_by = $1, fulfilled_at = NOW(), updated_at = NOW()
+       WHERE id = $2 AND status = 'pending'
+       RETURNING *, (SELECT user_id FROM startups WHERE id = startup_id) AS innovator_id,
+                   (SELECT name FROM startups WHERE id = startup_id) AS startup_name`,
+      [req.user.id, id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Request not found or already resolved.' } });
+    }
+
+    const row = result.rows[0];
+
+    await createNotificationInternal(
+      row.innovator_id, 'info',
+      'Advisor Request Reviewed',
+      `The coordinator has reviewed your advisor help request for "${row.startup_name}". Please continue reaching out to advisors directly.`,
+      '/dashboard/innovator/advisors'
+    );
+
+    res.json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Dismiss assignment request error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to dismiss request.' } });
   }
 };
