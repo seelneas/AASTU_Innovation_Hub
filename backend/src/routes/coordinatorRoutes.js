@@ -30,6 +30,8 @@ router.patch('/competitions/:id/select-winners', ctrl.selectWinners);
 router.get('/advisors', ctrl.getAdvisors);
 router.post('/advisors/assign', ctrl.assignAdvisor);
 router.post('/advisors/unassign', ctrl.unassignAdvisor);
+router.get('/advisor-assignment-requests', ctrl.getAdvisorAssignmentRequests);
+router.patch('/advisor-assignment-requests/:id/dismiss', ctrl.dismissAdvisorAssignmentRequest);
 
 // Application Window
 router.get('/application-window', ctrl.getApplicationWindow);

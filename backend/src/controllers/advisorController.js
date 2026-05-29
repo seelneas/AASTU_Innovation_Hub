@@ -420,17 +420,20 @@ exports.getMyConnections = async (req, res) => {
 
 exports.getMyStartups = async (req, res) => {
   try {
-    // For advisor: accepted startup connections
+    // Include both: connection-accepted startups AND coordinator force-assigned startups
     const result = await db.query(
-      `SELECT ac.id AS connection_id, s.id AS startup_id, s.name AS startup_name,
+      `SELECT DISTINCT ON (s.id)
+              ac.id AS connection_id, s.id AS startup_id, s.name AS startup_name,
               s.department, s.pipeline_stage, s.pipeline_status, s.application_id,
               s.notes AS description, s.budget_requested,
-              u.full_name AS innovator_name, u.email AS innovator_email
-       FROM advisor_connections ac
-       JOIN startups s ON s.id = ac.startup_id
+              u.full_name AS innovator_name, u.email AS innovator_email,
+              CASE WHEN s.advisor_id = $1 AND ac.message = 'Assigned by coordinator'
+                   THEN TRUE ELSE FALSE END AS coordinator_assigned
+       FROM startups s
        JOIN users u ON u.id = s.user_id
-       WHERE ac.advisor_id = $1 AND ac.status = 'accepted'
-       ORDER BY ac.responded_at DESC`,
+       LEFT JOIN advisor_connections ac ON ac.startup_id = s.id AND ac.advisor_id = $1 AND ac.status = 'accepted'
+       WHERE (ac.id IS NOT NULL) OR (s.advisor_id = $1)
+       ORDER BY s.id, ac.responded_at DESC NULLS LAST`,
       [req.user.id]
     );
     res.json({ success: true, data: result.rows });
@@ -994,5 +997,82 @@ exports.replyToReview = async (req, res) => {
   } catch (err) {
     console.error('Reply to review error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to post reply.' } });
+  }
+};
+
+// ─── Innovator: Request coordinator help with advisor assignment ──────────────
+
+exports.requestCoordinatorHelp = async (req, res) => {
+  try {
+    const { message } = req.body;
+    const innovatorId = req.user.id;
+
+    const startupRow = await db.query(
+      `SELECT id, name FROM startups WHERE user_id = $1 LIMIT 1`,
+      [innovatorId]
+    );
+    if (startupRow.rows.length === 0) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'No startup found.' } });
+    }
+    const startup = startupRow.rows[0];
+
+    // Count how many connections were declined
+    const rejectionCount = await db.query(
+      `SELECT COUNT(*) FROM advisor_connections WHERE startup_id = $1 AND status = 'declined'`,
+      [startup.id]
+    );
+
+    const result = await db.query(
+      `INSERT INTO advisor_assignment_requests (startup_id, innovator_id, message, rejection_count)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (startup_id) DO UPDATE
+         SET message = EXCLUDED.message,
+             rejection_count = EXCLUDED.rejection_count,
+             status = 'pending',
+             updated_at = NOW()
+       RETURNING *`,
+      [startup.id, innovatorId, message || null, parseInt(rejectionCount.rows[0].count)]
+    );
+
+    // Notify all coordinators
+    const coordinators = await db.query(`SELECT id FROM users WHERE role = 'CRD'`);
+    await Promise.all(coordinators.rows.map(crd =>
+      createNotificationInternal(
+        crd.id, 'warning',
+        'Innovator Needs Advisor Help',
+        `"${startup.name}" is struggling to get an advisor and is requesting your help. Check the Advisors tab.`,
+        '/dashboard/coordinator?tab=advisors'
+      )
+    ));
+
+    res.status(201).json({ success: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('Request coordinator help error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to send request.' } });
+  }
+};
+
+exports.getMyAssignmentRequest = async (req, res) => {
+  try {
+    const startupRow = await db.query(
+      `SELECT id FROM startups WHERE user_id = $1 LIMIT 1`,
+      [req.user.id]
+    );
+    if (startupRow.rows.length === 0) {
+      return res.json({ success: true, data: null });
+    }
+
+    const result = await db.query(
+      `SELECT aar.*, u.full_name AS fulfilled_by_name
+       FROM advisor_assignment_requests aar
+       LEFT JOIN users u ON u.id = aar.fulfilled_by
+       WHERE aar.startup_id = $1`,
+      [startupRow.rows[0].id]
+    );
+
+    res.json({ success: true, data: result.rows[0] || null });
+  } catch (err) {
+    console.error('Get assignment request error:', err);
+    res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch request.' } });
   }
 };

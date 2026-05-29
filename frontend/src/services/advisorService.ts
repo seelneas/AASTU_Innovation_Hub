@@ -174,6 +174,31 @@ export async function getStartupResources(startupId: string): Promise<AdvisorRes
   return res.data.data;
 }
 
+// ── Coordinator Help Request ──────────────────────────────────────────────────
+
+export interface AssignmentRequest {
+  id: string;
+  startup_id: string;
+  innovator_id: string;
+  message: string | null;
+  status: 'pending' | 'fulfilled' | 'dismissed';
+  rejection_count: number;
+  fulfilled_by: string | null;
+  fulfilled_by_name: string | null;
+  fulfilled_at: string | null;
+  created_at: string;
+}
+
+export async function requestCoordinatorHelp(message?: string): Promise<AssignmentRequest> {
+  const res = await api.post('/advisor/assignment-request', { message });
+  return res.data.data;
+}
+
+export async function getMyAssignmentRequest(): Promise<AssignmentRequest | null> {
+  const res = await api.get('/advisor/assignment-request/mine');
+  return res.data.data;
+}
+
 // ── BD Document Reviews ───────────────────────────────────────────────────────
 
 export interface BdReviewComment {

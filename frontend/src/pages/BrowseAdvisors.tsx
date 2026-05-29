@@ -3,12 +3,15 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   Search, Briefcase, Building2, Linkedin, Users,
-  CheckCircle2, Clock, XCircle, Send, X, Loader2, MessageSquare
+  CheckCircle2, Clock, XCircle, Send, X, Loader2, MessageSquare,
+  AlertTriangle, HelpCircle
 } from 'lucide-react';
 import {
   listAvailableAdvisors, requestConnection, getMyConnections,
-  getAdvisorOffers, respondToAdvisorOffer
+  getAdvisorOffers, respondToAdvisorOffer,
+  requestCoordinatorHelp, getMyAssignmentRequest,
 } from '@/services/advisorService';
+import type { AssignmentRequest } from '@/services/advisorService';
 import type { AdvisorProfile, AdvisorConnection } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -35,11 +38,36 @@ export function BrowseAdvisors() {
     searchParams.get('tab') === 'offers' ? 'offers' : 'browse'
   );
 
+  // Coordinator help request state
+  const [assignmentRequest, setAssignmentRequest] = useState<AssignmentRequest | null>(null);
+  const [helpModal, setHelpModal] = useState(false);
+  const [helpMessage, setHelpMessage] = useState('');
+  const [sendingHelp, setSendingHelp] = useState(false);
+  const [helpError, setHelpError] = useState('');
+
   useEffect(() => {
-    Promise.all([listAvailableAdvisors(), getMyConnections(), getAdvisorOffers()])
-      .then(([a, c, o]) => { setAdvisors(a); setConnections(c); setOffers(o); })
+    Promise.all([listAvailableAdvisors(), getMyConnections(), getAdvisorOffers(), getMyAssignmentRequest()])
+      .then(([a, c, o, r]) => { setAdvisors(a); setConnections(c); setOffers(o); setAssignmentRequest(r); })
       .finally(() => setLoading(false));
   }, []);
+
+  const declinedCount = connections.filter(c => c.status === 'declined').length;
+  const hasAccepted = connections.some(c => c.status === 'accepted');
+
+  const handleRequestHelp = async () => {
+    setSendingHelp(true);
+    setHelpError('');
+    try {
+      const req = await requestCoordinatorHelp(helpMessage || undefined);
+      setAssignmentRequest(req);
+      setHelpModal(false);
+      setHelpMessage('');
+    } catch (e: unknown) {
+      setHelpError((e as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || 'Failed to send request.');
+    } finally {
+      setSendingHelp(false);
+    }
+  };
 
   const handleRespondOffer = async (id: string, status: 'accepted' | 'declined') => {
     setResponding(id);
@@ -87,6 +115,64 @@ export function BrowseAdvisors() {
           <p className="text-primary-foreground/80 text-sm">Find an advisor who matches your startup's needs and send a connection request.</p>
         </div>
       </div>
+
+      {/* Coordinator help request banner */}
+      {!loading && !hasAccepted && (
+        <>
+          {assignmentRequest?.status === 'pending' && (
+            <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }}
+              className="flex items-start gap-3 p-4 bg-amber-50 border border-amber-200 rounded-2xl">
+              <Clock className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-semibold text-amber-800">Help request sent to coordinator</p>
+                <p className="text-xs text-amber-600 mt-0.5">A coordinator will review your situation and assign an advisor. You'll be notified when it's resolved.</p>
+              </div>
+            </motion.div>
+          )}
+
+          {assignmentRequest?.status === 'dismissed' && (
+            <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }}
+              className="flex items-start gap-3 p-4 bg-secondary border border-border rounded-2xl">
+              <HelpCircle className="w-5 h-5 text-muted-foreground shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <p className="text-sm font-semibold text-foreground">Request reviewed by coordinator</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Please continue reaching out to advisors directly. You can submit a new request if needed.</p>
+              </div>
+              <button onClick={() => setHelpModal(true)}
+                className="text-xs px-3 py-1.5 bg-primary text-primary-foreground rounded-lg font-semibold hover:opacity-90 transition shrink-0">
+                Request Again
+              </button>
+            </motion.div>
+          )}
+
+          {!assignmentRequest && declinedCount >= 2 && (
+            <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }}
+              className="flex items-start gap-3 p-4 bg-red-50 border border-red-200 rounded-2xl">
+              <AlertTriangle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <p className="text-sm font-semibold text-red-800">Having trouble finding an advisor?</p>
+                <p className="text-xs text-red-600 mt-0.5">
+                  You've been declined {declinedCount} time{declinedCount !== 1 ? 's' : ''}. You can ask the coordinator to step in and assign one for you.
+                </p>
+              </div>
+              <button onClick={() => setHelpModal(true)}
+                className="text-xs px-3 py-1.5 bg-red-600 text-white rounded-lg font-semibold hover:bg-red-700 transition shrink-0">
+                Ask Coordinator
+              </button>
+            </motion.div>
+          )}
+
+          {!assignmentRequest && declinedCount > 0 && declinedCount < 2 && (
+            <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }}
+              className="flex items-center gap-3 p-4 bg-secondary border border-border rounded-2xl">
+              <HelpCircle className="w-4 h-4 text-muted-foreground shrink-0" />
+              <p className="text-xs text-muted-foreground flex-1">
+                If you keep getting rejected, you can request the coordinator to assign you an advisor after {2 - declinedCount} more declined request{2 - declinedCount !== 1 ? 's' : ''}.
+              </p>
+            </motion.div>
+          )}
+        </>
+      )}
 
       {/* Tab switcher */}
       <div className="flex gap-1 bg-secondary/30 border border-border rounded-xl p-1 w-fit flex-wrap">
@@ -345,6 +431,55 @@ export function BrowseAdvisors() {
               </>
             );
           })()}
+        </div>
+      )}
+
+      {/* Coordinator help request modal */}
+      {helpModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setHelpModal(false)} />
+          <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}
+            className="relative z-10 w-full max-w-md bg-card border border-border rounded-2xl shadow-2xl p-6">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="font-bold text-foreground">Request Coordinator Help</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">The coordinator will review your situation and assign an advisor.</p>
+              </div>
+              <button onClick={() => setHelpModal(false)} className="p-1.5 hover:bg-secondary rounded-lg transition">
+                <X className="w-4 h-4 text-muted-foreground" />
+              </button>
+            </div>
+
+            {declinedCount > 0 && (
+              <div className="mb-4 p-3 bg-red-50 border border-red-100 rounded-xl">
+                <p className="text-xs text-red-700 font-medium">
+                  You've been declined by {declinedCount} advisor{declinedCount !== 1 ? 's' : ''}. This will be included in your request.
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">Message to Coordinator (optional)</label>
+                <textarea value={helpMessage} onChange={e => setHelpMessage(e.target.value)} rows={4}
+                  placeholder="Describe your startup's needs or any specific advisor expertise you're looking for..."
+                  className="w-full px-4 py-2.5 border border-border rounded-xl text-sm text-foreground bg-background placeholder:text-muted-foreground/50 focus:border-primary focus:ring-2 focus:ring-primary/20 transition resize-none"
+                />
+              </div>
+              {helpError && <p className="text-xs text-red-500">{helpError}</p>}
+            </div>
+            <div className="flex gap-3 mt-5">
+              <button onClick={() => setHelpModal(false)}
+                className="flex-1 py-2.5 border border-border rounded-xl text-sm font-medium hover:bg-secondary transition">
+                Cancel
+              </button>
+              <button onClick={handleRequestHelp} disabled={sendingHelp}
+                className="flex-1 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-bold hover:opacity-90 transition disabled:opacity-40 flex items-center justify-center gap-2">
+                {sendingHelp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                Send Request
+              </button>
+            </div>
+          </motion.div>
         </div>
       )}
 

@@ -78,6 +78,26 @@ export interface AdvisorWithStartups {
   startups: Array<{ id: string; name: string; pipeline_stage: number }>;
 }
 
+export interface AdvisorAssignmentRequest {
+  id: string;
+  startup_id: string;
+  innovator_id: string;
+  startup_name: string;
+  startup_department: string | null;
+  pipeline_stage: number;
+  pipeline_status: string;
+  innovator_name: string;
+  innovator_email: string;
+  message: string | null;
+  status: 'pending' | 'fulfilled' | 'dismissed';
+  rejection_count: number;
+  fulfilled_by: string | null;
+  fulfilled_by_name: string | null;
+  fulfilled_at: string | null;
+  created_at: string;
+  connection_history: Array<{ advisor_name: string; status: string; created_at: string }> | null;
+}
+
 
 export interface CoordinatorStats {
   total_startups: string;
@@ -166,13 +186,22 @@ export const coordinatorService = {
     return res.data.data;
   },
 
-  async assignAdvisor(startupId: string, advisorId: string): Promise<PipelineItem> {
-    const res = await api.post('/coordinator/advisors/assign', { startup_id: startupId, advisor_id: advisorId });
+  async assignAdvisor(startupId: string, advisorId: string, requestId?: string): Promise<PipelineItem> {
+    const res = await api.post('/coordinator/advisors/assign', { startup_id: startupId, advisor_id: advisorId, request_id: requestId });
     return res.data.data;
   },
 
   async unassignAdvisor(startupId: string): Promise<void> {
     await api.post('/coordinator/advisors/unassign', { startup_id: startupId });
+  },
+
+  async getAdvisorAssignmentRequests(status = 'pending'): Promise<AdvisorAssignmentRequest[]> {
+    const res = await api.get('/coordinator/advisor-assignment-requests', { params: { status } });
+    return res.data.data;
+  },
+
+  async dismissAdvisorAssignmentRequest(id: string): Promise<void> {
+    await api.patch(`/coordinator/advisor-assignment-requests/${id}/dismiss`);
   },
 
 };
