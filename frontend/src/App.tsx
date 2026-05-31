@@ -27,7 +27,6 @@ import { VerifyOTP } from '@/pages/VerifyOTP';
 import { ForceChangePassword } from '@/pages/ForceChangePassword';
 import { InnovatorWelcome } from '@/pages/InnovatorWelcome';
 import { TermsOfService } from '@/pages/legal/TermsOfService';
-import { ProfitShareAgreement } from '@/pages/legal/ProfitShareAgreement';
 import { InnovatorGuide } from '@/pages/guide/InnovatorGuide';
 import { BrowseAdvisors } from '@/pages/BrowseAdvisors';
 import { ToastProvider } from '@/context/ToastContext';
@@ -129,8 +128,7 @@ function AppRoutes() {
         <Route path="/investors" element={<InvestorsPage />} />
         <Route path="/apply-as-investor" element={<ApplyAsInvestor />} />
         <Route path="/legal/terms-of-service" element={<TermsOfService />} />
-        <Route path="/legal/profit-share-agreement" element={<ProfitShareAgreement />} />
-        <Route path="/guide/innovator" element={<InnovatorGuide />} />
+<Route path="/guide/innovator" element={<InnovatorGuide />} />
 
         <Route path="/unauthorized" element={<Unauthorized />} />
         <Route path="/change-password" element={<ProtectedRoute><ForceChangePassword /></ProtectedRoute>} />

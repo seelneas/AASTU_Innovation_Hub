@@ -20,7 +20,7 @@ exports.getStartupProfile = async (req, res) => {
          s.id, s.name, s.founder_name, s.department, s.email,
          s.pipeline_stage, s.pipeline_status, s.is_competition_winner,
          s.budget_requested, s.budget_approved, s.grant_total, s.grant_used,
-         s.profit_share_total, s.notes, s.created_at, s.updated_at,
+         s.notes, s.created_at, s.updated_at,
          u.full_name AS advisor_name, u.email AS advisor_email
        FROM startups s
        LEFT JOIN users u ON s.advisor_id = u.id

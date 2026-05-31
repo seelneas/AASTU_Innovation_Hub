@@ -94,7 +94,7 @@ const PHASES = [
 
       'Request and manage grant funding (up to 500,000 ETB)',
 
-      'Track startup metrics and profit milestones',
+      'Track startup metrics and milestones',
 
     ],
 

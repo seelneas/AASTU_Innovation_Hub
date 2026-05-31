@@ -178,6 +178,8 @@ export interface ApplicationListItem {
   applicant_email: string;
   year_of_study?: string;
   resubmission_count?: number;
+  assigned_at?: string;
+  application_area?: string;
 }
 
 export const applicationService = {

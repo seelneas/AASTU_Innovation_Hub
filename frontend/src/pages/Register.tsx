@@ -361,14 +361,6 @@ export function Register() {
                     onClick={(e) => e.stopPropagation()}
                   >
                     Terms of Service
-                  </Link>{' '}
-                  and{' '}
-                  <Link
-                    to="/legal/profit-share-agreement"
-                    className="text-primary underline hover:opacity-90"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    Profit Share Agreement
                   </Link>
                 </span>
               </label>

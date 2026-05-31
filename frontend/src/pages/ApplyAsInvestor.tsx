@@ -434,10 +434,6 @@ export function ApplyAsInvestor() {
                     I agree to AASTU Innovation Hub&apos;s{' '}
                     <Link to="/legal/terms-of-service" className="text-primary underline hover:opacity-90">
                       Terms of Service
-                    </Link>{' '}
-                    and{' '}
-                    <Link to="/legal/profit-share-agreement" className="text-primary underline hover:opacity-90">
-                      Profit Share Agreement
                     </Link>
                     , and understand that my application is subject to verification.
                   </span>

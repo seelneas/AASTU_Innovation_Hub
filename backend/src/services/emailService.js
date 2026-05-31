@@ -311,6 +311,74 @@ const sendStaffWelcome = async (email, fullName, role, tempPassword) => {
   });
 };
 
+const sendUrgentEventAlert = async (user, event) => {
+  const eventsUrl = `${process.env.FRONTEND_URL}/dashboard/innovator?tab=events`;
+  const dateStr = new Date(event.date).toLocaleString('en-US', {
+    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  });
+  await sendEmail({
+    to: user.email,
+    subject: `[Urgent] ${event.title} — ${new Date(event.date).toLocaleDateString()}`,
+    text: `Hi ${user.full_name}, an urgent event has been scheduled: "${event.title}" on ${dateStr}${event.location ? ` at ${event.location}` : ''}. Log in to view details: ${eventsUrl}`,
+    html: `
+      <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+        <h2 style="color: #1a237e; text-align: center;">AASTU Innovation Hub</h2>
+        <div style="background: #fff3cd; border: 1px solid #ffc107; border-radius: 8px; padding: 14px 18px; margin-bottom: 20px;">
+          <p style="margin: 0; font-weight: bold; color: #856404; font-size: 15px;">⚠ Urgent Event Notification</p>
+        </div>
+        <p>Hi <strong>${user.full_name}</strong>,</p>
+        <p>An urgent event has been scheduled that requires your attention:</p>
+        <div style="background: #f5f5f5; padding: 18px; border-radius: 8px; margin: 18px 0;">
+          <p style="margin: 0 0 8px; font-size: 18px; font-weight: bold; color: #1a237e;">${event.title}</p>
+          <p style="margin: 4px 0; color: #555;"><strong>Date:</strong> ${dateStr}</p>
+          ${event.location ? `<p style="margin: 4px 0; color: #555;"><strong>Location:</strong> ${event.location}</p>` : ''}
+          ${event.description ? `<p style="margin: 12px 0 0; color: #444;">${event.description}</p>` : ''}
+        </div>
+        <div style="text-align: center; margin: 28px 0;">
+          <a href="${eventsUrl}" style="background-color: #1a237e; color: #fff; padding: 13px 28px; text-decoration: none; font-weight: bold; border-radius: 6px; display: inline-block;">View Event Details</a>
+        </div>
+        <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;" />
+        <p style="font-size: 12px; color: #888; text-align: center;">&copy; 2026 AASTU Innovation &amp; Incubation Center</p>
+      </div>
+    `,
+  });
+};
+
+const sendEventReminder = async (user, event) => {
+  const eventsUrl = `${process.env.FRONTEND_URL}/dashboard/innovator?tab=events`;
+  const dateStr = new Date(event.date).toLocaleString('en-US', {
+    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  });
+  await sendEmail({
+    to: user.email,
+    subject: `Reminder: "${event.title}" is tomorrow`,
+    text: `Hi ${user.full_name}, this is a reminder that "${event.title}" is scheduled for tomorrow: ${dateStr}${event.location ? ` at ${event.location}` : ''}. Log in for details: ${eventsUrl}`,
+    html: `
+      <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+        <h2 style="color: #1a237e; text-align: center;">AASTU Innovation Hub</h2>
+        <div style="background: #e8f4fd; border: 1px solid #90caf9; border-radius: 8px; padding: 14px 18px; margin-bottom: 20px;">
+          <p style="margin: 0; font-weight: bold; color: #1565c0; font-size: 15px;">🔔 Event Reminder — Tomorrow</p>
+        </div>
+        <p>Hi <strong>${user.full_name}</strong>,</p>
+        <p>This is a reminder that the following urgent event is happening <strong>tomorrow</strong>:</p>
+        <div style="background: #f5f5f5; padding: 18px; border-radius: 8px; margin: 18px 0;">
+          <p style="margin: 0 0 8px; font-size: 18px; font-weight: bold; color: #1a237e;">${event.title}</p>
+          <p style="margin: 4px 0; color: #555;"><strong>Date:</strong> ${dateStr}</p>
+          ${event.location ? `<p style="margin: 4px 0; color: #555;"><strong>Location:</strong> ${event.location}</p>` : ''}
+          ${event.description ? `<p style="margin: 12px 0 0; color: #444;">${event.description}</p>` : ''}
+        </div>
+        <div style="text-align: center; margin: 28px 0;">
+          <a href="${eventsUrl}" style="background-color: #1a237e; color: #fff; padding: 13px 28px; text-decoration: none; font-weight: bold; border-radius: 6px; display: inline-block;">View Event Details</a>
+        </div>
+        <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;" />
+        <p style="font-size: 12px; color: #888; text-align: center;">&copy; 2026 AASTU Innovation &amp; Incubation Center</p>
+      </div>
+    `,
+  });
+};
+
 const sendInvestorInvite = async (email, fullName, companyName, tempPassword) => {
   const loginUrl = `${process.env.FRONTEND_URL}/login`;
   await sendEmail({
@@ -344,6 +412,8 @@ module.exports = {
   sendPasswordResetEmail,
   sendInvestorInvite,
   sendStaffWelcome,
+  sendUrgentEventAlert,
+  sendEventReminder,
   verifySmtpConnection,
   isSmtpConfigured,
 };

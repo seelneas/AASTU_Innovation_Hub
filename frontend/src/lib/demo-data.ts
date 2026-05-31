@@ -1,4 +1,4 @@
-import type { User, Startup, Notification, Competition, BudgetRequest, ProfitReport, Assessment, Meeting, Deadline, IndustryPartner, Testimonial } from '@/types';
+import type { User, Startup, Notification, Competition, BudgetRequest, Assessment, Meeting, Deadline, IndustryPartner, Testimonial } from '@/types';
 
 export const demoUser: User = {
   id: '1',
@@ -24,16 +24,16 @@ export const roleUsers: Record<string, User> = {
 };
 
 export const startups: Startup[] = [
-  { id: '1', name: 'AgriTech Solutions', founder_name: 'Abebe Tadesse', email: null, pipeline_stage: 3, pipeline_status: 'competition_ready', is_competition_winner: false, department: 'Software Engineering', advisor_id: '3', advisor_name: null, budget_requested: 45000, budget_approved: 35000, profit_share_total: 0, notes: 'Smart irrigation system for smallholder farmers', created_at: '2025-04-28', updated_at: '2025-04-28', record_type: 'startup' },
-  { id: '2', name: 'MediConnect', founder_name: 'Hiwot Girma', email: null, pipeline_stage: 4, pipeline_status: 'incubating', is_competition_winner: true, department: 'Biotechnology', advisor_id: '3', advisor_name: null, budget_requested: 120000, budget_approved: 100000, profit_share_total: 45000, notes: 'Telemedicine platform for rural healthcare', created_at: '2025-04-25', updated_at: '2025-04-25', record_type: 'startup' },
-  { id: '3', name: 'GreenBuild', founder_name: 'Dawit Mekonnen', email: null, pipeline_stage: 2, pipeline_status: 'prototyping', is_competition_winner: false, department: 'Architecture', advisor_id: '4', advisor_name: null, budget_requested: 25000, budget_approved: 0, profit_share_total: 0, notes: 'Sustainable building materials from local waste', created_at: '2025-04-20', updated_at: '2025-04-20', record_type: 'startup' },
-  { id: '4', name: 'PowerGrid AI', founder_name: 'Selam Alemu', email: null, pipeline_stage: 4, pipeline_status: 'incubating', is_competition_winner: true, department: 'Electrical Engineering', advisor_id: '4', advisor_name: null, budget_requested: 85000, budget_approved: 75000, profit_share_total: 78000, notes: 'AI-powered energy distribution optimization', created_at: '2025-04-29', updated_at: '2025-04-29', record_type: 'startup' },
-  { id: '5', name: 'EduSpark', founder_name: 'Yonas Bekele', email: null, pipeline_stage: 1, pipeline_status: 'under_review', is_competition_winner: false, department: 'Software Engineering', advisor_id: '5', advisor_name: null, budget_requested: 0, budget_approved: 0, profit_share_total: 0, notes: 'Gamified STEM learning platform for K-12', created_at: '2025-04-18', updated_at: '2025-04-18', record_type: 'startup' },
-  { id: '6', name: 'Waste2Wealth', founder_name: 'Tigist Haile', email: null, pipeline_stage: 4, pipeline_status: 'incubating', is_competition_winner: true, department: 'Civil Engineering', advisor_id: '5', advisor_name: null, budget_requested: 150000, budget_approved: 120000, profit_share_total: 0, notes: 'Municipal waste processing and recycling', created_at: '2025-04-22', updated_at: '2025-04-22', record_type: 'startup' },
-  { id: '7', name: 'FarmData', founder_name: 'Kebede Asfaw', email: null, pipeline_stage: 0, pipeline_status: 'submitted', is_competition_winner: false, department: 'Mechanical Engineering', advisor_id: null, advisor_name: null, budget_requested: 0, budget_approved: 0, profit_share_total: 0, notes: 'IoT sensors for farm monitoring', created_at: '2025-04-15', updated_at: '2025-04-15', record_type: 'startup' },
-  { id: '8', name: 'CraftHub', founder_name: 'Meron Teshome', email: null, pipeline_stage: 5, pipeline_status: 'graduated', is_competition_winner: true, department: 'Architecture', advisor_id: '6', advisor_name: null, budget_requested: 60000, budget_approved: 50000, profit_share_total: 120000, notes: 'Digital marketplace for Ethiopian artisans', created_at: '2025-04-10', updated_at: '2025-04-10', record_type: 'startup' },
-  { id: '9', name: 'SolarCharge', founder_name: 'Bereket Alemayehu', email: null, pipeline_stage: 3, pipeline_status: 'competition_ready', is_competition_winner: false, department: 'Electrical Engineering', advisor_id: '6', advisor_name: null, budget_requested: 55000, budget_approved: 45000, profit_share_total: 0, notes: 'Portable solar charging stations', created_at: '2025-04-26', updated_at: '2025-04-26', record_type: 'startup' },
-  { id: '10', name: 'HealthBot', founder_name: 'Lidya Tadesse', email: null, pipeline_stage: 2, pipeline_status: 'under_review', is_competition_winner: false, department: 'Biotechnology', advisor_id: '7', advisor_name: null, budget_requested: 35000, budget_approved: 0, profit_share_total: 0, notes: 'AI health assistant for symptom checking', created_at: '2025-04-05', updated_at: '2025-04-05', record_type: 'startup' }
+  { id: '1', name: 'AgriTech Solutions', founder_name: 'Abebe Tadesse', email: null, pipeline_stage: 3, pipeline_status: 'competition_ready', is_competition_winner: false, department: 'Software Engineering', advisor_id: '3', advisor_name: null, budget_requested: 45000, budget_approved: 35000, notes: 'Smart irrigation system for smallholder farmers', created_at: '2025-04-28', updated_at: '2025-04-28', record_type: 'startup' },
+  { id: '2', name: 'MediConnect', founder_name: 'Hiwot Girma', email: null, pipeline_stage: 4, pipeline_status: 'incubating', is_competition_winner: true, department: 'Biotechnology', advisor_id: '3', advisor_name: null, budget_requested: 120000, budget_approved: 100000, notes: 'Telemedicine platform for rural healthcare', created_at: '2025-04-25', updated_at: '2025-04-25', record_type: 'startup' },
+  { id: '3', name: 'GreenBuild', founder_name: 'Dawit Mekonnen', email: null, pipeline_stage: 2, pipeline_status: 'prototyping', is_competition_winner: false, department: 'Architecture', advisor_id: '4', advisor_name: null, budget_requested: 25000, budget_approved: 0, notes: 'Sustainable building materials from local waste', created_at: '2025-04-20', updated_at: '2025-04-20', record_type: 'startup' },
+  { id: '4', name: 'PowerGrid AI', founder_name: 'Selam Alemu', email: null, pipeline_stage: 4, pipeline_status: 'incubating', is_competition_winner: true, department: 'Electrical Engineering', advisor_id: '4', advisor_name: null, budget_requested: 85000, budget_approved: 75000, notes: 'AI-powered energy distribution optimization', created_at: '2025-04-29', updated_at: '2025-04-29', record_type: 'startup' },
+  { id: '5', name: 'EduSpark', founder_name: 'Yonas Bekele', email: null, pipeline_stage: 1, pipeline_status: 'under_review', is_competition_winner: false, department: 'Software Engineering', advisor_id: '5', advisor_name: null, budget_requested: 0, budget_approved: 0, notes: 'Gamified STEM learning platform for K-12', created_at: '2025-04-18', updated_at: '2025-04-18', record_type: 'startup' },
+  { id: '6', name: 'Waste2Wealth', founder_name: 'Tigist Haile', email: null, pipeline_stage: 4, pipeline_status: 'incubating', is_competition_winner: true, department: 'Civil Engineering', advisor_id: '5', advisor_name: null, budget_requested: 150000, budget_approved: 120000, notes: 'Municipal waste processing and recycling', created_at: '2025-04-22', updated_at: '2025-04-22', record_type: 'startup' },
+  { id: '7', name: 'FarmData', founder_name: 'Kebede Asfaw', email: null, pipeline_stage: 0, pipeline_status: 'submitted', is_competition_winner: false, department: 'Mechanical Engineering', advisor_id: null, advisor_name: null, budget_requested: 0, budget_approved: 0, notes: 'IoT sensors for farm monitoring', created_at: '2025-04-15', updated_at: '2025-04-15', record_type: 'startup' },
+  { id: '8', name: 'CraftHub', founder_name: 'Meron Teshome', email: null, pipeline_stage: 5, pipeline_status: 'graduated', is_competition_winner: true, department: 'Architecture', advisor_id: '6', advisor_name: null, budget_requested: 60000, budget_approved: 50000, notes: 'Digital marketplace for Ethiopian artisans', created_at: '2025-04-10', updated_at: '2025-04-10', record_type: 'startup' },
+  { id: '9', name: 'SolarCharge', founder_name: 'Bereket Alemayehu', email: null, pipeline_stage: 3, pipeline_status: 'competition_ready', is_competition_winner: false, department: 'Electrical Engineering', advisor_id: '6', advisor_name: null, budget_requested: 55000, budget_approved: 45000, notes: 'Portable solar charging stations', created_at: '2025-04-26', updated_at: '2025-04-26', record_type: 'startup' },
+  { id: '10', name: 'HealthBot', founder_name: 'Lidya Tadesse', email: null, pipeline_stage: 2, pipeline_status: 'under_review', is_competition_winner: false, department: 'Biotechnology', advisor_id: '7', advisor_name: null, budget_requested: 35000, budget_approved: 0, notes: 'AI health assistant for symptom checking', created_at: '2025-04-05', updated_at: '2025-04-05', record_type: 'startup' }
 ];
 
 export const notifications: Notification[] = [
@@ -56,8 +56,6 @@ export const competitions: Competition[] = [
 ];
 
 export const budgetRequests: BudgetRequest[] = [];
-
-export const profitShareReports: ProfitReport[] = [];
 
 export const assessments: Assessment[] = [
   { id: '1', startupId: '1', startupName: 'AgriTech Solutions', idea: 'Smart irrigation for smallholder farmers', submittedDate: '2025-04-20', urgency: 'upcoming', status: 'pending' },
@@ -106,15 +104,15 @@ export const advisors = [
 ];
 
 export const quarterlyData = [
-  { quarter: 'Q1 2023', startupsEntered: 8, graduated: 2, profitShare: 15000, successRate: 65 },
-  { quarter: 'Q2 2023', startupsEntered: 12, graduated: 3, profitShare: 28000, successRate: 70 },
-  { quarter: 'Q3 2023', startupsEntered: 10, graduated: 2, profitShare: 22000, successRate: 68 },
-  { quarter: 'Q4 2023', startupsEntered: 15, graduated: 5, profitShare: 45000, successRate: 75 },
-  { quarter: 'Q1 2024', startupsEntered: 14, graduated: 4, profitShare: 38000, successRate: 72 },
-  { quarter: 'Q2 2024', startupsEntered: 18, graduated: 6, profitShare: 62000, successRate: 78 },
-  { quarter: 'Q3 2024', startupsEntered: 16, graduated: 5, profitShare: 55000, successRate: 80 },
-  { quarter: 'Q4 2024', startupsEntered: 20, graduated: 8, profitShare: 78000, successRate: 82 },
-  { quarter: 'Q1 2025', startupsEntered: 22, graduated: 7, profitShare: 85000, successRate: 85 }
+  { quarter: 'Q1 2023', startupsEntered: 8, graduated: 2, successRate: 65 },
+  { quarter: 'Q2 2023', startupsEntered: 12, graduated: 3, successRate: 70 },
+  { quarter: 'Q3 2023', startupsEntered: 10, graduated: 2, successRate: 68 },
+  { quarter: 'Q4 2023', startupsEntered: 15, graduated: 5, successRate: 75 },
+  { quarter: 'Q1 2024', startupsEntered: 14, graduated: 4, successRate: 72 },
+  { quarter: 'Q2 2024', startupsEntered: 18, graduated: 6, successRate: 78 },
+  { quarter: 'Q3 2024', startupsEntered: 16, graduated: 5, successRate: 80 },
+  { quarter: 'Q4 2024', startupsEntered: 20, graduated: 8, successRate: 82 },
+  { quarter: 'Q1 2025', startupsEntered: 22, graduated: 7, successRate: 85 }
 ];
 
 export const pipelineDistribution = [
@@ -126,18 +124,6 @@ export const pipelineDistribution = [
   { stage: 'Business', count: 4, label: 'Business Launch' },
   { stage: 'Revenue', count: 3, label: 'Revenue Stage' },
   { stage: 'Exit', count: 2, label: 'Graduation' }
-];
-
-export const profitShareByQuarter = [
-  { quarter: 'Q1 2023', amount: 15000 },
-  { quarter: 'Q2 2023', amount: 28000 },
-  { quarter: 'Q3 2023', amount: 22000 },
-  { quarter: 'Q4 2023', amount: 45000 },
-  { quarter: 'Q1 2024', amount: 38000 },
-  { quarter: 'Q2 2024', amount: 62000 },
-  { quarter: 'Q3 2024', amount: 55000 },
-  { quarter: 'Q4 2024', amount: 78000 },
-  { quarter: 'Q1 2025', amount: 85000 }
 ];
 
 export const stageNames = [

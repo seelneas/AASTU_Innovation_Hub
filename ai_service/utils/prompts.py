@@ -126,7 +126,6 @@ Program overview:
 - Review: Mentors and coordinators review submissions; outcomes include approve, request revision, or reject.
 - Pipeline after approval: Stage 2 Prototyping → Stage 3 Competition readiness → Stage 4 Incubation → Stage 5 Graduated.
 - Expectations: Clear problem statement, measurable objectives, realistic timeline/budget, team roles, mentor feedback.
-- Profit share: University 10% interest per the profit-share agreement.
 
 Platform navigation (CRITICAL):
 - The JSON context includes "platform_navigation" with label, path, and description for each area.

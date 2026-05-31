@@ -77,3 +77,22 @@ class GuideChatRequest(BaseModel):
 
 class GuideChatResponse(BaseModel):
     reply: str
+
+
+# ── Opportunities Scraper ──────────────────────────────────────────────────────
+
+class OpportunityScrapeRequest(BaseModel):
+    keywords: Optional[List[str]] = None  # extra search terms e.g. ["Ethiopia", "AI"]
+
+class Opportunity(BaseModel):
+    title: str
+    type: str           # "hackathon" | "grant" | "competition" | "conference" | "other"
+    description: str
+    deadline: Optional[str] = None
+    url: str
+    source: str
+    relevance_score: float  # 0–10
+
+class OpportunityScrapeResponse(BaseModel):
+    opportunities: List[Opportunity]
+    total: int

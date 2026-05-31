@@ -8,6 +8,7 @@ import {
   FileEdit, Send, Eye, Download, Plus,
   Package, BarChart2, Crown, UserPlus, UserMinus,
   CalendarClock, MapPin, Video, MessageSquare, ExternalLink,
+  Sparkles, RefreshCw,
 } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
@@ -35,6 +36,7 @@ import {
 import { ProgressReportForm } from '@/components/ProgressReportForm';
 import { AssessmentDetailCard } from '@/components/AssessmentDetailCard';
 import { getWindowStatus, type WindowStatus } from '@/services/windowService';
+import { listOpportunities, type PublishedOpportunity } from '@/services/opportunityService';
 import { getOpenCompetitions, registerForCompetition, unregisterFromCompetition, type InnovatorCompetition, type EligibilityDetail } from '@/services/competitionService';
 import {
   getStartupMeetings, getStartupResources, getMyReviewSubmissions,
@@ -1116,6 +1118,110 @@ function isRequiredEventForMe(ev: EventItem, pipelineStage: number | null): bool
   return (ev.pipeline_stages ?? []).includes(pipelineStage);
 }
 
+// ── Opportunities View ────────────────────────────────────────────────────────
+
+const OPP_TYPE_COLORS: Record<string, string> = {
+  hackathon:   'bg-purple-100 text-purple-700',
+  grant:       'bg-green-100 text-green-700',
+  competition: 'bg-amber-100 text-amber-700',
+  conference:  'bg-blue-100 text-blue-700',
+  other:       'bg-gray-100 text-gray-600',
+};
+
+function OpportunitiesView() {
+  const [opportunities, setOpportunities] = useState<PublishedOpportunity[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await listOpportunities();
+      setOpportunities(res.data);
+    } catch {
+      setError('Failed to load opportunities.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  if (loading) return (
+    <div className="flex justify-center py-20">
+      <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-xl font-black text-foreground flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-primary" /> Opportunities
+          </h2>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            Hackathons, grants, and competitions curated by your coordinators and mentors.
+          </p>
+        </div>
+        <button onClick={load} className="p-2 rounded-lg hover:bg-secondary transition text-muted-foreground">
+          <RefreshCw className="w-4 h-4" />
+        </button>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
+          <AlertCircle className="w-4 h-4 shrink-0" /> {error}
+        </div>
+      )}
+
+      {!error && opportunities.length === 0 && (
+        <div className="text-center py-16 text-muted-foreground">
+          <Sparkles className="w-10 h-10 mx-auto mb-3 opacity-30" />
+          <p className="font-semibold">No opportunities posted yet</p>
+          <p className="text-sm mt-1">Your coordinators and mentors will post relevant opportunities here.</p>
+        </div>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        {opportunities.map(opp => (
+          <div key={opp.id} className="rounded-xl border border-border bg-card p-4 flex flex-col gap-3">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap mb-1">
+                <span className={cn('text-xs font-bold px-2 py-0.5 rounded-full capitalize', OPP_TYPE_COLORS[opp.type] || OPP_TYPE_COLORS.other)}>
+                  {opp.type}
+                </span>
+                {opp.deadline && (
+                  <span className="text-xs text-muted-foreground">Deadline: {opp.deadline}</span>
+                )}
+              </div>
+              <h3 className="font-bold text-sm text-foreground leading-snug">{opp.title}</h3>
+            </div>
+            {opp.description && (
+              <p className="text-xs text-muted-foreground leading-relaxed line-clamp-4">{opp.description}</p>
+            )}
+            <div className="flex items-center gap-2 mt-auto">
+              {opp.url && (
+                <a
+                  href={opp.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1 text-xs text-primary hover:underline font-medium"
+                >
+                  <ExternalLink className="w-3 h-3" /> Apply / Learn More
+                </a>
+              )}
+              <span className="text-xs text-muted-foreground ml-auto">
+                via {opp.source || opp.posted_by_name || 'staff'}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function EventsView({ pipelineStage }: { pipelineStage: number | null }) {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -2060,11 +2166,12 @@ export function InnovatorDashboard() {
       {activeTab === 'startup' && <StartupView applications={allApplications} />}
       {activeTab === 'overview' && <OverviewView stats={stats} user={user} windowStatus={windowStatus} allApplications={allApplications} />}
       {activeTab === 'events' && <EventsView pipelineStage={pipelineStage} />}
+      {activeTab === 'opportunities' && <OpportunitiesView />}
       {activeTab === 'resources' && <ResourcesView startupId={startupId} pipelineStage={pipelineStage} />}
       {activeTab === 'incubation' && <IncubationView startupId={startupId} isWinner={approvedApp?.is_competition_winner ?? false} initialSubTab={activeSubTab} />}
       {activeTab === 'competitions' && <CompetitionsView />}
 
-      {!['overview', 'startup', 'events', 'resources', 'incubation', 'competitions'].includes(activeTab) && (
+      {!['overview', 'startup', 'events', 'opportunities', 'resources', 'incubation', 'competitions'].includes(activeTab) && (
         <OverviewView stats={stats} user={user} windowStatus={windowStatus} allApplications={allApplications} />
       )}
     </div>

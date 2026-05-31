@@ -24,7 +24,6 @@ export interface PipelineItem {
   advisor_name: string | null;
   budget_requested: number | null;
   budget_approved: number | null;
-  profit_share_total: number;
   notes: string | null;
   created_at: string;
   updated_at: string;

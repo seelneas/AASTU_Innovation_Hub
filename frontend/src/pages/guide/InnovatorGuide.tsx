@@ -36,13 +36,8 @@ export function InnovatorGuide() {
             number, and symbol) and accept the{' '}
             <Link to="/legal/terms-of-service" className="text-primary hover:underline">
               Terms of Service
-            </Link>{' '}
-            and{' '}
-            <Link to="/legal/profit-share-agreement" className="text-primary hover:underline">
-              Profit Share Agreement
             </Link>
-            . The profit-share document explains the University&apos;s <strong>10% interest</strong> in your idea and
-            project, whether it succeeds or fails.
+            .
           </li>
         </ul>
         <p>
@@ -178,14 +173,6 @@ export function InnovatorGuide() {
           <li><strong>Grant evidence</strong> and disbursement records (budgets up to program limits, e.g. 500,000 ETB where applicable)</li>
         </ul>
         <p>
-          You report <strong>profit and revenue</strong> through the platform when required. The University&apos;s{' '}
-          <strong>10% profit share</strong> applies per the{' '}
-          <Link to="/legal/profit-share-agreement" className="text-primary hover:underline">
-            Profit Share Agreement
-          </Link>
-          , including after graduation for commercialized outcomes tied to the project.
-        </p>
-        <p>
           Coordinators and UIL may connect incubating startups with verified <strong>investors</strong> who applied
           through a separate onboarding process.
         </p>
@@ -194,8 +181,8 @@ export function InnovatorGuide() {
       <LegalSection title="9. Graduation and public showcase">
         <p>
           When you complete program requirements—final reports, business metrics, and panel expectations—your startup
-          moves to <strong>Graduated</strong> status. You operate more independently while remaining subject to
-          reporting and profit-share obligations tied to the original project.
+          moves to <strong>Graduated</strong> status. You operate more independently while remaining part of the
+          AASTU Innovation Hub alumni network.
         </p>
         <p>
           Selected information (project name, department, summary, stage, funding summaries) may appear on the public{' '}

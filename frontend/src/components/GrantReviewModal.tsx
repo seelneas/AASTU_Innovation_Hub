@@ -192,9 +192,6 @@ export function GrantReviewModal({ grant, onClose, onDecision, canDecide }: Gran
                     {profile.budget_approved != null && (
                       <InfoRow label="Total Budget Approved" value={`${fmt(profile.budget_approved)} ETB`} />
                     )}
-                    {profile.profit_share_total > 0 && (
-                      <InfoRow label="Profit Share" value={`${fmt(profile.profit_share_total)} ETB`} />
-                    )}
                   </div>
 
                   {profile.notes && (

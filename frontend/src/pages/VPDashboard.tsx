@@ -8,13 +8,13 @@ import {
   FileText, Search, Cpu, Trophy,
 } from 'lucide-react';
 import {
-  BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell,
 } from 'recharts';
 import { getPendingGrants } from '@/services/grantService';
 import { GrantReviewModal } from '@/components/GrantReviewModal';
 import { getPendingAgreementLetters, signDocument, getAgreementPdfUrl, getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
-import { vpService, type VPDashboardStats, type ProfitReportRow, type IncubationCohorts } from '@/services/vpService';
+import { vpService, type VPDashboardStats, type IncubationCohorts } from '@/services/vpService';
 import type { GrantRequest, IncubationDocument, AwardLetter } from '@/types';
 import { ScrollToSign } from '@/components/ScrollToSign';
 import { AgreementLetterTemplate } from '@/components/DocumentTemplates';
@@ -364,7 +364,7 @@ function MetricsSection() {
   if (loading) return <SectionLoader />;
   if (error || !stats) return <SectionError message={error || 'No data available.'} />;
 
-  const { metrics, pipeline_distribution, quarterly_profit_trend } = stats;
+  const { metrics, pipeline_distribution } = stats;
 
   const metricCards = [
     {
@@ -376,11 +376,6 @@ function MetricsSection() {
       label: 'Graduated',
       value: metrics.graduated_count.toString(),
       icon: GraduationCap,
-    },
-    {
-      label: 'Profit Share',
-      value: `${(metrics.total_profit_share_etb / 1000000).toFixed(1)}M ETB`,
-      icon: DollarSign,
     },
     {
       label: 'Grants Approved',
@@ -438,29 +433,6 @@ function MetricsSection() {
           ))}
         </div>
 
-        <div className="bg-card rounded-xl border border-border p-5">
-          <h3 className="font-semibold text-foreground mb-4">Quarterly Profit Share</h3>
-          <div className="h-52">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={quarterly_profit_trend}>
-                <defs>
-                  <linearGradient id="colorProfitM" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2D5A27" stopOpacity={0.1} />
-                    <stop offset="95%" stopColor="#2D5A27" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                <XAxis dataKey="quarter" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `${v / 1000}k`} />
-                <Tooltip
-                  contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}
-                  formatter={(value: number) => [`${value.toLocaleString()} ETB`, 'Profit Share']}
-                />
-                <Area type="monotone" dataKey="amount" stroke="#2D5A27" strokeWidth={2} fill="url(#colorProfitM)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
       </div>
     </motion.div>
   );
@@ -571,71 +543,6 @@ function BudgetsSection() {
           canDecide={selectedGrant.status === 'pending_vp'}
         />
       )}
-    </motion.div>
-  );
-}
-
-// ── Profit Share ──────────────────────────────────────────────────────────────
-
-function ProfitShareSection() {
-  const [rows, setRows] = useState<ProfitReportRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    vpService.getProfitReports()
-      .then(setRows)
-      .catch(() => setError('Failed to load profit reports.'))
-      .finally(() => setLoading(false));
-  }, []);
-
-  const totalUniversityShare = rows.reduce((s, r) => s + r.university_share, 0);
-
-  if (loading) return <SectionLoader />;
-  if (error) return <SectionError message={error} />;
-
-  return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold text-foreground">Profit Share by Startup</h2>
-        <p className="text-sm text-muted-foreground mt-1">University retains 10% of declared profit per incubation agreement.</p>
-      </div>
-
-      {totalUniversityShare > 0 && (
-        <div className="bg-primary/5 border border-primary/20 rounded-xl px-5 py-4 flex items-center justify-between">
-          <span className="text-sm font-medium text-foreground">Total University Share Collected</span>
-          <span className="text-lg font-bold text-primary">{totalUniversityShare.toLocaleString()} ETB</span>
-        </div>
-      )}
-
-      <div className="bg-card rounded-xl border border-border overflow-hidden">
-        {rows.length === 0 ? (
-          <div className="px-4 py-8 text-center text-sm text-muted-foreground">No profit reports submitted yet.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-50 dark:bg-secondary border-b border-border">
-                <tr>
-                  {['Startup', 'Quarter', 'Revenue (ETB)', 'Profit (ETB)', 'Uni. Share (10%)'].map(h => (
-                    <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {rows.map((r) => (
-                  <tr key={r.id} className="hover:bg-secondary transition-colors">
-                    <td className="px-4 py-3 text-sm font-medium text-foreground">{r.startup_name}</td>
-                    <td className="px-4 py-3 text-sm text-muted-foreground">{r.quarter}</td>
-                    <td className="px-4 py-3 text-sm text-muted-foreground">{r.revenue.toLocaleString()}</td>
-                    <td className="px-4 py-3 text-sm text-muted-foreground">{r.profit.toLocaleString()}</td>
-                    <td className="px-4 py-3 text-sm font-medium text-primary">{r.university_share.toLocaleString()} ETB</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
     </motion.div>
   );
 }
@@ -985,8 +892,7 @@ export function VPDashboard() {
 
   if (tab === 'metrics') return <MetricsSection />;
   if (tab === 'budgets') return <BudgetsSection />;
-  if (tab === 'profit') return <ProfitShareSection />;
-  if (tab === 'agreements') return <AgreementsSection />;
+if (tab === 'agreements') return <AgreementsSection />;
   if (tab === 'award-letters') return <AwardLettersSection />;
   if (tab === 'cohorts') return <CohortsSection />;
   return <OverviewSection />;

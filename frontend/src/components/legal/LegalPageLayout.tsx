@@ -45,9 +45,6 @@ export function LegalPageLayout({
             <Link to="/legal/terms-of-service" className="text-primary hover:underline">
               Terms of Service
             </Link>
-            <Link to="/legal/profit-share-agreement" className="text-primary hover:underline">
-              Profit Share Agreement
-            </Link>
             <Link to="/register" className="text-muted-foreground hover:text-foreground">
               Create account
             </Link>

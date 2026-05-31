@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
-  Users, DollarSign, TrendingUp,
+  Users, TrendingUp,
   GraduationCap, Quote, Loader2, Download, AlertCircle, Trophy, Calendar,
 } from 'lucide-react';
 import {
@@ -68,13 +68,6 @@ function OverviewSection() {
       color: 'bg-primary/10 text-primary',
     },
     {
-      label: 'Profit to University',
-      value: `${(m.profit_to_university_etb / 1000).toFixed(0)}K`,
-      sub: 'ETB (10%)',
-      icon: DollarSign,
-      color: 'bg-amber-100 text-amber-700',
-    },
-    {
       label: 'Jobs Created',
       value: m.total_jobs_created.toString(),
       icon: Users,
@@ -104,7 +97,6 @@ function OverviewSection() {
             </div>
             <p className="text-3xl font-bold text-foreground">{card.value}</p>
             <p className="text-xs text-muted-foreground mt-1">{card.label}</p>
-            {card.sub && <p className="text-xs text-primary font-medium mt-0.5">{card.sub}</p>}
           </motion.div>
         ))}
       </div>
@@ -156,10 +148,9 @@ function ImpactSection() {
   const m = stats.impact_metrics;
 
   const metricCards = [
-    { label: 'Startups Graduated',  value: m.startups_graduated.toString(),                       icon: GraduationCap, color: 'bg-primary/10 text-primary' },
-    { label: 'Profit to University', value: `${(m.profit_to_university_etb / 1000).toFixed(0)}K`, icon: DollarSign,    color: 'bg-amber-100 text-amber-700' },
-    { label: 'Jobs Created',         value: m.total_jobs_created.toString(),                       icon: Users,         color: 'bg-blue-100 text-blue-700' },
-    { label: 'Total Startups',       value: m.total_startups.toString(),                           icon: TrendingUp,    color: 'bg-purple-100 text-purple-700' },
+    { label: 'Startups Graduated', value: m.startups_graduated.toString(),  icon: GraduationCap, color: 'bg-primary/10 text-primary' },
+    { label: 'Jobs Created',       value: m.total_jobs_created.toString(),  icon: Users,         color: 'bg-blue-100 text-blue-700' },
+    { label: 'Total Startups',     value: m.total_startups.toString(),      icon: TrendingUp,    color: 'bg-purple-100 text-purple-700' },
   ];
 
   return (
@@ -265,7 +256,7 @@ function PerformanceSection() {
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
       <div>
         <h2 className="text-lg font-semibold text-foreground">Quarterly Performance</h2>
-        <p className="text-sm text-muted-foreground mt-1">Program throughput, profit-share collection, and cohort success rates over time.</p>
+        <p className="text-sm text-muted-foreground mt-1">Program throughput and cohort success rates over time.</p>
       </div>
 
       <div className="bg-card rounded-xl border border-border p-5">
@@ -292,7 +283,7 @@ function PerformanceSection() {
           <table className="w-full">
             <thead className="bg-gray-50 dark:bg-secondary border-b border-border">
               <tr>
-                {['Quarter', 'Entered', 'Graduated', 'Profit Share (ETB)', 'Success Rate'].map(h => (
+                {['Quarter', 'Entered', 'Graduated', 'Success Rate'].map(h => (
                   <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">{h}</th>
                 ))}
               </tr>
@@ -303,7 +294,6 @@ function PerformanceSection() {
                   <td className="px-4 py-3 text-sm font-medium text-foreground">{q.quarter}</td>
                   <td className="px-4 py-3 text-sm text-muted-foreground">{q.startupsEntered}</td>
                   <td className="px-4 py-3 text-sm text-muted-foreground">{q.graduated}</td>
-                  <td className="px-4 py-3 text-sm font-medium text-primary">{q.profitShare.toLocaleString()}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <div className="w-20 h-2 bg-primary/10 rounded-full overflow-hidden">

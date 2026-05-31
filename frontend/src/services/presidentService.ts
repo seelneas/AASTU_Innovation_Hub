@@ -2,7 +2,6 @@ import api from '@/lib/api';
 
 export interface ImpactMetrics {
   startups_graduated: number;
-  profit_to_university_etb: number;
   total_jobs_created: number;
   total_startups: number;
   business_stage_plus: number;
@@ -23,7 +22,6 @@ export interface QuarterlySnapshot {
   quarter: string;
   startupsEntered: number;
   graduated: number;
-  profitShare: number;
   successRate: number;
 }
 

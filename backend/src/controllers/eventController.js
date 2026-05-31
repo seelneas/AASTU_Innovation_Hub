@@ -1,6 +1,7 @@
 const db = require('../config/db');
 const { createNotificationInternal } = require('./notificationController');
-const { getAuthUserId, materializeMandatoryAudience } = require('../utils/eventAudience');
+const { getAuthUserId, materializeMandatoryAudience, getOptionalUrgentAudience } = require('../utils/eventAudience');
+const { sendUrgentEventAlert } = require('../services/emailService');
 
 const STAGE_LABELS = {
   2: 'Prototyping',
@@ -94,7 +95,7 @@ exports.createEvent = async (req, res) => {
   try {
     const {
       title, description, event_type, phase, date, location, max_attendees,
-      rubric_id, audience_mode, pipeline_stages, requires_bus,
+      rubric_id, audience_mode, pipeline_stages, requires_bus, is_urgent,
     } = req.body;
     const organizerId = getAuthUserId(req);
 
@@ -117,22 +118,35 @@ exports.createEvent = async (req, res) => {
       });
     }
 
+    const urgent = Boolean(is_urgent);
+
     const result = await db.query(
       `INSERT INTO events (
          title, description, event_type, phase, date, location, organizer_id,
-         max_attendees, rubric_id, audience_mode, pipeline_stages, requires_bus
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+         max_attendees, rubric_id, audience_mode, pipeline_stages, requires_bus, is_urgent
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
       [
         title, description || null, event_type, phase, date, location || null, organizerId,
         max_attendees || null, rubric_id || null,
-        mode, stages, Boolean(requires_bus),
+        mode, stages, Boolean(requires_bus), urgent,
       ]
     );
 
     const event = result.rows[0];
     let enrolled = 0;
     if (mode === 'mandatory') {
+      // materializeMandatoryAudience sends email alerts internally when event.is_urgent
       enrolled = await materializeMandatoryAudience(event);
+    } else if (urgent) {
+      // Optional urgent event: email all users in the relevant phase audience
+      const audience = await getOptionalUrgentAudience(event);
+      await Promise.allSettled(
+        audience.map((u) =>
+          sendUrgentEventAlert(u, event).catch((err) =>
+            console.error(`[EventEmail] Failed to send urgent alert to ${u.email}:`, err.message)
+          )
+        )
+      );
     }
 
     res.status(201).json({
