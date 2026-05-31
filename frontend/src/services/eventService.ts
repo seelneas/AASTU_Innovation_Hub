@@ -22,6 +22,7 @@ export interface EventItem {
   audience_mode: EventAudienceMode;
   pipeline_stages: number[];
   requires_bus: boolean;
+  is_urgent: boolean;
   created_at: string;
   is_mandatory_for_me?: boolean;
   is_registered?: boolean;
@@ -66,6 +67,7 @@ export interface CreateEventPayload {
   audience_mode?: EventAudienceMode;
   pipeline_stages?: number[];
   requires_bus?: boolean;
+  is_urgent?: boolean;
 }
 
 export interface RegisterEventPayload {

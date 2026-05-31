@@ -79,7 +79,6 @@ export interface Startup {
   advisor_name: string | null;
   budget_requested: number | null;
   budget_approved: number | null;
-  profit_share_total: number;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -130,21 +129,6 @@ export interface BudgetRequest {
   coordinator_forwarded_at: string | null;
 }
 
-export interface ProfitReport {
-  id: string;
-  startup_id: string;
-  startup_name: string;
-  founder_name: string;
-  pipeline_stage: number;
-  quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4';
-  year: number;
-  revenue: number;
-  profit: number;
-  university_share: number;
-  submitted_by_name: string | null;
-  submitted_at: string;
-  verified_at: string | null;
-}
 
 export interface Assessment {
   id: string;

@@ -11,7 +11,7 @@ const STAGE_LABELS = {
 
 /**
  * GET /api/v1/vp/dashboard-stats
- * Executive overview: key metrics, pipeline distribution, quarterly profit trend.
+ * Executive overview: key metrics, pipeline distribution, grant activity.
  */
 exports.getDashboardStats = async (req, res) => {
   try {
@@ -20,7 +20,6 @@ exports.getDashboardStats = async (req, res) => {
         SELECT
           COUNT(*) FILTER (WHERE pipeline_stage BETWEEN 2 AND 5)  AS active_startups,
           COUNT(*) FILTER (WHERE pipeline_status = 'graduated')    AS graduated_count,
-          COALESCE(SUM(profit_share_total), 0)                     AS total_profit_share_etb,
           COUNT(*) FILTER (WHERE pipeline_stage = 4)               AS active_incubation_cohorts,
           COUNT(*) FILTER (WHERE pipeline_stage = 5)               AS startups_graduated
         FROM startups
@@ -87,7 +86,6 @@ exports.getDashboardStats = async (req, res) => {
         metrics: {
           active_startups:           parseInt(s.active_startups),
           graduated_count:           parseInt(s.graduated_count),
-          total_profit_share_etb:    parseFloat(s.total_profit_share_etb),
           total_approved_grants_etb: parseFloat(grantRes.rows[0].total_approved_grants),
           active_incubation_cohorts: parseInt(s.active_incubation_cohorts),
           startups_graduated:        parseInt(s.startups_graduated),
@@ -100,21 +98,12 @@ exports.getDashboardStats = async (req, res) => {
           approved:    gs.approved    || 0,
           rejected:    gs.rejected    || 0,
         },
-        quarterly_profit_trend: [],
       },
     });
   } catch (err) {
     console.error('VP dashboard stats error:', err);
     res.status(500).json({ success: false, error: { code: 'INTERNAL_SERVER_ERROR', message: 'Failed to fetch VP dashboard stats.' } });
   }
-};
-
-/**
- * GET /api/v1/vp/profit-reports
- * Removed: profit_reports table was dropped in migration 033.
- */
-exports.getProfitReports = async (_req, res) => {
-  res.json({ success: true, data: [] });
 };
 
 /**

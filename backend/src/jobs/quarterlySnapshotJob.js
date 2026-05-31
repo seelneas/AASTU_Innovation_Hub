@@ -46,7 +46,6 @@ const getQuarterDateRange = (quarter, year) => {
  * Metrics:
  *   startups_entered  — startups created (created_at) during the quarter
  *   graduated         — startups that reached pipeline_stage = 7 (updated_at proxy)
- *   profit_share_etb  — SUM(university_share) from profit_reports for the quarter
  *   success_rate      — % of ALL programme startups that have reached stage ≥ 3
  *                       (Competition or beyond) at snapshot time; reflects overall
  *                       programme health and rises naturally as cohorts advance
@@ -56,7 +55,7 @@ const getQuarterDateRange = (quarter, year) => {
 const processQuarterlySnapshot = async (quarter, year) => {
   const { start, end } = getQuarterDateRange(quarter, year);
 
-  const [enteredRes, graduatedRes, profitRes, successRes] = await Promise.all([
+  const [enteredRes, graduatedRes, successRes] = await Promise.all([
     // Startups that entered the programme this quarter
     db.query(
       `SELECT COUNT(*) AS cnt FROM startups
@@ -74,14 +73,6 @@ const processQuarterlySnapshot = async (quarter, year) => {
       [start, end]
     ),
 
-    // University profit share from verified reports filed for this quarter
-    db.query(
-      `SELECT COALESCE(SUM(university_share), 0) AS total
-       FROM profit_reports
-       WHERE quarter = $1 AND year = $2`,
-      [quarter, year]
-    ),
-
     // Overall programme success rate: % of all startups at Competition stage or beyond
     db.query(
       `SELECT ROUND(
@@ -94,26 +85,25 @@ const processQuarterlySnapshot = async (quarter, year) => {
 
   const startupsEntered = parseInt(enteredRes.rows[0].cnt);
   const graduated       = parseInt(graduatedRes.rows[0].cnt);
-  const profitShareEtb  = parseFloat(profitRes.rows[0].total);
   const successRate     = parseFloat(successRes.rows[0].rate || 0);
 
   const snapshotRow = await db.query(
     `INSERT INTO quarterly_program_snapshots
        (quarter, year, startups_entered, graduated, profit_share_etb, success_rate)
-     VALUES ($1, $2, $3, $4, $5, $6)
+     VALUES ($1, $2, $3, $4, 0, $5)
      ON CONFLICT (quarter, year) DO UPDATE SET
        startups_entered = EXCLUDED.startups_entered,
        graduated        = EXCLUDED.graduated,
-       profit_share_etb = EXCLUDED.profit_share_etb,
+       profit_share_etb = 0,
        success_rate     = EXCLUDED.success_rate
      RETURNING *`,
-    [quarter, year, startupsEntered, graduated, profitShareEtb, successRate]
+    [quarter, year, startupsEntered, graduated, successRate]
   );
 
   logger.info(
     `[QuarterlySnapshot] ${quarter} ${year} saved — ` +
     `entered: ${startupsEntered}, graduated: ${graduated}, ` +
-    `profit share: ${profitShareEtb.toLocaleString()} ETB, success rate: ${successRate}%`
+    `success rate: ${successRate}%`
   );
 
   // Notify PRES and VP users
@@ -132,7 +122,7 @@ const processQuarterlySnapshot = async (quarter, year) => {
         `${quarter} ${year} Program Snapshot Generated`,
         `The ${quarter} ${year} quarterly program snapshot is ready: ` +
         `${startupsEntered} startup(s) entered, ${graduated} graduated, ` +
-        `${profitShareEtb.toLocaleString()} ETB profit share, ${successRate}% success rate.`,
+        `${successRate}% success rate.`,
         dashLinks[u.role] || '/dashboard'
       )
     )

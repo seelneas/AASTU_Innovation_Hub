@@ -5,7 +5,7 @@ import os
 
 load_dotenv()
 
-from routers import audit, guide
+from routers import audit, guide, opportunities
 
 app = FastAPI(
     title="AASTU Innovation Hub — AI Service",
@@ -27,6 +27,7 @@ app.add_middleware(
 
 app.include_router(audit.router, prefix="/audit", tags=["Innovation Audit"])
 app.include_router(guide.router, prefix="/guide", tags=["Innovator Guide"])
+app.include_router(opportunities.router, prefix="/opportunities", tags=["Opportunities Scraper"])
 
 
 @app.get("/", tags=["Health"])

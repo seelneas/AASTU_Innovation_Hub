@@ -79,6 +79,11 @@ const roleNavItems: Record<string, NavItem[]> = {
       icon: Calendar,
     },
     {
+      label: "Opportunities",
+      path: "/dashboard/innovator?tab=opportunities",
+      icon: Star,
+    },
+    {
       label: "Resources",
       path: "/dashboard/innovator?tab=resources",
       icon: Package,
@@ -100,6 +105,7 @@ const roleNavItems: Record<string, NavItem[]> = {
       icon: Users,
     },
     { label: "Events", path: "/dashboard/mentor?tab=events", icon: Calendar },
+    { label: "Opportunities", path: "/dashboard/mentor?tab=opportunities", icon: Star },
     {
       label: "Resource Listings",
       path: "/dashboard/mentor?tab=resource-listings",
@@ -191,11 +197,6 @@ const roleNavItems: Record<string, NavItem[]> = {
       icon: Building2,
     },
     {
-      label: "Invest. Interests",
-      path: "/dashboard/uil?tab=investor-interests",
-      icon: Handshake,
-    },
-    {
       label: "Agreements",
       path: "/dashboard/uil?tab=agreements",
       icon: FileText,
@@ -213,7 +214,6 @@ const roleNavItems: Record<string, NavItem[]> = {
     { label: "Dashboard", path: "/dashboard/vp", icon: LayoutDashboard },
     { label: "Metrics", path: "/dashboard/vp?tab=metrics", icon: BarChart3 },
     { label: "Budgets", path: "/dashboard/vp?tab=budgets", icon: Briefcase },
-    { label: "Profit Share", path: "/dashboard/vp?tab=profit", icon: Crown },
     {
       label: "Agreements",
       path: "/dashboard/vp?tab=agreements",

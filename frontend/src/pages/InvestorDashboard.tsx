@@ -469,25 +469,25 @@ function QuickContacts() {
     api.get('/chat/eligible-users').then(r => setContacts(r.data.data || [])).catch(() => {});
   }, []);
 
-  const uil = contacts.filter(u => u.role === 'UIL');
-  const crd = contacts.filter(u => u.role === 'CRD');
+  const uil = contacts.find(u => u.role === 'UIL');
+  const crd = contacts.find(u => u.role === 'CRD');
 
-  if (uil.length === 0 && crd.length === 0) return null;
+  if (!uil && !crd) return null;
 
   return (
     <div className="flex flex-wrap gap-2">
-      {crd.map(u => (
-        <button key={u.id} onClick={() => navigate(`/messages?u=${u.id}`)}
+      {crd && (
+        <button onClick={() => navigate(`/messages?u=${crd.id}`)}
           className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition">
           <Phone className="w-3.5 h-3.5" /> Contact Coordinator
         </button>
-      ))}
-      {uil.map(u => (
-        <button key={u.id} onClick={() => navigate(`/messages?u=${u.id}`)}
+      )}
+      {uil && (
+        <button onClick={() => navigate(`/messages?u=${uil.id}`)}
           className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-teal-50 text-teal-700 rounded-lg hover:bg-teal-100 transition">
           <MessageSquare className="w-3.5 h-3.5" /> Contact UIL Officer
         </button>
-      ))}
+      )}
     </div>
   );
 }

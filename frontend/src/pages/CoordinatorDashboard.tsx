@@ -9,7 +9,8 @@ import {
   X, Check, BookOpen, Calendar, Star,
   CalendarClock, FileText,
   Lock, Settings2, Trash2, Save,
-  Bell, MessageSquare, ChevronUp
+  Bell, MessageSquare, ChevronUp,
+  Sparkles, ExternalLink, Send
 } from 'lucide-react';
 import { UserManagement } from '@/components/UserManagement';
 import {
@@ -52,6 +53,10 @@ import {
 import { EventAttendancePanel } from '@/components/EventAttendancePanel';
 import { getAllAwardLetters, fetchPdfBlobUrl } from '@/services/incubationDocService';
 import { getAllGrants } from '@/services/grantService';
+import {
+  scrapeOpportunities, listOpportunities, publishOpportunity, deleteOpportunity,
+  type ScrapedOpportunity, type PublishedOpportunity,
+} from '@/services/opportunityService';
 import { toggleSeekingInvestment } from '@/services/investorService';
 import type { AwardLetter, GrantRequest } from '@/types';
 
@@ -542,9 +547,6 @@ function PipelineTab() {
                 )}
                 {viewItem.budget_approved != null && (
                   <div><p className="text-xs text-muted-foreground">Budget Approved</p><p className="font-medium">{fmt(viewItem.budget_approved)} ETB</p></div>
-                )}
-                {viewItem.profit_share_total > 0 && (
-                  <div><p className="text-xs text-muted-foreground">Profit Share</p><p className="font-medium">{fmt(viewItem.profit_share_total)} ETB</p></div>
                 )}
                 {viewItem.advisor_name && (
                   <div><p className="text-xs text-muted-foreground">Advisor</p><p className="font-medium">{viewItem.advisor_name}</p></div>
@@ -1928,12 +1930,15 @@ function FormBuilder({
   );
 }
 
+type WindowMode = 'view' | 'create' | 'form-step' | 'edit-form';
+
 function ApplicationWindowTab() {
   const [win, setWin] = useState<ApplicationWindow | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [error, setError] = useState('');
+  const [mode, setMode] = useState<WindowMode>('view');
   const [openDate, setOpenDate] = useState('');
   const [closeDate, setCloseDate] = useState('');
   const [maxProjects, setMaxProjects] = useState('');
@@ -1946,8 +1951,6 @@ function ApplicationWindowTab() {
     student: DEFAULT_STUDENT_FIELDS,
     staff: DEFAULT_STAFF_FIELDS,
   });
-  const [showFormStep, setShowFormStep] = useState(false);
-  const [showEditForm, setShowEditForm] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1969,25 +1972,36 @@ function ApplicationWindowTab() {
 
   useEffect(() => { load(); }, [load]);
 
-  const handleCreate = async () => {
+  const resetCreateForm = () => {
+    setOpenDate(''); setCloseDate(''); setMaxProjects('');
+    setPassingMark('50'); setNumEvaluators('3'); setError('');
+  };
+
+  const handleGoCreate = () => { resetCreateForm(); setMode('create'); };
+  const handleBack = () => { setError(''); setMode('view'); };
+
+  const handleAdvanceToFormStep = () => {
     if (!openDate) { setError('Open date is required.'); return; }
-    const mark = parseFloat(passingMark);
-    if (isNaN(mark) || mark < 0 || mark > 100) { setError('Passing mark must be between 0 and 100.'); return; }
-    const evaluators = parseInt(numEvaluators, 10);
-    if (isNaN(evaluators) || evaluators < 1 || evaluators > 10) { setError('Number of evaluators must be between 1 and 10.'); return; }
-    setSaving(true);
+    const m = parseFloat(passingMark);
+    if (isNaN(m) || m < 0 || m > 100) { setError('Passing mark must be between 0 and 100.'); return; }
+    const e = parseInt(numEvaluators, 10);
+    if (isNaN(e) || e < 1 || e > 10) { setError('Number of evaluators must be between 1 and 10.'); return; }
     setError('');
+    setMode('form-step');
+  };
+
+  const handleCreate = async () => {
+    setSaving(true); setError('');
     try {
       await createApplicationWindow({
         open_date: openDate,
         close_date: closeDate || undefined,
         max_projects: maxProjects ? parseInt(maxProjects) : undefined,
-        passing_mark: mark,
-        num_evaluators: evaluators,
+        passing_mark: parseFloat(passingMark),
+        num_evaluators: parseInt(numEvaluators, 10),
       });
       await updateFormConfig(formConfig);
-      setOpenDate(''); setCloseDate(''); setMaxProjects(''); setPassingMark('50'); setNumEvaluators('3');
-      setShowFormStep(false);
+      setMode('view');
       await load();
     } catch {
       setError('Failed to create application window.');
@@ -1998,47 +2012,29 @@ function ApplicationWindowTab() {
 
   const handleClose = async () => {
     setSaving(true);
-    try {
-      await closeApplicationWindow();
-      await load();
-    } catch {
-      setError('Failed to close window.');
-    } finally {
-      setSaving(false);
-    }
+    try { await closeApplicationWindow(); await load(); }
+    catch { setError('Failed to close window.'); }
+    finally { setSaving(false); }
   };
 
   const handleExtend = async () => {
     if (!extendDate) { setExtendError('New deadline is required.'); return; }
     if (win?.close_date && new Date(extendDate) <= new Date(win.close_date)) {
-      setExtendError('New deadline must be later than the current deadline.');
-      return;
+      setExtendError('New deadline must be later than the current deadline.'); return;
     }
-    setSaving(true);
-    setExtendError('');
+    setSaving(true); setExtendError('');
     try {
       await extendApplicationWindow(extendDate);
-      setExtendDate('');
-      setShowExtend(false);
-      await load();
-    } catch {
-      setExtendError('Failed to extend deadline.');
-    } finally {
-      setSaving(false);
-    }
+      setExtendDate(''); setShowExtend(false); await load();
+    } catch { setExtendError('Failed to extend deadline.'); }
+    finally { setSaving(false); }
   };
 
   const handleSaveFormConfig = async () => {
     setSavingConfig(true);
-    try {
-      await updateFormConfig(formConfig);
-      setShowEditForm(false);
-      await load();
-    } catch {
-      setError('Failed to save form configuration.');
-    } finally {
-      setSavingConfig(false);
-    }
+    try { await updateFormConfig(formConfig); setMode('view'); await load(); }
+    catch { setError('Failed to save form configuration.'); }
+    finally { setSavingConfig(false); }
   };
 
   const isOpen = win?.is_active && new Date() >= new Date(win.open_date) &&
@@ -2047,224 +2043,236 @@ function ApplicationWindowTab() {
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+
+      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-base font-semibold text-foreground">Application Window</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">Control when innovators can submit applications and configure the form fields</p>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Control when innovators can submit applications and configure the form fields
+          </p>
         </div>
+        {mode === 'view' && !loading && (
+          <button
+            onClick={handleGoCreate}
+            className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-semibold hover:bg-primary/90 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            Create Application Window
+          </button>
+        )}
+        {(mode === 'create' || mode === 'form-step' || mode === 'edit-form') && (
+          <button
+            onClick={handleBack}
+            className="flex items-center gap-2 px-3 py-1.5 border border-border rounded-lg text-sm font-medium hover:bg-secondary transition-colors"
+          >
+            <ChevronDown className="w-4 h-4 rotate-90" />
+            Back
+          </button>
+        )}
       </div>
 
       {error && <ErrorBanner message={error} onRetry={load} />}
-      {loading ? <LoadingSpinner /> : (
-        <>
-          {/* Step indicator — shown when creating a new window */}
-          {(!win || showFormStep) && (
-            <div className="flex items-center gap-3">
-              <div className={cn('flex items-center gap-2 text-xs font-medium', !showFormStep ? 'text-primary' : 'text-muted-foreground')}>
-                <span className={cn(
-                  'w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold',
-                  showFormStep ? 'bg-primary/20 text-primary' : 'bg-primary text-white'
-                )}>
-                  {showFormStep ? <Check className="w-3 h-3" /> : '1'}
-                </span>
-                Window Dates
-              </div>
-              <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />
-              <div className={cn('flex items-center gap-2 text-xs font-medium', showFormStep ? 'text-primary' : 'text-muted-foreground opacity-40')}>
-                <span className={cn(
-                  'w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold border-2',
-                  showFormStep ? 'border-primary bg-primary text-white' : 'border-border bg-background text-muted-foreground'
-                )}>2</span>
-                Configure Form
-              </div>
-            </div>
-          )}
 
-          {showFormStep ? (
-            /* Creation wizard — step 2: configure form */
-            <FormBuilder
-              config={formConfig}
-              onChange={setFormConfig}
-              saving={saving}
-              onSave={handleCreate}
-              hasWindow={true}
-              saveLabel="Open Window & Save Form"
-              onBack={() => { setShowFormStep(false); setError(''); }}
-            />
-          ) : showEditForm ? (
-            /* Edit existing window form config */
-            <FormBuilder
-              config={formConfig}
-              onChange={setFormConfig}
-              saving={savingConfig}
-              onSave={handleSaveFormConfig}
-              hasWindow={true}
-              saveLabel="Save Form Configuration"
-              onBack={() => setShowEditForm(false)}
-            />
-          ) : (
-            <>
-              <div className="grid lg:grid-cols-2 gap-5">
-                {/* Current window status */}
-                <div className="bg-card border border-border rounded-xl p-5 space-y-4">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Current Window</p>
-                  {win ? (
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-2">
-                        <span className={cn(
-                          'inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full',
-                          isFull ? 'bg-red-100 text-red-700' :
-                          isOpen ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
-                        )}>
-                          <span className={cn('w-1.5 h-1.5 rounded-full', isFull ? 'bg-red-500' : isOpen ? 'bg-green-500' : 'bg-amber-500')} />
-                          {isFull ? 'Full — Submissions Capped' : isOpen ? 'Open' : 'Closed / Scheduled'}
-                        </span>
+      {loading ? <LoadingSpinner /> : (
+        <AnimatePresence mode="wait">
+
+          {/* ── VIEW: current window status ── */}
+          {mode === 'view' && (
+            <motion.div key="view" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
+              className="bg-card border border-border rounded-xl p-6 space-y-4 max-w-xl"
+            >
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Current Window</p>
+              {win ? (
+                <div className="space-y-4">
+                  <span className={cn(
+                    'inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full',
+                    isFull ? 'bg-red-100 text-red-700' : isOpen ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
+                  )}>
+                    <span className={cn('w-1.5 h-1.5 rounded-full', isFull ? 'bg-red-500' : isOpen ? 'bg-green-500' : 'bg-amber-500')} />
+                    {isFull ? 'Full — Submissions Capped' : isOpen ? 'Open' : 'Closed / Scheduled'}
+                  </span>
+                  <div className="text-sm space-y-1.5 text-muted-foreground">
+                    <p><span className="font-medium text-foreground">Opens:</span> {new Date(win.open_date).toLocaleDateString('en-ET', { dateStyle: 'medium' })}</p>
+                    <p><span className="font-medium text-foreground">Closes:</span> {win.close_date ? new Date(win.close_date).toLocaleDateString('en-ET', { dateStyle: 'medium' }) : 'No deadline set'}</p>
+                    <p><span className="font-medium text-foreground">Cap:</span> {win.max_projects ?? 'No limit'}</p>
+                    <p><span className="font-medium text-foreground">Passing Mark:</span> {win.passing_mark ?? 50}/100</p>
+                    <p><span className="font-medium text-foreground">Evaluators (single area):</span> {win.num_evaluators ?? 3}</p>
+                    <p><span className="font-medium text-foreground">Submissions so far:</span> {win.submission_count}</p>
+                  </div>
+                  {win.is_active && (
+                    <div className="space-y-2 pt-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button onClick={() => { setShowExtend(v => !v); setExtendError(''); }} disabled={saving}
+                          className="flex items-center gap-2 text-xs px-3 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors disabled:opacity-50"
+                        >
+                          <CalendarClock className="w-3 h-3" /> Extend Deadline
+                        </button>
+                        <button onClick={handleClose} disabled={saving}
+                          className="flex items-center gap-2 text-xs px-3 py-1.5 bg-red-50 text-red-700 border border-red-200 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-50"
+                        >
+                          {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <X className="w-3 h-3" />}
+                          Close Window Now
+                        </button>
+                        <button onClick={() => setMode('edit-form')}
+                          className="flex items-center gap-2 text-xs px-3 py-1.5 bg-secondary border border-border rounded-lg hover:bg-muted transition-colors"
+                        >
+                          <Settings2 className="w-3 h-3" /> Edit Form Config
+                        </button>
                       </div>
-                      <div className="text-sm space-y-1.5 text-muted-foreground">
-                        <p><span className="font-medium text-foreground">Opens:</span> {new Date(win.open_date).toLocaleDateString('en-ET', { dateStyle: 'medium' })}</p>
-                        <p><span className="font-medium text-foreground">Closes:</span> {win.close_date ? new Date(win.close_date).toLocaleDateString('en-ET', { dateStyle: 'medium' }) : 'No deadline set'}</p>
-                        <p><span className="font-medium text-foreground">Cap:</span> {win.max_projects ?? 'No limit'}</p>
-                        <p><span className="font-medium text-foreground">Passing Mark:</span> {win.passing_mark ?? 50}/100</p>
-                        <p><span className="font-medium text-foreground">Evaluators (single area):</span> {win.num_evaluators ?? 3}</p>
-                        <p><span className="font-medium text-foreground">Submissions so far:</span> {win.submission_count}</p>
-                      </div>
-                      {win.is_active && (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <button
-                              onClick={() => { setShowExtend(v => !v); setExtendError(''); }}
-                              disabled={saving}
-                              className="flex items-center gap-2 text-xs px-3 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors disabled:opacity-50"
+                      {showExtend && (
+                        <div className="border border-blue-200 bg-blue-50/50 rounded-lg p-3 space-y-2">
+                          <p className="text-xs font-medium text-blue-800">Set new closing deadline</p>
+                          {extendError && <p className="text-xs text-red-600">{extendError}</p>}
+                          <input type="datetime-local" value={extendDate}
+                            min={win.close_date ? new Date(win.close_date).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16)}
+                            onChange={e => setExtendDate(e.target.value)}
+                            className="w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary"
+                          />
+                          <div className="flex gap-2">
+                            <button onClick={handleExtend} disabled={saving || !extendDate}
+                              className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
                             >
-                              <CalendarClock className="w-3 h-3" />
-                              Extend Deadline
+                              {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <CalendarClock className="w-3 h-3" />}
+                              Confirm Extension
                             </button>
-                            <button
-                              onClick={handleClose}
-                              disabled={saving}
-                              className="flex items-center gap-2 text-xs px-3 py-1.5 bg-red-50 text-red-700 border border-red-200 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-50"
-                            >
-                              {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <X className="w-3 h-3" />}
-                              Close Window Now
-                            </button>
-                            <button
-                              onClick={() => { setShowEditForm(true); setShowFormStep(false); }}
-                              className="flex items-center gap-2 text-xs px-3 py-1.5 bg-secondary border border-border rounded-lg hover:bg-muted transition-colors"
-                            >
-                              <Settings2 className="w-3 h-3" />
-                              Edit Form Config
-                            </button>
+                            <button onClick={() => { setShowExtend(false); setExtendDate(''); setExtendError(''); }}
+                              className="text-xs px-3 py-1.5 border border-border rounded-lg hover:bg-muted transition-colors"
+                            >Cancel</button>
                           </div>
-                          {showExtend && (
-                            <div className="border border-blue-200 bg-blue-50/50 rounded-lg p-3 space-y-2">
-                              <p className="text-xs font-medium text-blue-800">Set new closing deadline</p>
-                              {extendError && <p className="text-xs text-red-600">{extendError}</p>}
-                              <input
-                                type="datetime-local"
-                                value={extendDate}
-                                min={win.close_date ? new Date(win.close_date).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16)}
-                                onChange={e => setExtendDate(e.target.value)}
-                                className="w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary"
-                              />
-                              <div className="flex gap-2">
-                                <button
-                                  onClick={handleExtend}
-                                  disabled={saving || !extendDate}
-                                  className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
-                                >
-                                  {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <CalendarClock className="w-3 h-3" />}
-                                  Confirm Extension
-                                </button>
-                                <button
-                                  onClick={() => { setShowExtend(false); setExtendDate(''); setExtendError(''); }}
-                                  className="text-xs px-3 py-1.5 border border-border rounded-lg hover:bg-muted transition-colors"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </div>
-                          )}
                         </div>
                       )}
                     </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">No application window has been created yet.</p>
                   )}
                 </div>
+              ) : (
+                <div className="py-6 text-center text-muted-foreground">
+                  <CalendarClock className="w-10 h-10 mx-auto mb-3 opacity-30" />
+                  <p className="font-semibold text-sm">No application window yet</p>
+                  <p className="text-xs mt-1">Click "Create Application Window" above to open one.</p>
+                </div>
+              )}
+            </motion.div>
+          )}
 
-                {/* Open new window */}
-                <div className="bg-card border border-border rounded-xl p-5 space-y-4">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Open New Window</p>
-                  <p className="text-xs text-muted-foreground">Creating a new window deactivates any existing one.</p>
-                  <div className="space-y-3">
-                    <div>
-                      <label className="text-xs font-medium text-foreground">Open Date <span className="text-red-500">*</span></label>
-                      <input type="datetime-local" value={openDate} onChange={e => setOpenDate(e.target.value)}
-                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
-                    </div>
-                    <div>
-                      <label className="text-xs font-medium text-foreground">Close Date <span className="text-muted-foreground">(optional)</span></label>
-                      <input type="datetime-local" value={closeDate} onChange={e => setCloseDate(e.target.value)}
-                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
-                    </div>
-                    <div>
-                      <label className="text-xs font-medium text-foreground">Max Projects <span className="text-muted-foreground">(optional)</span></label>
-                      <input type="number" min="1" value={maxProjects} onChange={e => setMaxProjects(e.target.value)}
-                        placeholder="Leave blank for no cap"
-                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
-                    </div>
-                    <div>
-                      <label className="text-xs font-medium text-foreground">
-                        Passing Mark <span className="text-red-500">*</span>
-                        <span className="ml-1 text-muted-foreground font-normal">(0 – 100)</span>
-                      </label>
-                      <p className="text-xs text-muted-foreground mt-0.5">Minimum average score across all evaluators required for auto-approval.</p>
-                      <input
-                        type="number" min="0" max="100" step="0.5"
-                        value={passingMark}
-                        onChange={e => setPassingMark(e.target.value)}
-                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-medium text-foreground">
-                        Evaluators per Project <span className="text-red-500">*</span>
-                        <span className="ml-1 text-muted-foreground font-normal">(1 – 10)</span>
-                      </label>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        How many mentors are assigned when a project has a <span className="font-medium">single</span> application area.
-                        For multiple areas the system assigns one least-loaded mentor per area automatically.
-                      </p>
-                      <input
-                        type="number" min="1" max="10" step="1"
-                        value={numEvaluators}
-                        onChange={e => setNumEvaluators(e.target.value)}
-                        className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary"
-                      />
-                    </div>
-                    <button
-                      onClick={() => {
-                        if (!openDate) { setError('Open date is required.'); return; }
-                        const m = parseFloat(passingMark);
-                        if (isNaN(m) || m < 0 || m > 100) { setError('Passing mark must be between 0 and 100.'); return; }
-                        const e = parseInt(numEvaluators, 10);
-                        if (isNaN(e) || e < 1 || e > 10) { setError('Number of evaluators must be between 1 and 10.'); return; }
-                        setError('');
-                        setShowFormStep(true);
-                      }}
-                      disabled={saving || !openDate}
-                      className="w-full flex items-center justify-center gap-2 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
-                    >
-                      Next: Configure Form
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
+          {/* ── CREATE: step 1 — window dates & settings ── */}
+          {mode === 'create' && (
+            <motion.div key="create" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
+              className="space-y-5"
+            >
+              {/* Step indicator */}
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 text-xs font-medium text-primary">
+                  <span className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold bg-primary text-white">1</span>
+                  Window Dates & Settings
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />
+                <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground opacity-40">
+                  <span className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold border-2 border-border bg-background">2</span>
+                  Configure Form
                 </div>
               </div>
 
-            </>
+              <div className="bg-card border border-border rounded-xl p-6 space-y-4 max-w-xl">
+                {win && (
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    Creating a new window will deactivate the current one.
+                  </div>
+                )}
+                <div>
+                  <label className="text-xs font-medium text-foreground">Open Date <span className="text-red-500">*</span></label>
+                  <input type="datetime-local" value={openDate} onChange={e => setOpenDate(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-foreground">Close Date <span className="text-muted-foreground font-normal">(optional)</span></label>
+                  <input type="datetime-local" value={closeDate} onChange={e => setCloseDate(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-foreground">Max Projects <span className="text-muted-foreground font-normal">(optional)</span></label>
+                  <input type="number" min="1" value={maxProjects} onChange={e => setMaxProjects(e.target.value)}
+                    placeholder="Leave blank for no cap"
+                    className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-foreground">
+                    Passing Mark <span className="text-red-500">*</span>
+                    <span className="ml-1 text-muted-foreground font-normal">(0 – 100)</span>
+                  </label>
+                  <p className="text-xs text-muted-foreground mt-0.5">Minimum average score across all evaluators required for auto-approval.</p>
+                  <input type="number" min="0" max="100" step="0.5" value={passingMark} onChange={e => setPassingMark(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-foreground">
+                    Evaluators per Project <span className="text-red-500">*</span>
+                    <span className="ml-1 text-muted-foreground font-normal">(1 – 10)</span>
+                  </label>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    How many mentors are assigned when a project has a <span className="font-medium">single</span> application area. For multiple areas the system assigns one least-loaded mentor per area automatically.
+                  </p>
+                  <input type="number" min="1" max="10" step="1" value={numEvaluators} onChange={e => setNumEvaluators(e.target.value)}
+                    className="mt-1 w-full px-3 py-2 border border-border rounded-lg text-sm bg-card focus:ring-2 focus:ring-primary" />
+                </div>
+                <button
+                  onClick={handleAdvanceToFormStep}
+                  disabled={!openDate}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 bg-primary text-primary-foreground rounded-lg text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50"
+                >
+                  Next: Configure Form <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </motion.div>
           )}
-        </>
+
+          {/* ── FORM-STEP: step 2 — form fields ── */}
+          {mode === 'form-step' && (
+            <motion.div key="form-step" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
+              className="space-y-5"
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                  <span className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold bg-primary/20 text-primary">
+                    <Check className="w-3 h-3" />
+                  </span>
+                  Window Dates & Settings
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />
+                <div className="flex items-center gap-2 text-xs font-medium text-primary">
+                  <span className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold border-2 border-primary bg-primary text-white">2</span>
+                  Configure Form
+                </div>
+              </div>
+              <FormBuilder
+                config={formConfig}
+                onChange={setFormConfig}
+                saving={saving}
+                onSave={handleCreate}
+                hasWindow={true}
+                saveLabel="Open Window & Save Form"
+                onBack={() => { setMode('create'); setError(''); }}
+              />
+            </motion.div>
+          )}
+
+          {/* ── EDIT-FORM: edit existing form config ── */}
+          {mode === 'edit-form' && (
+            <motion.div key="edit-form" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+              <FormBuilder
+                config={formConfig}
+                onChange={setFormConfig}
+                saving={savingConfig}
+                onSave={handleSaveFormConfig}
+                hasWindow={true}
+                saveLabel="Save Form Configuration"
+                onBack={() => setMode('view')}
+              />
+            </motion.div>
+          )}
+
+        </AnimatePresence>
       )}
     </motion.div>
   );
@@ -2796,6 +2804,7 @@ function EventsTab() {
     audience_mode: 'optional',
     pipeline_stages: [2, 3],
     requires_bus: false,
+    is_urgent: false,
   });
   const [saving, setSaving] = useState(false);
   const [attendanceEventId, setAttendanceEventId] = useState<string | null>(null);
@@ -2821,7 +2830,7 @@ function EventsTab() {
     try {
       await createEvent(form as CreateEventPayload);
       setCreating(false);
-      setForm({ phase: 'prototyping', event_type: 'training' });
+      setForm({ phase: 'prototyping', event_type: 'training', audience_mode: 'optional', pipeline_stages: [2, 3], requires_bus: false, is_urgent: false });
       load();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
@@ -2943,6 +2952,22 @@ function EventsTab() {
                   Ask RSVP for bus pickup
                 </label>
               </div>
+              <div>
+                <label className="block text-xs font-bold text-muted-foreground uppercase tracking-widest mb-1.5">Urgency</label>
+                <label className="flex items-center gap-2 text-sm mt-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.is_urgent)}
+                    onChange={e => setForm(f => ({ ...f, is_urgent: e.target.checked }))}
+                  />
+                  Mark as urgent
+                </label>
+                {form.is_urgent && (
+                  <p className="text-xs text-amber-600 mt-1.5">
+                    All targeted participants will receive an email alert immediately and a reminder 24 h before the event.
+                  </p>
+                )}
+              </div>
               {form.audience_mode === 'mandatory' && (
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-muted-foreground uppercase tracking-widest mb-1.5">Required pipeline stages</label>
@@ -3020,6 +3045,11 @@ function EventsTab() {
                     'text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest shrink-0',
                     ev.audience_mode === 'mandatory' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
                   )}>{ev.audience_mode === 'mandatory' ? 'Required' : 'RSVP'}</span>
+                  {ev.is_urgent && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest shrink-0 bg-red-100 text-red-700">
+                      ⚠ Urgent
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {new Date(ev.date).toLocaleString()} {ev.location ? `· ${ev.location}` : ''}
@@ -3910,6 +3940,187 @@ function AwardLettersTab() {
   );
 }
 
+// ── Opportunities Tab ──────────────────────────────────────────────────────────
+
+const TYPE_COLORS: Record<string, string> = {
+  hackathon: 'bg-purple-100 text-purple-700',
+  grant: 'bg-green-100 text-green-700',
+  competition: 'bg-amber-100 text-amber-700',
+  conference: 'bg-blue-100 text-blue-700',
+  other: 'bg-gray-100 text-gray-600',
+};
+
+function OpportunitiesTab() {
+  const [scraped, setScraped] = useState<ScrapedOpportunity[]>([]);
+  const [published, setPublished] = useState<PublishedOpportunity[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [publishing, setPublishing] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [confirmOpp, setConfirmOpp] = useState<ScrapedOpportunity | null>(null);
+  const [view, setView] = useState<'scan' | 'published'>('scan');
+
+  const loadPublished = useCallback(async () => {
+    try {
+      const res = await listOpportunities();
+      setPublished(res.data);
+    } catch { /* non-fatal */ }
+  }, []);
+
+  useEffect(() => { loadPublished(); }, [loadPublished]);
+
+  const handleScan = async () => {
+    setScanning(true); setError(''); setSuccessMsg('');
+    try {
+      const res = await scrapeOpportunities();
+      setScraped(res.data.opportunities);
+      if (res.data.opportunities.length === 0) setError('No open opportunities found right now. Try again later.');
+    } catch {
+      setError('Failed to reach the AI service. Make sure it is running.');
+    } finally { setScanning(false); }
+  };
+
+  const handlePublish = async (opp: ScrapedOpportunity) => {
+    setPublishing(opp.title); setError(''); setSuccessMsg('');
+    try {
+      await publishOpportunity({ title: opp.title, description: opp.description, type: opp.type, deadline: opp.deadline, url: opp.url, source: opp.source });
+      setSuccessMsg(`"${opp.title}" is now visible to all innovators.`);
+      setConfirmOpp(null);
+      await loadPublished();
+    } catch { setError('Failed to publish opportunity.'); }
+    finally { setPublishing(null); }
+  };
+
+  const handleDelete = async (id: string) => {
+    setDeleting(id);
+    try {
+      await deleteOpportunity(id);
+      setPublished(p => p.filter(o => o.id !== id));
+    } catch { setError('Failed to remove opportunity.'); }
+    finally { setDeleting(null); }
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h2 className="text-xl font-black text-foreground flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-primary" /> Opportunities
+          </h2>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            Scan for open hackathons, grants & competitions, then post them for all innovators to see.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={() => setView('scan')} className={cn('px-3 py-1.5 rounded-lg text-sm font-semibold transition', view === 'scan' ? 'bg-primary text-primary-foreground' : 'border border-border hover:bg-secondary')}>
+            Scan
+          </button>
+          <button onClick={() => { setView('published'); loadPublished(); }} className={cn('px-3 py-1.5 rounded-lg text-sm font-semibold transition', view === 'published' ? 'bg-primary text-primary-foreground' : 'border border-border hover:bg-secondary')}>
+            Published ({published.length})
+          </button>
+        </div>
+      </div>
+
+      {error && <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/10 text-destructive text-sm"><AlertCircle className="w-4 h-4 shrink-0" />{error}</div>}
+      {successMsg && <div className="flex items-center gap-2 p-3 rounded-lg bg-green-50 text-green-700 text-sm"><CheckCircle2 className="w-4 h-4 shrink-0" />{successMsg}</div>}
+
+      {/* Scan view */}
+      {view === 'scan' && (
+        <div className="space-y-4">
+          <button onClick={handleScan} disabled={scanning} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 disabled:opacity-60 transition">
+            {scanning ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+            {scanning ? 'Scanning sites…' : 'Scan for Open Opportunities'}
+          </button>
+          {!scanning && scraped.length === 0 && !error && (
+            <div className="text-center py-16 text-muted-foreground">
+              <Sparkles className="w-10 h-10 mx-auto mb-3 opacity-30" />
+              <p className="font-semibold">Click Scan to fetch live opportunities</p>
+              <p className="text-sm mt-1">Pulls from Devpost, Opportunity Desk, MLH, and Opportunities For Africans — only open deadlines.</p>
+            </div>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            {scraped.map((opp, i) => (
+              <div key={i} className="rounded-xl border border-border bg-card p-4 flex flex-col gap-3">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <span className={cn('text-xs font-bold px-2 py-0.5 rounded-full capitalize', TYPE_COLORS[opp.type] || TYPE_COLORS.other)}>{opp.type}</span>
+                    {opp.deadline && <span className="text-xs text-muted-foreground">Deadline: {opp.deadline}</span>}
+                    <span className="text-xs text-muted-foreground ml-auto">Score {opp.relevance_score.toFixed(1)}/10</span>
+                  </div>
+                  <h3 className="font-bold text-sm text-foreground leading-snug">{opp.title}</h3>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed line-clamp-3">{opp.description}</p>
+                <div className="flex items-center gap-2 mt-auto">
+                  <a href={opp.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-primary hover:underline">
+                    <ExternalLink className="w-3 h-3" /> {opp.source || 'Source'}
+                  </a>
+                  <button
+                    onClick={() => setConfirmOpp(opp)}
+                    disabled={publishing === opp.title}
+                    className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition disabled:opacity-50"
+                  >
+                    <Send className="w-3 h-3" /> Post to Innovators
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Published view */}
+      {view === 'published' && (
+        <div className="space-y-3">
+          {published.length === 0 && <div className="text-center py-12 text-muted-foreground"><p className="font-semibold">No opportunities published yet</p><p className="text-sm">Scan and post opportunities to make them visible to innovators.</p></div>}
+          {published.map(opp => (
+            <div key={opp.id} className="rounded-xl border border-border bg-card p-4 flex items-start gap-3">
+              <span className={cn('text-xs font-bold px-2 py-0.5 rounded-full capitalize shrink-0 mt-0.5', TYPE_COLORS[opp.type] || TYPE_COLORS.other)}>{opp.type}</span>
+              <div className="flex-1 min-w-0">
+                <h3 className="font-bold text-sm text-foreground">{opp.title}</h3>
+                {opp.deadline && <p className="text-xs text-muted-foreground mt-0.5">Deadline: {opp.deadline}</p>}
+                {opp.url && <a href={opp.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-primary hover:underline mt-1"><ExternalLink className="w-3 h-3" />{opp.source || opp.url}</a>}
+                <p className="text-xs text-muted-foreground mt-1">Posted by {opp.posted_by_name || 'staff'}</p>
+              </div>
+              <button onClick={() => handleDelete(opp.id)} disabled={deleting === opp.id} className="shrink-0 p-1.5 rounded-lg text-destructive hover:bg-destructive/10 transition disabled:opacity-50">
+                {deleting === opp.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Confirm publish modal */}
+      <AnimatePresence>
+        {confirmOpp && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+            onClick={e => { if (e.target === e.currentTarget) setConfirmOpp(null); }}
+          >
+            <motion.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }}
+              className="bg-card rounded-2xl border border-border shadow-xl w-full max-w-md p-6 space-y-4"
+            >
+              <h3 className="font-black text-foreground">Post to Innovators?</h3>
+              <p className="text-sm text-muted-foreground">This will publish <span className="font-semibold text-foreground">"{confirmOpp.title}"</span> to the Opportunities board visible to all innovators.</p>
+              {confirmOpp.deadline && <p className="text-xs text-muted-foreground">Deadline: {confirmOpp.deadline}</p>}
+              <div className="flex gap-2 justify-end">
+                <button onClick={() => setConfirmOpp(null)} className="px-4 py-2 rounded-lg border border-border text-sm font-semibold hover:bg-secondary transition">Cancel</button>
+                <button onClick={() => handlePublish(confirmOpp)} disabled={!!publishing}
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 disabled:opacity-60 transition"
+                >
+                  {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  Publish
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}
+
 // ── Section sub-tab navigation (shown inside the page, not the sidebar) ───────
 
 const COORDINATOR_SECTIONS = [
@@ -3930,10 +4141,11 @@ const COORDINATOR_SECTIONS = [
     ],
   },
   {
-    tabs: ['events', 'competitions'],
+    tabs: ['events', 'competitions', 'opportunities'],
     items: [
-      { tab: 'events',       label: 'Events',        icon: Calendar },
-      { tab: 'competitions', label: 'Competitions',  icon: Trophy },
+      { tab: 'events',         label: 'Events',         icon: Calendar },
+      { tab: 'competitions',   label: 'Competitions',   icon: Trophy },
+      { tab: 'opportunities',  label: 'AI Opportunities', icon: Sparkles },
     ],
   },
   {
@@ -4003,6 +4215,7 @@ export function CoordinatorDashboard() {
       {activeTab === 'rubrics'       && <RubricsTab />}
       {activeTab === 'events'        && <EventsTab />}
       {activeTab === 'competitions'  && <CompetitionsTab />}
+      {activeTab === 'opportunities' && <OpportunitiesTab />}
       {activeTab === 'grants'        && <GrantsTab />}
       {activeTab === 'award-letters' && <AwardLettersTab />}
       {activeTab === 'advisors'      && <AdvisorsTab />}

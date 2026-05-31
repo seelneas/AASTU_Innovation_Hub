@@ -11,11 +11,7 @@ export function TermsOfService() {
       <LegalSection title="1. Acceptance and eligibility">
         <p>
           By creating an account, submitting an innovation application, or using any part of this platform, you
-          agree to these Terms of Service and to the{' '}
-          <Link to="/legal/profit-share-agreement" className="text-primary hover:underline">
-            Profit Share Agreement
-          </Link>
-          , which is incorporated by reference. If you do not agree, do not use the platform.
+          agree to these Terms of Service. If you do not agree, do not use the platform.
         </p>
         <p>
           Registration is limited to authorized AASTU institutional email addresses (
@@ -116,8 +112,7 @@ export function TermsOfService() {
         <p>
           Approved innovations may enter pipeline stages including prototyping, competition readiness, proposal
           review, incubation, business development, and graduation. Additional obligations apply at each stage
-          (e.g. detailed proposal PDFs, mentor/advisor signatures, budget requests, grant evidence, profit
-          reporting).
+          (e.g. detailed proposal PDFs, mentor/advisor signatures, budget requests, grant evidence).
         </p>
         <p>
           Selected startup information (such as project name, department, short summary, stage, and funding
@@ -128,16 +123,7 @@ export function TermsOfService() {
         </p>
       </LegalSection>
 
-      <LegalSection title="6. Intellectual property and profit share">
-        <p>
-          Participation in the Innovation Hub is subject to the{' '}
-          <Link to="/legal/profit-share-agreement" className="text-primary hover:underline">
-            Profit Share Agreement
-          </Link>
-          . In summary, the University retains a <strong>10% interest</strong> in the innovation idea and
-          associated project outcomes, whether the venture succeeds or fails, together with standard reporting,
-          assignment, and commercialization provisions described in that document.
-        </p>
+      <LegalSection title="6. Intellectual property">
         <p>
           Incubation agreement letters, award letters, and other formal documents issued through the platform may
           impose additional contractual duties that prevail over general platform text where they conflict.

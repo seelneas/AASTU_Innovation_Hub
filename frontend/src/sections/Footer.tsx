@@ -19,7 +19,6 @@ const footerLinks: Record<string, FooterLinkItem[]> = {
   Resources: [
     { label: "Innovator Guide", type: "route", to: "/guide/innovator" },
     { label: "Terms of Service", type: "route", to: "/legal/terms-of-service" },
-    { label: "Profit Share Agreement", type: "route", to: "/legal/profit-share-agreement" },
   ],
   AASTU: [
     { label: "Official Website", type: "external", href: "https://www.aastu.edu.et/" },
@@ -155,10 +154,6 @@ export default function Footer({ hideCta = false }: FooterProps) {
           <div className="flex flex-wrap justify-center sm:justify-end gap-x-4 gap-y-1 text-muted-foreground/50 text-xs">
             <Link to="/legal/terms-of-service" className="hover:text-foreground transition-colors">
               Terms of Service
-            </Link>
-            <span>&middot;</span>
-            <Link to="/legal/profit-share-agreement" className="hover:text-foreground transition-colors">
-              Profit Share Agreement
             </Link>
             <span>&middot;</span>
             <Link to="/legal/terms-of-service#privacy" className="hover:text-foreground transition-colors">

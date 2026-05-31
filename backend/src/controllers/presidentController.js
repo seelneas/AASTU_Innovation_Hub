@@ -39,14 +39,8 @@ exports.getOverviewStats = async (req, res) => {
       `),
     ]);
 
-    const profitRes = await db.query(`
-      SELECT COALESCE(SUM(profit_share_total), 0) AS profit_to_university
-      FROM startups
-    `);
-
     const m = metricsRes.rows[0];
     const a = applicationsRes.rows[0];
-    const profitToUniversity = parseFloat(profitRes.rows[0].profit_to_university);
 
     // Build pipeline distribution merging applications (stage 0,1) + startups (stage 2-7)
     const distribution = [
@@ -66,11 +60,10 @@ exports.getOverviewStats = async (req, res) => {
       success: true,
       data: {
         impact_metrics: {
-          startups_graduated:      parseInt(m.startups_graduated),
-          profit_to_university_etb: profitToUniversity,
-          total_jobs_created:      parseInt(m.total_jobs_created),
-          total_startups:          parseInt(m.total_startups),
-          business_stage_plus:     parseInt(m.business_stage_plus),
+          startups_graduated:  parseInt(m.startups_graduated),
+          total_jobs_created:  parseInt(m.total_jobs_created),
+          total_startups:      parseInt(m.total_startups),
+          business_stage_plus: parseInt(m.business_stage_plus),
         },
         pipeline_distribution: distribution,
       },
@@ -83,7 +76,6 @@ exports.getOverviewStats = async (req, res) => {
 
 /**
  * GET /api/v1/president/quarterly-performance
- * Computed from real startups and profit_reports data
  */
 exports.getQuarterlyPerformance = async (req, res) => {
   try {
@@ -92,7 +84,6 @@ exports.getQuarterlyPerformance = async (req, res) => {
         'Q' || EXTRACT(QUARTER FROM created_at) || ' ' || EXTRACT(YEAR FROM created_at)::INTEGER AS label,
         COUNT(*)                                                                                   AS startups_entered,
         COUNT(*) FILTER (WHERE pipeline_status = 'graduated')                                     AS graduated,
-        0                                                                                          AS profit_share_etb,
         CASE
           WHEN COUNT(*) > 0
             THEN ROUND((COUNT(*) FILTER (WHERE pipeline_status = 'graduated')::NUMERIC / COUNT(*)) * 100, 1)
@@ -107,7 +98,6 @@ exports.getQuarterlyPerformance = async (req, res) => {
       quarter:         r.label,
       startupsEntered: parseInt(r.startups_entered),
       graduated:       parseInt(r.graduated),
-      profitShare:     parseFloat(r.profit_share_etb),
       successRate:     parseFloat(r.success_rate),
     }));
 

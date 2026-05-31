@@ -8,7 +8,6 @@ router.use(authMiddleware);
 router.use(roleGuard(['VP']));
 
 router.get('/dashboard-stats',    ctrl.getDashboardStats);
-router.get('/profit-reports',     ctrl.getProfitReports);
 router.get('/incubation-cohorts', ctrl.getIncubationCohorts);
 
 module.exports = router;

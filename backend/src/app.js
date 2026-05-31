@@ -80,6 +80,7 @@ app.use('/api/v1/projects', require('./routes/projectRoutes'));
 app.use('/api/v1/ai', require('./routes/aiRoutes'));
 app.use('/api/v1/chat', require('./routes/chatRoutes'));
 app.use('/api/v1/tasks', require('./routes/taskRoutes'));
+app.use('/api/v1/opportunities', require('./routes/opportunityRoutes'));
 
 // 404 Handler
 app.use((req, res) => {

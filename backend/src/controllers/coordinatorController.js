@@ -87,7 +87,7 @@ exports.getPipeline = async (req, res) => {
         s.pipeline_stage, s.pipeline_status, s.is_competition_winner,
         s.advisor_id,
         u.full_name AS advisor_name,
-        s.budget_requested, s.budget_approved, s.profit_share_total,
+        s.budget_requested, s.budget_approved,
         s.notes, s.created_at, s.updated_at,
         'startup' AS record_type
       FROM startups s
@@ -113,7 +113,6 @@ exports.getPipeline = async (req, res) => {
         NULL::uuid AS advisor_id, NULL AS advisor_name,
         NULL::numeric AS budget_requested,
         NULL::numeric AS budget_approved,
-        0::numeric AS profit_share_total,
         a.reviewer_notes AS notes,
         a.created_at, a.updated_at,
         'application' AS record_type
@@ -846,9 +845,6 @@ exports.unassignAdvisor = async (req, res) => {
   }
 };
 
-/**
- * GET /api/v1/coordinator/profit-reports
- */
 // ─── Application Window Management ───────────────────────────────────────────
 
 /**

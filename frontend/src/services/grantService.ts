@@ -71,7 +71,6 @@ export interface StartupProfile {
   budget_approved: number | null;
   grant_total: number | null;
   grant_used: number | null;
-  profit_share_total: number;
   notes: string | null;
   advisor_name: string | null;
   advisor_email: string | null;

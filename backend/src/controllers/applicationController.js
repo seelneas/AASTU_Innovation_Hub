@@ -268,9 +268,9 @@ const autoAssignMentorsByArea = async (applicationId, applicationArea, _applican
   for (const { mentor, area } of assignments) {
     await createNotificationInternal(
       mentor.id, 'info',
-      'New Application Assigned',
-      `You have been assigned to evaluate "${projectTitle}" (area: ${area}).`,
-      '/dashboard/mentor?tab=assessments'
+      'New Application Assigned for Review',
+      `A new project "${projectTitle}" has been assigned to you for evaluation (area: ${area}). Please review it from your dashboard.`,
+      '/dashboard/mentor'
     );
   }
 
@@ -1223,13 +1223,15 @@ exports.getMentorDashboardStats = async (req, res) => {
     const recentPending = await db.query(`
       SELECT a.id, a.project_title, a.full_name, a.department, a.university_name,
              a.status, a.submission_date, a.created_at, u.email AS applicant_email,
-             COALESCE(a.resubmission_count, 0) AS resubmission_count
+             COALESCE(a.resubmission_count, 0) AS resubmission_count,
+             ma.assigned_at,
+             ma.application_area
       FROM innovation_applications a
       JOIN users u ON a.user_id = u.id
       JOIN mentor_assignments ma ON a.id = ma.application_id AND ma.is_active = TRUE
       WHERE a.status = 'submitted' AND ma.mentor_id = $1
-      ORDER BY a.created_at ASC
-      LIMIT 5
+      ORDER BY ma.assigned_at DESC
+      LIMIT 10
     `, [mentorId]);
 
     const recentReviewed = await db.query(`

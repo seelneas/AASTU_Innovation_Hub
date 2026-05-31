@@ -6,7 +6,8 @@ import {
   AlertCircle, ArrowLeft, ChevronRight, Loader2, Eye, Search, Filter,
   FileText, Calendar, RotateCcw, X, Building2, BookOpen,
   Send, RefreshCw, Download, BarChart2, Package, Star,
-  Plus, Trash2, PenLine, Boxes, MapPin, Lock
+  Plus, Trash2, PenLine, Boxes, MapPin, Lock,
+  Sparkles, ExternalLink,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { InlineNotifications } from '@/components/InlineNotifications';
@@ -46,6 +47,10 @@ import {
 import { AgreementForm } from '@/components/IncubationDocumentForm';
 import { AgreementLetterTemplate, AwardLetterTemplate, ProposalTemplate } from '@/components/DocumentTemplates';
 import { getMentorEvidenceQueue, getMentorCompletedEvidence, verifyEvidence } from '@/services/grantService';
+import {
+  scrapeOpportunities, listOpportunities, publishOpportunity, deleteOpportunity,
+  type ScrapedOpportunity, type PublishedOpportunity,
+} from '@/services/opportunityService';
 import { DocStatusBadge } from '@/components/ScrollToSign';
 import type { IncubationDocument, GrantEvidence } from '@/types';
 import { MentorAIReviewSidebar } from '@/components/MentorAIReviewSidebar';
@@ -408,18 +413,44 @@ function ReviewPage({ appId, onClose, onSuccess }: ReviewPageProps) {
 
 // ─── Overview ────────────────────────────────────────────────────────────────
 
+function isNewlyAssigned(assignedAt?: string): boolean {
+  if (!assignedAt) return false;
+  return (Date.now() - new Date(assignedAt).getTime()) < 48 * 60 * 60 * 1000;
+}
+
 function PendingCard({ app, onReview }: { app: ApplicationListItem; onReview: (id: string) => void }) {
+  const isNew = isNewlyAssigned(app.assigned_at);
   return (
-    <div className="group flex items-center gap-4 p-4 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/5 transition-all">
-      <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center font-black text-blue-600 text-sm flex-shrink-0">
+    <div className={cn(
+      'group flex items-center gap-4 p-4 rounded-xl border transition-all',
+      isNew
+        ? 'border-primary/40 bg-primary/5 hover:bg-primary/10'
+        : 'border-border hover:border-primary/30 hover:bg-primary/5'
+    )}>
+      <div className="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center font-black text-blue-600 text-sm flex-shrink-0 relative">
         {app.full_name?.charAt(0) || '?'}
+        {isNew && (
+          <span className="absolute -top-1 -right-1 w-3 h-3 bg-primary rounded-full animate-pulse" />
+        )}
       </div>
       <div className="flex-1 min-w-0">
-        <p className="font-bold text-foreground truncate group-hover:text-primary transition-colors">{app.project_title}</p>
-        <p className="text-xs text-muted-foreground mt-0.5">{app.full_name} · {app.department}</p>
+        <div className="flex items-center gap-2 flex-wrap">
+          <p className="font-bold text-foreground truncate group-hover:text-primary transition-colors">{app.project_title}</p>
+          {isNew && (
+            <span className="text-[10px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded bg-primary text-primary-foreground shrink-0">
+              New
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground mt-0.5">
+          {app.full_name} · {app.department}
+          {app.application_area && <span className="ml-1.5 text-primary/70">· {app.application_area}</span>}
+        </p>
       </div>
       <div className="flex items-center gap-3 flex-shrink-0">
-        <span className="text-[10px] text-muted-foreground hidden sm:block">{timeAgo(app.created_at)}</span>
+        <span className="text-[10px] text-muted-foreground hidden sm:block">
+          {app.assigned_at ? timeAgo(app.assigned_at) : timeAgo(app.created_at)}
+        </span>
         <button
           onClick={() => onReview(app.id)}
           className="px-4 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg hover:opacity-90 transition"
@@ -433,6 +464,7 @@ function PendingCard({ app, onReview }: { app: ApplicationListItem; onReview: (i
 
 function OverviewView({ data, user, onReview }: { data: MentorStats; user: any; onReview: (id: string) => void }) {
   const { stats, recent_pending } = data;
+  const newlyAssigned = recent_pending.filter(a => isNewlyAssigned(a.assigned_at));
 
   const metrics = [
     { label: 'Pending Review', val: stats.pending, icon: Clock, bg: 'bg-blue-500/10', color: 'text-blue-500', alert: parseInt(stats.pending) > 0 },
@@ -443,6 +475,27 @@ function OverviewView({ data, user, onReview }: { data: MentorStats; user: any; 
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
+      {/* New assignment alert banner */}
+      {newlyAssigned.length > 0 && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }}
+          className="flex items-center gap-3 p-4 rounded-xl bg-primary/10 border border-primary/30"
+        >
+          <span className="w-2.5 h-2.5 rounded-full bg-primary animate-pulse shrink-0" />
+          <p className="text-sm font-semibold text-foreground flex-1">
+            {newlyAssigned.length === 1
+              ? `1 new project was just assigned to you for review.`
+              : `${newlyAssigned.length} new projects were just assigned to you for review.`}
+          </p>
+          <button
+            onClick={() => onReview(newlyAssigned[0].id)}
+            className="shrink-0 px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg hover:opacity-90 transition"
+          >
+            Review Now
+          </button>
+        </motion.div>
+      )}
+
       {/* Welcome */}
       <div className="bg-primary rounded-2xl p-8 text-primary-foreground shadow-lg shadow-primary/20 relative overflow-hidden group">
         <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full -mr-32 -mt-32 transition-transform duration-700 group-hover:scale-110" />
@@ -745,31 +798,36 @@ function EvaluationsTab({
   }, []);
 
   // Load pending + completed whenever the selected period changes
-  useEffect(() => {
-    if (!selectedPeriod) return;
-    setLoadingPeriod(true);
-    setAssessingEval(null);
-    setSubmittedOk(false);
-    Promise.all([
-      getPeriodPendingEvaluations(selectedPeriod.id),
-      getMyStartups().then(async r => {
-        const all: Array<RubricAssessment & { startup_name: string }> = [];
-        await Promise.all(r.data.map(s =>
-          getAssessments(s.id).then(a =>
-            all.push(...a.data
-              .filter(x => x.evaluation_period_id === selectedPeriod.id)
-              .map(x => ({ ...x, startup_name: s.name }))
+  const refreshPeriodData = useCallback(async (period: EvaluationPeriod, showSpinner = false) => {
+    if (showSpinner) setLoadingPeriod(true);
+    try {
+      const [pendingRes, completed] = await Promise.all([
+        getPeriodPendingEvaluations(period.id),
+        getMyStartups().then(async r => {
+          const all: Array<RubricAssessment & { startup_name: string }> = [];
+          await Promise.all(r.data.map(s =>
+            getAssessments(s.id).then(a =>
+              all.push(...a.data
+                .filter(x => x.evaluation_period_id === period.id)
+                .map(x => ({ ...x, startup_name: s.name }))
+              )
             )
-          )
-        ));
-        return all;
-      }),
-    ]).then(([pendingRes, completed]) => {
+          ));
+          return all;
+        }),
+      ]);
       setPendingEvals(pendingRes.data);
       setCompletedAssessments(completed);
-    }).catch(() => null)
-      .finally(() => setLoadingPeriod(false));
-  }, [selectedPeriod]);
+    } catch { /* non-fatal */ }
+    finally { if (showSpinner) setLoadingPeriod(false); }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedPeriod) return;
+    setAssessingEval(null);
+    setSubmittedOk(false);
+    refreshPeriodData(selectedPeriod, true);
+  }, [selectedPeriod, refreshPeriodData]);
 
   const rubricForPeriod = selectedPeriod?.rubric_id
     ? rubrics.find(r => r.id === selectedPeriod.rubric_id) ?? null
@@ -782,7 +840,11 @@ function EvaluationsTab({
     return (
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
         <button
-          onClick={() => { setAssessingEval(null); setSubmittedOk(false); }}
+          onClick={async () => {
+            if (submittedOk && selectedPeriod) await refreshPeriodData(selectedPeriod);
+            setAssessingEval(null);
+            setSubmittedOk(false);
+          }}
           className="flex items-center gap-1.5 text-sm font-bold text-muted-foreground hover:text-foreground transition"
         >
           ← Back to {selectedPeriod.label}
@@ -796,7 +858,11 @@ function EvaluationsTab({
             <p className="font-black text-foreground text-lg mb-1">Assessment Submitted!</p>
             <p className="text-sm text-muted-foreground">The innovator has been notified.</p>
             <button
-              onClick={() => { setAssessingEval(null); setSubmittedOk(false); }}
+              onClick={async () => {
+                if (selectedPeriod) await refreshPeriodData(selectedPeriod);
+                setAssessingEval(null);
+                setSubmittedOk(false);
+              }}
               className="mt-6 px-5 py-2.5 text-sm font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition"
             >
               Back to period
@@ -838,6 +904,8 @@ function EvaluationsTab({
                 onSubmitted={() => {
                   setSubmittedOk(true);
                   onWorkDone?.();
+                  // Refresh in background so moving back shows updated columns
+                  if (selectedPeriod) refreshPeriodData(selectedPeriod);
                 }}
                 onCancel={() => setAssessingEval(null)}
               />
@@ -926,22 +994,27 @@ function EvaluationsTab({
                         No pending evaluations — all done!
                       </p>
                     ) : scopedPending.map(ev => (
-                      <div key={ev.startup_id} className="bg-card border border-border rounded-2xl p-4 space-y-3">
-                        <div>
-                          <p className="font-bold text-foreground text-sm">{ev.startup_name}</p>
-                          <p className="text-xs text-muted-foreground">{ev.founder_name} · {ev.department}</p>
-                          <p className="text-[10px] text-muted-foreground mt-1">
-                            Report submitted {new Date(ev.report_submitted_at).toLocaleDateString()}
-                          </p>
+                      <div
+                        key={ev.startup_id}
+                        onClick={() => rubricForPeriod && setAssessingEval(ev)}
+                        className={cn(
+                          'bg-card border border-border rounded-2xl p-4 space-y-3 transition-all',
+                          rubricForPeriod ? 'cursor-pointer hover:border-primary/60 hover:shadow-sm' : ''
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-foreground text-sm">{ev.startup_name}</p>
+                            <p className="text-xs text-muted-foreground">{ev.founder_name} · {ev.department}</p>
+                            <p className="text-[10px] text-muted-foreground mt-1">
+                              Report submitted {new Date(ev.report_submitted_at).toLocaleDateString()}
+                            </p>
+                          </div>
+                          {rubricForPeriod && (
+                            <ChevronRight size={16} className="text-muted-foreground shrink-0 mt-0.5" />
+                          )}
                         </div>
-                        {rubricForPeriod ? (
-                          <button
-                            onClick={() => setAssessingEval(ev)}
-                            className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-bold bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition"
-                          >
-                            <Star size={12} /> Evaluate Now
-                          </button>
-                        ) : (
+                        {!rubricForPeriod && (
                           <p className="text-xs text-amber-600 text-center">No rubric assigned — coordinator must set one.</p>
                         )}
                       </div>
@@ -990,6 +1063,164 @@ function EvaluationsTab({
           )}
         </>
       )}
+    </motion.div>
+  );
+}
+
+// ─── Opportunities Tab (Mentor) ───────────────────────────────────────────────
+
+const MTR_OPP_COLORS: Record<string, string> = {
+  hackathon: 'bg-purple-100 text-purple-700',
+  grant: 'bg-green-100 text-green-700',
+  competition: 'bg-amber-100 text-amber-700',
+  conference: 'bg-blue-100 text-blue-700',
+  other: 'bg-gray-100 text-gray-600',
+};
+
+function MentorOpportunitiesTab() {
+  const [scraped, setScraped] = useState<ScrapedOpportunity[]>([]);
+  const [published, setPublished] = useState<PublishedOpportunity[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [publishing, setPublishing] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [confirmOpp, setConfirmOpp] = useState<ScrapedOpportunity | null>(null);
+  const [view, setView] = useState<'scan' | 'published'>('scan');
+
+  const loadPublished = useCallback(async () => {
+    try { const r = await listOpportunities(); setPublished(r.data); } catch { /* non-fatal */ }
+  }, []);
+
+  useEffect(() => { loadPublished(); }, [loadPublished]);
+
+  const handleScan = async () => {
+    setScanning(true); setError(''); setSuccessMsg('');
+    try {
+      const res = await scrapeOpportunities();
+      setScraped(res.data.opportunities);
+      if (res.data.opportunities.length === 0) setError('No open opportunities found right now.');
+    } catch { setError('Failed to reach the AI service.'); }
+    finally { setScanning(false); }
+  };
+
+  const handlePublish = async (opp: ScrapedOpportunity) => {
+    setPublishing(opp.title); setError(''); setSuccessMsg('');
+    try {
+      await publishOpportunity({ title: opp.title, description: opp.description, type: opp.type, deadline: opp.deadline, url: opp.url, source: opp.source });
+      setSuccessMsg(`"${opp.title}" is now visible to all innovators.`);
+      setConfirmOpp(null);
+      await loadPublished();
+    } catch { setError('Failed to publish.'); }
+    finally { setPublishing(null); }
+  };
+
+  const handleDelete = async (id: string) => {
+    setDeleting(id);
+    try { await deleteOpportunity(id); setPublished(p => p.filter(o => o.id !== id)); }
+    catch { setError('Failed to remove.'); }
+    finally { setDeleting(null); }
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h2 className="text-xl font-black text-foreground flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-primary" /> Opportunities
+          </h2>
+          <p className="text-sm text-muted-foreground mt-0.5">Scan for open hackathons, grants & competitions and post them for innovators.</p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={() => setView('scan')} className={`px-3 py-1.5 rounded-lg text-sm font-semibold transition ${view === 'scan' ? 'bg-primary text-primary-foreground' : 'border border-border hover:bg-secondary'}`}>Scan</button>
+          <button onClick={() => { setView('published'); loadPublished(); }} className={`px-3 py-1.5 rounded-lg text-sm font-semibold transition ${view === 'published' ? 'bg-primary text-primary-foreground' : 'border border-border hover:bg-secondary'}`}>Published ({published.length})</button>
+        </div>
+      </div>
+
+      {error && <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/10 text-destructive text-sm"><AlertCircle className="w-4 h-4 shrink-0" />{error}</div>}
+      {successMsg && <div className="flex items-center gap-2 p-3 rounded-lg bg-green-50 text-green-700 text-sm"><CheckCircle2 className="w-4 h-4 shrink-0" />{successMsg}</div>}
+
+      {view === 'scan' && (
+        <div className="space-y-4">
+          <button onClick={handleScan} disabled={scanning} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 disabled:opacity-60 transition">
+            {scanning ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+            {scanning ? 'Scanning…' : 'Scan for Open Opportunities'}
+          </button>
+          {!scanning && scraped.length === 0 && !error && (
+            <div className="text-center py-16 text-muted-foreground">
+              <Sparkles className="w-10 h-10 mx-auto mb-3 opacity-30" />
+              <p className="font-semibold">Click Scan to fetch live opportunities</p>
+              <p className="text-sm mt-1">Only open deadlines from Devpost, Opportunity Desk, MLH, and Opportunities For Africans.</p>
+            </div>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            {scraped.map((opp, i) => (
+              <div key={i} className="rounded-xl border border-border bg-card p-4 flex flex-col gap-3">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full capitalize ${MTR_OPP_COLORS[opp.type] || MTR_OPP_COLORS.other}`}>{opp.type}</span>
+                    {opp.deadline && <span className="text-xs text-muted-foreground">Deadline: {opp.deadline}</span>}
+                    <span className="text-xs text-muted-foreground ml-auto">Score {opp.relevance_score.toFixed(1)}/10</span>
+                  </div>
+                  <h3 className="font-bold text-sm text-foreground leading-snug">{opp.title}</h3>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed line-clamp-3">{opp.description}</p>
+                <div className="flex items-center gap-2 mt-auto">
+                  <a href={opp.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-primary hover:underline"><ExternalLink className="w-3 h-3" />{opp.source}</a>
+                  <button onClick={() => setConfirmOpp(opp)} disabled={publishing === opp.title} className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition disabled:opacity-50">
+                    <Send className="w-3 h-3" /> Post to Innovators
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {view === 'published' && (
+        <div className="space-y-3">
+          {published.length === 0 && <div className="text-center py-12 text-muted-foreground"><p className="font-semibold">No opportunities published yet</p></div>}
+          {published.map(opp => (
+            <div key={opp.id} className="rounded-xl border border-border bg-card p-4 flex items-start gap-3">
+              <span className={`text-xs font-bold px-2 py-0.5 rounded-full capitalize shrink-0 mt-0.5 ${MTR_OPP_COLORS[opp.type] || MTR_OPP_COLORS.other}`}>{opp.type}</span>
+              <div className="flex-1 min-w-0">
+                <h3 className="font-bold text-sm text-foreground">{opp.title}</h3>
+                {opp.deadline && <p className="text-xs text-muted-foreground mt-0.5">Deadline: {opp.deadline}</p>}
+                {opp.url && <a href={opp.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-primary hover:underline mt-1"><ExternalLink className="w-3 h-3" />{opp.source || opp.url}</a>}
+              </div>
+              <button onClick={() => handleDelete(opp.id)} disabled={deleting === opp.id} className="shrink-0 p-1.5 rounded-lg text-destructive hover:bg-destructive/10 transition disabled:opacity-50">
+                {deleting === opp.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <AnimatePresence>
+        {confirmOpp && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+            onClick={e => { if (e.target === e.currentTarget) setConfirmOpp(null); }}
+          >
+            <motion.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }}
+              className="bg-card rounded-2xl border border-border shadow-xl w-full max-w-md p-6 space-y-4"
+            >
+              <h3 className="font-black text-foreground">Post to Innovators?</h3>
+              <p className="text-sm text-muted-foreground">This will publish <span className="font-semibold text-foreground">"{confirmOpp.title}"</span> to the Opportunities board.</p>
+              {confirmOpp.deadline && <p className="text-xs text-muted-foreground">Deadline: {confirmOpp.deadline}</p>}
+              <div className="flex gap-2 justify-end">
+                <button onClick={() => setConfirmOpp(null)} className="px-4 py-2 rounded-lg border border-border text-sm font-semibold hover:bg-secondary transition">Cancel</button>
+                <button onClick={() => handlePublish(confirmOpp)} disabled={!!publishing}
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 disabled:opacity-60 transition"
+                >
+                  {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  Publish
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 }
@@ -3378,13 +3609,14 @@ export function MentorDashboard() {
       {activeTab === 'overview' && mentorData && <OverviewView data={mentorData} user={user} onReview={setReviewingId} />}
       {activeTab === 'assessments' && <AssessmentsView onReview={setReviewingId} />}
       {activeTab === 'events' && <MentorEventsTab />}
+      {activeTab === 'opportunities' && <MentorOpportunitiesTab />}
       {activeTab === 'resource-listings' && <MentorResourceListingsTab />}
       {activeTab === 'startups' && <MentorHub />}
       {activeTab === 'calendar' && <CalendarTab />}
       {['evaluations', 'documents', 'award-letters', 'grants', 'resources'].includes(activeTab) && (
         <Navigate to="/dashboard/mentor?tab=startups" replace />
       )}
-      {!['overview', 'assessments', 'evaluations', 'events', 'resources', 'resource-listings', 'startups', 'calendar', 'documents', 'award-letters', 'grants'].includes(activeTab) && mentorData && (
+      {!['overview', 'assessments', 'evaluations', 'events', 'opportunities', 'resources', 'resource-listings', 'startups', 'calendar', 'documents', 'award-letters', 'grants'].includes(activeTab) && mentorData && (
         <OverviewView data={mentorData} user={user} onReview={setReviewingId} />
       )}
     </div>
