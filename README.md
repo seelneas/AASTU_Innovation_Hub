@@ -1,4 +1,4 @@
-# AASTU Innovation & Incubation Center (IIC) Platform
+# AASTU Innovation & Incubation Center Automation 
 
 A full-stack web platform that manages the complete lifecycle of student innovation projects at **Addis Ababa Science & Technology University** — from initial application through prototyping, competition, incubation, grant management, and graduation.
 
